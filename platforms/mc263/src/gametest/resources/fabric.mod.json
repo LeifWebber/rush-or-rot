@@ -99,6 +99,7 @@
       "dev.rushorrot.lobby.HeldItemHintsGameTest",
       "dev.rushorrot.lobby.CampArrivalsGameTest",
       "dev.rushorrot.lobby.CampTrophyGameTest",
+      "dev.rushorrot.lobby.MonsterLockerGoodsGameTest",
       "dev.rushorrot.lobby.CampHonourGameTest",
       "dev.rushorrot.lobby.CampHonourDisplayGameTest",
       "dev.rushorrot.lobby.CampReplayGameTest",

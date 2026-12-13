@@ -73,8 +73,17 @@ public final class FallbackSites {
         return sites(plan, candidates(center), taken, ground, Set.of()).findFirst();
     }
 
-    /** A locker stand-in and the yaw it faces: toward the vault it serves, or the central landing as a last resort. */
-    public record Locker(Cell cell, float yaw) {}
+    /**
+     * What a stand-in went beside: the place its function prefers (the vaults for the locker, an altar landing for the
+     * trader) or, with no room there, the central landing. Tells the operators where to look.
+     */
+    public enum Beside { VAULTS, ALTAR, CENTRAL }
+
+    /**
+     * A locker stand-in, the yaw it faces and what it went beside: toward the vault it serves ({@link Beside#VAULTS}),
+     * or the central landing as a last resort ({@link Beside#CENTRAL}).
+     */
+    public record Locker(Cell cell, float yaw, Beside beside) {}
 
     /**
      * Where locker stand-ins go (design 寄存柜 6), on {@code plan} that already holds every other stand-in. Each trial
@@ -105,15 +114,18 @@ public final class FallbackSites {
             if (best == null) continue;
             lockers.add(best);
             avoid.add(best);
-            placed.add(new Locker(best, facing(best, new Point(vault.x() + .5, vault.y(), vault.z() + .5, 0))));
+            placed.add(new Locker(best, facing(best, new Point(vault.x() + .5, vault.y(), vault.z() + .5, 0)), Beside.VAULTS));
         }
         if (lockers.isEmpty())
-            find(plan, center, avoid, ground).ifPresent(cell -> placed.add(new Locker(cell, facing(cell, center))));
+            find(plan, center, avoid, ground).ifPresent(cell -> placed.add(new Locker(cell, facing(cell, center), Beside.CENTRAL)));
         return List.copyOf(placed);
     }
 
-    /** A trader stand-in and the yaw it faces: toward the altar landing, or the central landing as a last resort. */
-    public record Trader(Cell cell, float yaw) {}
+    /**
+     * A trader stand-in, the yaw it faces and what it went beside: toward the altar landing ({@link Beside#ALTAR}), or
+     * the central landing as a last resort ({@link Beside#CENTRAL}).
+     */
+    public record Trader(Cell cell, float yaw, Beside beside) {}
 
     /**
      * Where a trader stand-in goes (design 流浪商人与绿宝石 6): the nearest acceptable cell {@link #TRADER_MIN} to
@@ -128,9 +140,9 @@ public final class FallbackSites {
             var origin = landing.cell();
             var near = around(origin, TRADER_MAX).stream().filter(c -> distanceSqr(c, origin) >= TRADER_MIN * TRADER_MIN).toList();
             var site = sites(plan, near, taken, ground, Set.of(LobbyFunction.COURTYARD)).findFirst();
-            if (site.isPresent()) return site.map(cell -> new Trader(cell, facing(cell, landing)));
+            if (site.isPresent()) return site.map(cell -> new Trader(cell, facing(cell, landing), Beside.ALTAR));
         }
-        return find(plan, center, taken, ground).map(cell -> new Trader(cell, facing(cell, center)));
+        return find(plan, center, taken, ground).map(cell -> new Trader(cell, facing(cell, center), Beside.CENTRAL));
     }
 
     /**

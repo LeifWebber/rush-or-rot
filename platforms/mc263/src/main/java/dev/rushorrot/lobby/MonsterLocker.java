@@ -10,7 +10,6 @@ import dev.rushorrot.core.round.RoundSnapshot;
 import dev.rushorrot.core.round.ShopOffer;
 import dev.rushorrot.notice.Notices;
 import dev.rushorrot.notice.Replies;
-import dev.rushorrot.world.LobbyWorld;
 import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -37,8 +36,9 @@ import net.minecraft.world.phys.Vec3;
  * the wallet's stored pieces and goods and the backpack the rest ({@link CampKit}), both converging to the record. What
  * the player drags or shift-clicks across is committed as a store or a retrieval one move at a time ({@link #holds}),
  * and only then do both sides converge again; a refused move is undone. A vault piece moves by its key; goods move by
- * how many items of a kind changed sides ({@link LockerStacks}). The player's real ender chest inventory is never
- * opened, read or written.
+ * how many pieces of a kind changed sides, each stack counted by the pieces it stands for ({@link LockerStacks}), and
+ * one kind keeps to one slot on each side: putting it onto its own kind joins the two ({@link Menu#join}). The player's
+ * real ender chest inventory is never opened, read or written.
  */
 public final class MonsterLocker {
     private static final Map<MinecraftServer, MonsterLocker> INSTANCES = new IdentityHashMap<>();
@@ -52,7 +52,6 @@ public final class MonsterLocker {
     static final String CARRIED_FULL = "随身的宝库装备已满 " + MonsterWallet.MAX_CARRIED_GEAR + " 件";
 
     private final CampAccess access;
-    /** Players whose move between the locker and the body is being committed. */
     /** The move each player has committing now: asked of the session, not yet in the record. */
     private final Map<UUID, Move> committing = new HashMap<>();
     /**
@@ -192,38 +191,48 @@ public final class MonsterLocker {
     }
 
     /**
-     * The goods moves: for each kind, how many items the locker holds beyond or short of what the record shows there.
-     * Counted only where the items add up to what the record shows in both places, so nothing that merely has not
-     * converged yet (a bottle standing for more after a move) is taken for a move.
+     * The goods moves: for each kind, how many pieces the locker holds beyond or short of what {@code wallet} stores.
+     * Every stack is counted by the pieces it stands for ({@link CampKit#pieces}), so a bottle standing for several
+     * moves as all of them, wherever it is. Counted only where the pieces in the locker, the backpack and on the cursor
+     * add up to the wallet's, so nothing that merely has not converged yet is taken for a move; part of a bundle, or of
+     * a stack that moves only whole, anywhere is refused.
      */
     private static void goodsMoves(ServerPlayer player, RoundSnapshot r, Participant p, MonsterWallet wallet, Menu menu,
                                    List<Move> retrievals, List<Move> stores) {
-        var inLocker = new HashMap<ShopOffer, Integer>();
-        for (int i = 0; i < SLOTS; i++) countGoods(inLocker, menu.locker.getItem(i));
-        var inBackpack = new HashMap<ShopOffer, Integer>();
+        var tallies = new EnumMap<ShopOffer, Tally>(ShopOffer.class);
+        for (int i = 0; i < SLOTS; i++) tally(tallies, menu.locker.getItem(i), r, p, Tally.LOCKER);
         var inventory = player.getInventory();
-        for (int i = 0; i < inventory.getContainerSize(); i++) countGoods(inBackpack, inventory.getItem(i));
-        var onCursor = new HashMap<ShopOffer, Integer>();
-        countGoods(onCursor, menu.getCarried());
+        for (int i = 0; i < inventory.getContainerSize(); i++) tally(tallies, inventory.getItem(i), r, p, Tally.BACKPACK);
+        tally(tallies, menu.getCarried(), r, p, Tally.CURSOR);
         for (var offer : ShopOffer.values()) {
             if (!offer.storable()) continue;
             int stored = wallet.stored(offer), ordered = wallet.ordered(offer);
-            int locker = inLocker.getOrDefault(offer, 0), backpack = inBackpack.getOrDefault(offer, 0);
-            int cursor = onCursor.getOrDefault(offer, 0);
-            if (stored == 0 && ordered == 0 && locker + backpack + cursor == 0) continue;
-            var shown = CampKit.stacks(offer, r.rules(), p.monsterRole());
-            int lockerShown = shown.items(stored), backpackShown = shown.items(ordered);
-            if (locker + backpack + cursor != lockerShown + backpackShown || locker == lockerShown) continue;
-            if (locker > lockerShown) {
-                var moved = shown.moved(ordered, locker - lockerShown);
-                stores.add(new GoodsShift(offer, moved.pieces(), GoodsMove.STORE, false, moved.refusal()));
-            } else {
-                var moved = shown.moved(stored, lockerShown - locker);
-                // None of it reached the backpack: it waits on the cursor, as a vault piece does.
-                boolean roomless = backpack <= backpackShown && CampKit.backpackRoom(player) == 0;
-                retrievals.add(new GoodsShift(offer, moved.pieces(), GoodsMove.RETRIEVE, roomless, moved.refusal()));
-            }
+            var tally = tallies.get(offer);
+            if (tally == null) continue;
+            if (tally.refusal != null) { stores.add(new GoodsShift(offer, 0, GoodsMove.STORE, false, tally.refusal)); continue; }
+            int locker = tally.pieces[Tally.LOCKER], backpack = tally.pieces[Tally.BACKPACK], cursor = tally.pieces[Tally.CURSOR];
+            if (locker + backpack + cursor != stored + ordered || locker == stored) continue;
+            if (locker > stored) stores.add(new GoodsShift(offer, locker - stored, GoodsMove.STORE, false, null));
+            // None of it reached the backpack, nor has it a stack there to join: it waits on the cursor, as a vault piece does.
+            else retrievals.add(new GoodsShift(offer, stored - locker, GoodsMove.RETRIEVE,
+                    backpack == 0 && CampKit.backpackRoom(player) == 0, null));
         }
+    }
+
+    /** One kind of goods' pieces in each place, or why some stack of it is no whole number of pieces. */
+    private static final class Tally {
+        static final int LOCKER = 0, BACKPACK = 1, CURSOR = 2;
+        final int[] pieces = new int[3];
+        String refusal;
+    }
+
+    private static void tally(Map<ShopOffer, Tally> tallies, ItemStack stack, RoundSnapshot r, Participant p, int where) {
+        var offer = CampKit.lockerGoods(stack).orElse(null);
+        if (offer == null) return;
+        var tally = tallies.computeIfAbsent(offer, ignored -> new Tally());
+        var counted = CampKit.pieces(stack, offer, r.rules(), p.monsterRole());
+        if (counted.refused()) { if (tally.refusal == null) tally.refusal = counted.refusal(); }
+        else tally.pieces[where] += counted.pieces();
     }
 
     /**
@@ -239,10 +248,6 @@ public final class MonsterLocker {
         } catch (RuntimeException refused) {
             return wallet;
         }
-    }
-
-    private static void countGoods(Map<ShopOffer, Integer> counts, ItemStack stack) {
-        CampKit.lockerGoods(stack).ifPresent(offer -> counts.merge(offer, stack.getCount(), Integer::sum));
     }
 
     /**
@@ -456,7 +461,7 @@ public final class MonsterLocker {
             var self = INSTANCES.get(server.level().getServer());
             var r = self == null ? null : self.access.committed().orElse(null);
             var p = r == null ? null : r.participants().get(server.getUUID());
-            return r != null && may(self.access, server, r, p) && server.level() == level && LobbyWorld.isLobby(level)
+            return r != null && may(self.access, server, r, p) && server.level() == level && self.access.camp(level)
                     && level.getBlockState(pos).is(Blocks.ENDER_CHEST)
                     && server.position().distanceToSqr(Vec3.atCenterOf(pos)) <= REACH * REACH;
         }
@@ -470,7 +475,58 @@ public final class MonsterLocker {
                 return;
             }
             explain(server, slot, button, input);
+            if (input == ContainerInput.PICKUP && slot >= 0 && slot < slots.size() && join(server, slots.get(slot))) return;
             super.clicked(slot, button, input, player);
+        }
+
+        /**
+         * Goods on the cursor clicked onto a stack of their own kind join it whole, as one slot of that kind, instead of
+         * the native swap of two stacks that cannot merge (a bottle onto a bottle) or a merge that leaves the rest on the
+         * cursor: the slot then shows both together, as the record will once the move commits. Where the native click
+         * already merges or places them correctly (stacks their counts tell, fitting together) it is left to vanilla, so
+         * a right click still places one egg. Parts of a bundle or of a whole stack are left to vanilla too, and refused
+         * by the record ({@link #goodsMoves}).
+         */
+        private boolean join(ServerPlayer player, Slot slot) {
+            var carried = getCarried();
+            var there = slot.getItem();
+            var held = Goods.of(player, carried);
+            var kind = Goods.of(player, there);
+            if (held == null || kind == null || held.offer != kind.offer || !slot.mayPlace(carried) || !slot.mayPickup(player)) return false;
+            if (held.marked == 0 && kind.marked == 0 && carried.getCount() + there.getCount() <= slot.getMaxStackSize(there)) return false;
+            slot.set(kind.joined(held));
+            setCarried(ItemStack.EMPTY);
+            return true;
+        }
+
+        /**
+         * A stack of storable goods counted under the current record: its kind, the pieces it stands for, and whether it
+         * carries them in itself. Null for anything else, and for a stack that is no whole number of pieces.
+         */
+        private record Goods(ShopOffer offer, int pieces, int marked, dev.rushorrot.core.config.RulesConfig rules, dev.rushorrot.core.round.MonsterRole role) {
+            static Goods of(ServerPlayer player, ItemStack stack) {
+                var offer = CampKit.lockerGoods(stack).orElse(null);
+                var self = INSTANCES.get(player.level().getServer());
+                var r = self == null || offer == null ? null : self.access.committed().orElse(null);
+                var p = r == null ? null : r.participants().get(player.getUUID());
+                if (p == null) return null;
+                var counted = CampKit.pieces(stack, offer, r.rules(), p.monsterRole());
+                if (counted.refused()) return null;
+                var shown = CampKit.stacks(offer, r.rules(), p.monsterRole());
+                return new Goods(offer, counted.pieces(), shown.mark(counted.pieces()), r.rules(), p.monsterRole());
+            }
+
+            /** One stack of this kind showing these pieces and {@code other}'s together. */
+            ItemStack joined(Goods other) { return CampKit.goods(offer, pieces + other.pieces, rules, role); }
+        }
+
+        /** The first slot from {@code from} to {@code to} showing goods of {@code goods}' kind; null without one. */
+        private Slot kindIn(ServerPlayer player, Goods goods, int from, int to) {
+            for (int i = from; i < to; i++) {
+                var there = Goods.of(player, slots.get(i).getItem());
+                if (there != null && there.offer == goods.offer) return slots.get(i);
+            }
+            return null;
         }
 
         /** Tells why a click the locker turns down does nothing, before vanilla quietly ignores it. */
@@ -488,8 +544,8 @@ public final class MonsterLocker {
                 }
                 case QUICK_MOVE -> {
                     if (clicked.isEmpty()) yield null;
-                    if (!inLocker) yield !CampKit.lockerTakes(clicked) ? ONLY_STORABLE : fits(clicked, 0, SLOTS) ? null : FULL;
-                    yield fits(clicked, SLOTS, slots.size()) ? null : BACKPACK_FULL;
+                    if (!inLocker) yield !CampKit.lockerTakes(clicked) ? ONLY_STORABLE : fits(player, clicked, 0, SLOTS) ? null : FULL;
+                    yield fits(player, clicked, SLOTS, slots.size()) ? null : BACKPACK_FULL;
                 }
                 default -> null;
             };
@@ -518,8 +574,13 @@ public final class MonsterLocker {
             if (!moves.isEmpty()) self.queued.put(player.getUUID(), moves);
         }
 
-        /** Whether slots {@code from} to {@code to} have room for some of {@code stack}: an empty one, or its kind not full. */
-        private boolean fits(ItemStack stack, int from, int to) {
+        /**
+         * Whether slots {@code from} to {@code to} have room for some of {@code stack}: an empty one, its kind not full,
+         * or goods of its kind, which it joins however many there are ({@link #quickMoveStack}).
+         */
+        private boolean fits(ServerPlayer player, ItemStack stack, int from, int to) {
+            var goods = Goods.of(player, stack);
+            if (goods != null && kindIn(player, goods, from, to) != null) return true;
             for (int i = from; i < to; i++) {
                 var there = slots.get(i).getItem();
                 if (there.isEmpty() || ItemStack.isSameItemSameComponents(there, stack)
@@ -528,11 +589,24 @@ public final class MonsterLocker {
             return false;
         }
 
-        /** {@code ChestMenu}'s own shift click: the locker's slots only ever take what {@link Slot#mayPlace} lets in. */
+        /**
+         * {@code ChestMenu}'s own shift click: the locker's slots only ever take what {@link Slot#mayPlace} lets in. Goods
+         * whose kind the other side already shows join that slot whole, needing no free one, so one kind keeps to one
+         * slot on each side.
+         */
         @Override public ItemStack quickMoveStack(Player player, int index) {
             var slot = slots.get(index);
             if (!slot.hasItem()) return ItemStack.EMPTY;
             var stack = slot.getItem();
+            if (player instanceof ServerPlayer server && slot.mayPickup(server)) {
+                var goods = Goods.of(server, stack);
+                var target = goods == null ? null : index < SLOTS ? kindIn(server, goods, SLOTS, slots.size()) : kindIn(server, goods, 0, SLOTS);
+                if (target != null && target.mayPlace(stack)) {
+                    target.set(Goods.of(server, target.getItem()).joined(goods));
+                    slot.set(ItemStack.EMPTY);
+                    return ItemStack.EMPTY;
+                }
+            }
             var moved = stack.copy();
             if (index < SLOTS ? !moveItemStackTo(stack, SLOTS, slots.size(), true) : !moveItemStackTo(stack, 0, SLOTS, false))
                 return ItemStack.EMPTY;

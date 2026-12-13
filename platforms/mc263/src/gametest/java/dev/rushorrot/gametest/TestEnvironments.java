@@ -21,6 +21,12 @@ public final class TestEnvironments {
     public static final String HARD_MOB_GRIEFING = "rush_or_rot_gametest:hard_mob_griefing";
     /** Mob griefing off, for a blast that runs its real fuse over server ticks and must leave the shared ground whole. */
     public static final String NO_MOB_GRIEFING = "rush_or_rot_gametest:no_mob_griefing";
+    /**
+     * No rule changed: a batch of its own for a test that configures the camp's per-server services (CampKit, the
+     * locker) with its own record over several ticks. Every camp service ticks every player on the server, so in the
+     * default batch another test configuring them (CampTrophyGameTest) would project its record onto this one's bodies.
+     */
+    public static final String CAMP_SERVICES = "rush_or_rot_gametest:camp_services";
 
     private TestEnvironments() {}
 

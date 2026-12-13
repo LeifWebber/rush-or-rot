@@ -309,6 +309,10 @@ public final class LobbyInstallGameTest {
                                 "The trader faces the altar landing: " + trader);
                         test.assertFalse(plan.inZone(LobbyFunction.ALTAR_PAD, trader.x(), trader.y(), trader.z(), false), "Not on the altar pad: " + trader);
                         test.assertFalse(done.warnings().stream().anyMatch(p -> p.kind() == ProblemKind.FAR_FROM_TRADER), "No altar is far from a trader: " + done.warnings());
+                        // The operators are told where the trader and the locker actually went.
+                        var sites = done.fallbacks().sites();
+                        test.assertTrue(sites.contains(new FallbackFacilities.Site(LobbyFunction.TRADER, FallbackSites.Beside.ALTAR))
+                                && sites.contains(new FallbackFacilities.Site(LobbyFunction.LOCKER, FallbackSites.Beside.VAULTS)), "Told beside the altar and the vaults: " + sites);
                         var vault = plan.triggers(LobbyFunction.OMINOUS_VAULT).getFirst().block();
                         test.assertTrue(level.getBlockState(new BlockPos(vault.x(), vault.y(), vault.z()))
                                 .getValue(net.minecraft.world.level.block.VaultBlock.OMINOUS), "The ominous vault stand-in is ominous");
