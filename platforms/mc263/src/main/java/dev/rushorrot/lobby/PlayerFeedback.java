@@ -192,6 +192,7 @@ public final class PlayerFeedback {
             case ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER -> "右键展位选择角色，再右键目标模型追猎";
             case PAGE_PREV, PAGE_NEXT -> "右键翻页 · 只对你自己生效";
             case MERCHANT -> "选好角色后右键女巫，用怪物币买出击增强";
+            case TRADER -> "右键流浪商人，用绿宝石换复生图腾和复生补给";
             case VAULT -> "手持 " + Notices.key("试炼钥匙") + " 右键，开出一件一次性装备";
             case OMINOUS_VAULT -> "手持 " + Notices.key("不祥试炼钥匙") + " 右键，开出一件一次性装备";
             case LOCKER -> Notices.key("寄存柜") + " · 右键存取宝库装备，存着的不随出击带走，阵亡也不丢";

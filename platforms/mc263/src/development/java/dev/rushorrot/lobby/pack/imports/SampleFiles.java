@@ -346,6 +346,8 @@ public final class SampleFiles {
         for (int z : new int[]{12, 14}) for (int x = 6; x < 15; x += 2) markers.add(marker("display_slot", "point", new Cell(x, 1, z), ""));
         for (var model : List.of(Map.entry("role_zombie", 4), Map.entry("role_skeleton", 6), Map.entry("role_creeper", 13), Map.entry("merchant", 15)))
             markers.add(marker(model.getKey(), "model", new Cell(model.getValue(), 1, 8), ", \"yaw\": 180"));
+        // The wandering trader just east of the altar's wool, facing it.
+        markers.add(marker("trader", "model", new Cell(6, 1, 16), ", \"yaw\": 90"));
         for (var click : List.of(Map.entry("rules", 6), Map.entry("history", 8), Map.entry("page_prev", 12), Map.entry("page_next", 14)))
             markers.add(marker(click.getKey(), "click", new Cell(click.getValue(), 1, 18), ""));
         markers.add(marker("vault", "block", new Cell(16, 1, 16), ""));

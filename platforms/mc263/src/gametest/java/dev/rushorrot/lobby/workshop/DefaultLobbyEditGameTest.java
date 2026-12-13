@@ -38,14 +38,12 @@ import java.util.List;
 import java.util.OptionalInt;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.EnderChestBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.slf4j.Logger;
 import xyz.nucleoid.fantasy.RuntimeLevelHandle;
@@ -70,30 +68,48 @@ public final class DefaultLobbyEditGameTest {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     /**
-     * The locker (design 寄存柜 6), which the pack predates: an ender chest on the free cell between the two vaults,
-     * on the stone-brick strip they stand on, within a block of each and facing west the way they do.
+     * The middle of the altar pad (design 流浪商人与绿宝石 6): its floor is x 20–22, z -16..-14 at y 65, the beacon in
+     * the middle. The trader faces it.
      */
-    static final BlockPos LOCKER = new BlockPos(28, 65, 1);
-    static final float LOCKER_YAW = 90;
+    static final Point ALTAR = new Point(21.5, 65, -14.5, 0);
+    /**
+     * Where the trader may stand, in order: in line with the pad's middle row, 3, 2 then 4 blocks out from its east
+     * edge and its west one, then the same a row north and a row south; each at ground level (feet at y 65) or a step
+     * up. The first with solid ground below and two blocks of air wins.
+     */
+    static final List<BlockPos> TRADER_SPOTS = traderSpots();
+    private static List<BlockPos> traderSpots() {
+        var spots = new ArrayList<BlockPos>();
+        for (int z : new int[]{-15, -16, -14})
+            for (int x : new int[]{25, 17, 24, 18, 26, 16})
+                for (int y : new int[]{65, 66}) spots.add(new BlockPos(x, y, z));
+        return List.copyOf(spots);
+    }
 
     /**
      * The change itself, in the draft's world: returns the plan the scan must then find. Replace this for the next
-     * edit of the default lobby.
+     * edit of the default lobby. This one adds the wandering trader beside the revival altar (design 流浪商人与绿宝石 6),
+     * which the pack predates: a model marker on free ground next to the pad, facing it; no block is placed.
      */
     static LobbyPlan edit(ServerLevel level, LobbyPlan before) {
-        if (before.count(LobbyFunction.LOCKER) != 0) throw new IllegalStateException("默认大厅已经有【寄存柜】了：这一步编辑已经做过");
-        if (!level.getBlockState(LOCKER.above()).isAir() || !level.getBlockState(LOCKER.below()).isCollisionShapeFullBlock(level, LOCKER.below()))
-            throw new IllegalStateException(LOCKER.toShortString() + " 放不了寄存柜：默认大厅的布局变了");
-        put(level, LOCKER, Blocks.ENDER_CHEST.defaultBlockState().setValue(EnderChestBlock.FACING, Direction.fromYRot(LOCKER_YAW)), Blocks.AIR);
-        MarkerStands.spawnOn(level, MarkerSpec.simple(LobbyFunction.LOCKER, Binding.BLOCK), LOCKER, LOCKER_YAW);
-        var locker = new Trigger(LobbyFunction.LOCKER, cell(LOCKER), MarkerScan.blockId(level.getBlockState(LOCKER)), anchor(LOCKER, LOCKER_YAW));
-        // The scan lists markers by position (y, z, x); a block marker sits right above its block, where its anchor is
-        // too, as every trigger of this pack does, so sorting by anchor puts the locker where the scan will find it.
-        var triggers = new ArrayList<>(before.triggers());
-        triggers.add(locker);
-        triggers.sort(Comparator.<Trigger>comparingDouble(t -> t.anchor().y()).thenComparingDouble(t -> t.anchor().z())
-                .thenComparingDouble(t -> t.anchor().x()));
-        return new LobbyPlan(before.bounds(), triggers, before.models(), before.points(), before.zones(), before.altarLights(), before.texts(), before.seats(),
+        if (before.count(LobbyFunction.TRADER) != 0) throw new IllegalStateException("默认大厅已经有【流浪商人】了：这一步编辑已经做过");
+        var taken = new java.util.HashSet<>(dev.rushorrot.core.lobby.plan.FallbackSites.occupied(before));
+        var spot = TRADER_SPOTS.stream().filter(pos -> !taken.contains(cell(pos))
+                        && before.zones().values().stream().flatMap(List::stream).noneMatch(z -> z.contains(pos.getX() + .5, pos.getY(), pos.getZ() + .5, false))
+                        && level.getBlockState(pos).isAir() && level.getBlockState(pos.above()).isAir()
+                        && level.getBlockState(pos.below()).isCollisionShapeFullBlock(level, pos.below()))
+                .findFirst().orElseThrow(() -> new IllegalStateException("复生祭坛旁放不了流浪商人：默认大厅的布局变了，检查过的位置 "
+                        + TRADER_SPOTS.stream().map(BlockPos::toShortString).toList()));
+        // Whole degrees, so the marker's yaw reads back exactly as written.
+        float yaw = Math.round(dev.rushorrot.core.lobby.plan.FallbackSites.facing(cell(spot), ALTAR));
+        var at = new Point(spot.getX() + .5, spot.getY(), spot.getZ() + .5, yaw);
+        MarkerStands.spawn(level, MarkerSpec.simple(LobbyFunction.TRADER, Binding.MODEL), at.x(), at.y(), at.z(), yaw);
+        // The scan lists markers by position (y, z, x), models as well as triggers.
+        var models = new ArrayList<>(before.models());
+        models.add(new Model(LobbyFunction.TRADER, at));
+        models.sort(Comparator.<Model>comparingDouble(m -> m.point().y()).thenComparingDouble(m -> m.point().z())
+                .thenComparingDouble(m -> m.point().x()));
+        return new LobbyPlan(before.bounds(), before.triggers(), models, before.points(), before.zones(), before.altarLights(), before.texts(), before.seats(),
                 before.archiveRanks());
     }
 

@@ -29,6 +29,8 @@ public enum ProblemKind {
     FAR_FROM_ALTAR,
     /** A vault farther than {@link LobbyPlanValidator#LOCKER_REACH} from every locker (design 寄存柜 6). */
     FAR_FROM_LOCKER,
+    /** An altar farther than {@link LobbyPlanValidator#TRADER_REACH} from every trader (design 流浪商人与绿宝石 6). */
+    FAR_FROM_TRADER,
     /** Credit stands that do not match the credits: more people than stands, or stands for nobody. */
     CREDITS
 }

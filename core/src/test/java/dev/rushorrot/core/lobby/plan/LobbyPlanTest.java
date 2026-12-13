@@ -38,6 +38,13 @@ class LobbyPlanTest {
             block(OMINOUS_VAULT, 29, "minecraft:vault");
             block(LOCKER, 28, "minecraft:ender_chest");
             for (var f : List.of(ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT)) models.add(new Model(f, new Point(17 + 4 * models.size(), 65, -4, 0)));
+            // Beside the altar pad, facing it.
+            models.add(new Model(TRADER, new Point(24.5, 65, -14.5, 90)));
+        }
+        /** Moves the one trader to {@code (x, y, z)}, for an altar moved away from the draft's own. */
+        void trader(double x, double y, double z) {
+            models.removeIf(m -> m.function() == TRADER);
+            models.add(new Model(TRADER, new Point(x, y, z, 0)));
         }
         void zone(LobbyFunction f, Zone zone) { zones.computeIfAbsent(f, k -> new ArrayList<>()).add(zone); }
         void point(LobbyFunction f, double x, double y, double z) { points.computeIfAbsent(f, k -> new ArrayList<>()).add(new Point(x, y, z, 0)); }
@@ -154,6 +161,7 @@ class LobbyPlanTest {
     @Test void seatsOfTheAssemblyAndTheAltarStayOutOfEachOthersZones() {
         var draft = new Draft();
         draft.seats.put(ALTAR_PAD, List.of(new Seat.Bed(new Cell(0, 64, -16))));
+        draft.trader(10.5, 65, -15.5); // Within reach of both the pad and the bed.
         var problems = draft.problems();
         assertEquals(List.of(ProblemKind.ZONE), kinds(problems));
         assertEquals(ALTAR_PAD, problems.getFirst().function());
@@ -163,6 +171,7 @@ class LobbyPlanTest {
         assertEquals(List.of(ProblemKind.ZONE), kinds(cushion.problems()), "An assembly cushion on the altar pad");
         var apart = new Draft();
         apart.seats.put(ALTAR_PAD, List.of(new Seat.Ride(new Point(10.5, 65, 10.5, 0), 1)));
+        apart.trader(16.5, 65, -2.5); // Within reach of both the pad and the cushion.
         apart.seats.put(ASSEMBLY, List.of(new Seat.Bed(new Cell(-5, 64, 5))));
         assertEquals(List.of(), apart.problems());
     }
@@ -238,9 +247,11 @@ class LobbyPlanTest {
         assertEquals(List.of(ProblemKind.ZONE), kinds(draft.problems()));
         var altar = new Draft();
         altar.zone(ALTAR_PAD, new Zone.Floor(Set.of(new Cell(0, 63, -16))));
+        altar.trader(10.5, 65, -15.5); // Within reach of both pads.
         assertEquals(List.of(ProblemKind.ZONE), kinds(altar.problems()));
         var apart = new Draft();
         apart.zone(ALTAR_PAD, Zone.box(new Cell(24, 64, 14), 1, 1, 1)); // altar pad may share the courtyard
+        apart.trader(24.5, 65, 0.5); // Within reach of both pads.
         assertEquals(List.of(), apart.problems());
     }
     @Test void landingsStayOutOfAssemblyAndAltarPad() {
@@ -304,6 +315,7 @@ class LobbyPlanTest {
         // A box pad counts from its nearest column, at any height its feet may stand.
         var box = new Draft();
         box.zones.put(ALTAR_PAD, new ArrayList<>(List.of(Zone.box(new Cell(40, 64, 0), 1, 2, 1))));
+        box.trader(44.5, 65, 0.5);
         box.points.put(LANDING_ALTAR, new ArrayList<>(List.of(new Point(45.5, 65, 0.5, 0), new Point(49.5, 69, 0.5, 0), new Point(50.5, 66, 0.5, 0))));
         assertEquals(List.of(new Cell(50, 66, 0)), box.problems().stream().map(Problem::where).toList());
 
@@ -311,6 +323,7 @@ class LobbyPlanTest {
         var bed = new Draft();
         bed.zones.remove(ALTAR_PAD);
         bed.seats.put(ALTAR_PAD, List.of(new Seat.Bed(new Cell(40, 64, -15))));
+        bed.trader(42.5, 65, -14.5);
         bed.points.put(LANDING_ALTAR, new ArrayList<>(List.of(new Point(42.5, 65, -14.5, 0), new Point(48.5, 65, -14.5, 0), new Point(40.5, 65, -5.5, 0))));
         assertEquals(List.of(new Cell(40, 65, -6)), bed.problems().stream().map(Problem::where).toList());
     }
@@ -353,6 +366,56 @@ class LobbyPlanTest {
         for (var c : List.of(new Cell(22, 65, 1), new Cell(34, 65, 1), new Cell(-20, 65, 1)))
             draft.triggers.add(new Trigger(LOCKER, c, "minecraft:ender_chest", new Point(c.x() + .5, 66, c.z() + .5, 0)));
         assertEquals(List.of(), draft.problems(), "Every vault has a locker within five blocks");
+    }
+    @Test void aMissingTraderBlocksPublishingAndHasAFallback() {
+        var draft = new Draft();
+        draft.models.removeIf(m -> m.function() == TRADER);
+        var problems = draft.problems();
+        assertEquals(List.of(ProblemKind.MISSING), kinds(problems), "No trader, no distance reminder either");
+        assertEquals(Severity.ERROR, problems.getFirst().severity(), "The workshop does not publish without one");
+        assertEquals("缺少【流浪商人】：放一个流浪商人模型或绑定一个点击方块或实体", problems.getFirst().message());
+        assertEquals(List.of(TRADER), LobbyPlanValidator.missingWithFallback(problems), "An old pack gets a stand-in");
+        assertEquals(List.of(new PublishBlockers.Need(TRADER, Binding.MODEL, 1, false)), PublishBlockers.needs(problems, f -> 0),
+                "The checklist hands out a model marker");
+    }
+    @Test void anAltarFartherThanSixteenBlocksFromEveryTraderIsWarnedAbout() {
+        // The pad's floor is (20, 64, -15) and (21, 64, -15): players stand at y 65, the nearer at (21.5, 65, -14.5).
+        assertEquals(List.of(), farFromTrader(new Point(37.5, 65, -14.5, 0)), "Exactly sixteen blocks from the pad is near enough");
+        assertEquals(List.of(), farFromTrader(new Point(21.5, 65 + 16, -14.5, 0)), "So is sixteen straight up");
+        var far = farFromTrader(new Point(37.6, 65, -14.5, 0));
+        assertEquals(1, far.size(), "Just over sixteen: " + far);
+        var problem = far.getFirst();
+        assertEquals(Severity.WARNING, problem.severity());
+        assertEquals(TRADER, problem.function());
+        var anchor = new Draft().build().zones(ALTAR_PAD).getFirst().anchor().cell();
+        assertEquals(anchor, problem.where(), "Placed at the altar it names");
+        assertEquals("流浪商人距离复生祭坛（" + anchor.x() + " " + anchor.y() + " " + anchor.z() + "）太远，玩家复生前买补给可能不方便",
+                problem.message());
+        assertEquals("【流浪商人】离复生祭坛太远", PublishBlockers.label(problem));
+
+        // A trader bound by a click stands at its anchor; the nearest of several traders counts.
+        var draft = new Draft();
+        draft.models.removeIf(m -> m.function() == TRADER);
+        draft.models.add(new Model(TRADER, new Point(-30.5, 65, -14.5, 0)));
+        draft.triggers.add(new Trigger(TRADER, new Cell(30, 65, -15), "minecraft:barrel", new Point(30.5, 66, -14.5, 0)));
+        assertEquals(List.of(), draft.problems(), "The clicked trader is near the altar");
+
+        // Every altar is checked on its own: a far second pad and a far bed each get a reminder.
+        var two = new Draft();
+        two.zones.get(ALTAR_PAD).add(Zone.box(new Cell(-40, 64, -40), 1, 2, 1));
+        two.seats.put(ALTAR_PAD, List.of(new Seat.Bed(new Cell(40, 64, 40))));
+        var reminders = two.problems();
+        assertTrue(reminders.stream().allMatch(p -> p.kind() == ProblemKind.FAR_FROM_TRADER), reminders.toString());
+        assertEquals(List.of(new Cell(-40, 64, -40), new Cell(40, 64, 40)), reminders.stream().map(Problem::where).toList());
+    }
+    /** The problems of the draft with its one trader moved to {@code at}, all of them distance reminders. */
+    private static List<Problem> farFromTrader(Point at) {
+        var draft = new Draft();
+        draft.models.removeIf(m -> m.function() == TRADER);
+        draft.models.add(new Model(TRADER, at));
+        var problems = draft.problems();
+        assertTrue(problems.stream().allMatch(p -> p.kind() == ProblemKind.FAR_FROM_TRADER), problems.toString());
+        return problems;
     }
     /** The problems of the draft with its one locker moved to {@code at}, all of them distance reminders. */
     private static List<Problem> farFromLocker(Cell at) {

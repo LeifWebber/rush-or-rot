@@ -175,4 +175,68 @@ class FallbackSitesTest {
         var next = FallbackSites.lockers(plan, CENTER, List.of(first), cell -> true).getFirst().cell();
         assertTrue(distance(first, next) >= 2, first + " / " + next);
     }
+
+    // Trader stand-ins (design 流浪商人与绿宝石 6), on the built-in camp without its trader: altar landings at
+    // (19.5 65 -10.5), (21.5 …) and (23.5 …), the pad's floor around the beacon at (21 65 -15).
+    private static final Point ALTAR_LANDING = new Point(19.5, 65, -10.5, 180);
+
+    private static LobbyPlan withoutTrader() {
+        var plan = CampPlanFixture.build(0, 65, 0);
+        return new LobbyPlan(plan.bounds(), plan.triggers(), plan.models().stream().filter(m -> m.function() != LobbyFunction.TRADER).toList(),
+                plan.points(), plan.zones(), plan.altarLights(), plan.texts(), plan.seats());
+    }
+    private static LobbyPlan withTrader(LobbyPlan plan, FallbackSites.Trader trader) {
+        var c = trader.cell();
+        return plan.withAdditions(List.of(), List.of(new Model(LobbyFunction.TRADER, new Point(c.x() + .5, c.y(), c.z() + .5, trader.yaw()))));
+    }
+    /** A cell a body would stand in on the pad, whose floor is the ring at y 65 around the beacon (21 65 -15). */
+    private static boolean onThePad(Cell c) {
+        return c.x() >= 20 && c.x() <= 22 && c.z() >= -16 && c.z() <= -14 && !(c.x() == 21 && c.z() == -15) && c.y() >= 65;
+    }
+
+    @Test void theTraderGoesBesideTheFirstAltarLandingFacingIt() {
+        var plan = withoutTrader();
+        assertEquals(ALTAR_LANDING, LandingRules.candidates(plan, Landing.ALTAR).getFirst(), "The fixture's first altar landing");
+        var trader = FallbackSites.trader(plan, CENTER, List.of(), cell -> true).orElseThrow();
+        var cell = trader.cell();
+        double d = distance(cell, ALTAR_LANDING.cell());
+        assertTrue(d >= FallbackSites.TRADER_MIN && d <= FallbackSites.TRADER_MAX, "2 to 5 blocks from the landing: " + cell);
+        assertEquals(new Cell(19, 65, -13), cell, "The nearest acceptable cell, ties by z");
+        assertEquals(FallbackSites.facing(cell, ALTAR_LANDING), trader.yaw(), 1e-4, "facing the landing");
+        for (var zone : List.of(LobbyFunction.ALTAR_PAD, LobbyFunction.COURTYARD, LobbyFunction.ASSEMBLY))
+            assertFalse(plan.inZone(zone, cell.x() + .5, cell.y(), cell.z() + .5, false), "not in the " + zone.id() + ": " + cell);
+        for (var taken : FallbackSites.occupied(plan)) assertTrue(distance(taken, cell) >= 2, "clear of " + taken + ": " + cell);
+        assertEquals(List.of(), LobbyPlanValidator.validate(withTrader(plan, trader), 64), "A complete camp, near the altar");
+    }
+
+    @Test void theTraderNeverStandsOnThePad() {
+        var plan = withoutTrader();
+        // The world offers only the pad near the altar, and the central landing's ring.
+        FallbackSites.Ground ground = cell -> onThePad(cell) || distance(cell, CENTER.cell()) <= FallbackSites.MAX_RADIUS;
+        var trader = FallbackSites.trader(plan, CENTER, List.of(), ground).orElseThrow();
+        assertFalse(onThePad(trader.cell()), trader.toString());
+        assertEquals(FallbackSites.find(plan, CENTER, List.of(), ground).orElseThrow(), trader.cell(), "beside the central landing");
+    }
+
+    @Test void noRoomBesideTheAltarFallsBackToTheCentralLanding() {
+        var plan = withoutTrader();
+        FallbackSites.Ground ground = cell -> distance(cell, ALTAR_LANDING.cell()) > FallbackSites.TRADER_MAX;
+        var trader = FallbackSites.trader(plan, CENTER, List.of(), ground).orElseThrow();
+        assertEquals(FallbackSites.find(plan, CENTER, List.of(), ground).orElseThrow(), trader.cell(), "beside the central landing");
+        assertEquals(FallbackSites.facing(trader.cell(), CENTER), trader.yaw(), 1e-4, "facing the central landing");
+        var far = LobbyPlanValidator.validate(withTrader(plan, trader), 64);
+        assertEquals(List.of(ProblemKind.FAR_FROM_TRADER), far.stream().map(Problem::kind).toList(), "acceptance reports it far: " + far);
+    }
+
+    @Test void theTraderKeepsClearOfEarlierStandIns() {
+        var plan = withoutTrader();
+        var first = FallbackSites.trader(plan, CENTER, List.of(), cell -> true).orElseThrow().cell();
+        var next = FallbackSites.trader(plan, CENTER, List.of(first), cell -> true).orElseThrow().cell();
+        assertTrue(distance(first, next) >= 2, first + " / " + next);
+        assertTrue(distance(next, ALTAR_LANDING.cell()) <= FallbackSites.TRADER_MAX, "still beside the altar: " + next);
+    }
+
+    @Test void noRoomAnywhereMeansNoTrader() {
+        assertTrue(FallbackSites.trader(withoutTrader(), CENTER, List.of(), cell -> false).isEmpty());
+    }
 }

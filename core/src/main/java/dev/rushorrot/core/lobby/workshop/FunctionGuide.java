@@ -36,7 +36,7 @@ public final class FunctionGuide {
         COURTYARD("怪物庭院", "怪物待命、选角色、发起追猎的地方",
                 List.of(LobbyFunction.COURTYARD, LANDING_MONSTER, DISPLAY_SLOT, PAGE_PREV, PAGE_NEXT,
                         ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT, VAULT, OMINOUS_VAULT, LOCKER)),
-        ALTAR("复生祭坛", "怪物带着复生图腾重返人间的地方", List.of(ALTAR_PAD, LANDING_ALTAR, ALTAR_LIGHT)),
+        ALTAR("复生祭坛", "怪物带着复生图腾重返人间的地方", List.of(ALTAR_PAD, LANDING_ALTAR, ALTAR_LIGHT, TRADER)),
         NOTICES("告示", "规则、战绩和营地状态", List.of(RULES, HISTORY, STATUS)),
         HONOURS("荣誉与档案", "冠军和历届成绩，全部可选", List.of(PODIUM, ARCHIVE_SLOT, ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX, ARCHIVE_TITLE)),
         CREDITS("署名", "大厅的名字和作者，全部可选", List.of(LobbyFunction.CREDITS, AUTHOR_SLOT, COAUTHOR_SLOT));
@@ -67,6 +67,7 @@ public final class FunctionGuide {
             case ROLE_SKELETON -> "怪物右键选择化身骷髅";
             case ROLE_CREEPER -> "怪物右键选择化身苦力怕";
             case MERCHANT -> "怪物右键女巫，用怪物币买出击增强";
+            case TRADER -> "怪物右键流浪商人，用绿宝石换复生图腾和复生补给";
             case VAULT -> "怪物手持试炼钥匙右键，开出一件装备";
             case OMINOUS_VAULT -> "怪物手持不祥试炼钥匙右键，开出一件装备";
             case LOCKER -> "怪物把这次不想带的宝库装备存进去";
@@ -100,6 +101,7 @@ public final class FunctionGuide {
             case ROLE_CREEPER -> List.of("挑战中要先花怪物币解锁");
             case VAULT, OMINOUS_VAULT -> List.of("只有僵尸和骷髅能开，钥匙向女巫购买");
             case LOCKER -> List.of("建议放在宝库旁 " + (int) LobbyPlanValidator.LOCKER_REACH + " 格内");
+            case TRADER -> List.of("放在复生祭坛旁，" + (int) LobbyPlanValidator.TRADER_REACH + " 格以内");
             case ALTAR_PAD -> List.of("床、坐垫、船也能用绑定杖绑成席位", "不能和【集结区】重叠");
             case LANDING_ALTAR -> List.of("放在祭坛跟前 8 格内，别压在祭坛上", "轮流使用，免得多人同时传送时叠在一起");
             case ALTAR_LIGHT -> List.of("放在信标正上方的遮光玻璃上");
@@ -123,6 +125,7 @@ public final class FunctionGuide {
             case MODEL -> "必需 · 不放时安装会补一个临时模型";
             case VAULT -> "必需 · 不放时安装会补一个临时宝库";
             case ENDER_CHEST -> "必需 · 不放时安装会在宝库旁补一个临时寄存柜";
+            case ALTAR_MODEL -> "必需 · 不放时安装会在祭坛旁补一个临时模型";
         };
     }
 

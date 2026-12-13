@@ -8,7 +8,7 @@ import java.util.*;
  * landing; floor below). The default lobby pack ({@code default.rorlobby}, anchor 0 65 0) was exported from exactly
  * this layout, except that its altar pad also holds the gold cell under the beacon; the podium was added later, on a
  * chiseled stone brick east of the record desk, and after it the archive on the lawn south of the record desk; the
- * second and third landing of each kind came last. Kept as a realistic fixture for the core rules, which have no JSON
+ * second and third landing of each kind came next, and the trader beside the altar last. Kept as a realistic fixture for the core rules, which have no JSON
  * reader for the pack itself.
  */
 public final class CampPlanFixture {
@@ -40,7 +40,9 @@ public final class CampPlanFixture {
                 new Model(LobbyFunction.ROLE_ZOMBIE, at.point(17, -4, 0)),
                 new Model(LobbyFunction.ROLE_SKELETON, at.point(21, -4, 0)),
                 new Model(LobbyFunction.ROLE_CREEPER, at.point(25, -4, 0)),
-                new Model(LobbyFunction.MERCHANT, at.point(29, -4, 0)));
+                new Model(LobbyFunction.MERCHANT, at.point(29, -4, 0)),
+                // East of the altar pad, in line with its middle row, facing it (design 流浪商人与绿宝石 6).
+                new Model(LobbyFunction.TRADER, at.point(25, -15, 90)));
 
         var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
         // Three of each landing (the scan's (y, z, x) order), side by side so arrivals together do not stand in one another.

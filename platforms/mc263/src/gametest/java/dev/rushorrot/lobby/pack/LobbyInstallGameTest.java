@@ -36,10 +36,11 @@ import net.minecraft.world.phys.AABB;
 public final class LobbyInstallGameTest {
     private static final int MAX_SIZE = 256;
     /**
-     * Every marker of the default pack: 3 zones, 35 points (three of each landing, the podium and the five archive stands among them), 4 models,
-     * 10 triggers (the locker between the vaults among them), the altar light, the status sign and the archive's title sign.
+     * Every marker of the default pack: 3 zones, 35 points (three of each landing, the podium and the five archive stands among them), 5 models
+     * (the trader beside the altar among them), 10 triggers (the locker between the vaults among them), the altar light, the status sign
+     * and the archive's title sign.
      */
-    private static final int DEFAULT_MARKERS = 55;
+    private static final int DEFAULT_MARKERS = 56;
 
     /** GameTests tick unthrottled; chunk generation and entity IO run on worker threads by wall clock. */
     @GameTest(maxTicks = 60000)
@@ -222,7 +223,9 @@ public final class LobbyInstallGameTest {
         var key = testKey();
         // The locker is taken out with the rest, so its stand-ins stay covered now that the default pack has its own;
         // its ender chest stays in the tiles, unbound, so the stand-ins have to find other room beside the vaults.
-        var missing = List.of(LobbyFunction.HISTORY, LobbyFunction.PAGE_NEXT, LobbyFunction.ROLE_ZOMBIE, LobbyFunction.OMINOUS_VAULT, LobbyFunction.LOCKER);
+        // So is the trader, which goes beside the altar landing.
+        var missing = List.of(LobbyFunction.HISTORY, LobbyFunction.PAGE_NEXT, LobbyFunction.ROLE_ZOMBIE, LobbyFunction.OMINOUS_VAULT, LobbyFunction.LOCKER,
+                LobbyFunction.TRADER);
         Path partial;
         try (var in = LobbyInstall.Source.builtIn().open()) {
             var contents = PackFile.read(in, PackLimits.forServer(MAX_SIZE));
@@ -292,6 +295,20 @@ public final class LobbyInstallGameTest {
                                     <= LobbyPlanValidator.LOCKER_REACH * LobbyPlanValidator.LOCKER_REACH), "A locker within reach of " + v.id() + " at " + at + ": " + lockers);
                         }
                         test.assertFalse(done.warnings().stream().anyMatch(p -> p.kind() == ProblemKind.FAR_FROM_LOCKER), "No vault is far from a locker: " + done.warnings());
+                        // The trader goes beside the first altar landing (design 流浪商人与绿宝石 6), facing it.
+                        var altar = LandingRules.candidates(plan, Landing.ALTAR).getFirst();
+                        var traders = plan.models(LobbyFunction.TRADER);
+                        test.assertValueEqual(traders.size(), 1, "One trader stand-in");
+                        var trader = traders.getFirst().point();
+                        var cell = trader.cell();
+                        double away = Math.sqrt(Math.pow(cell.x() - altar.cell().x(), 2) + Math.pow(cell.y() - altar.cell().y(), 2)
+                                + Math.pow(cell.z() - altar.cell().z(), 2));
+                        test.assertTrue(away >= FallbackSites.TRADER_MIN && away <= FallbackSites.TRADER_MAX,
+                                "The trader stands 2 to 5 blocks from the altar landing " + altar + ": " + trader);
+                        test.assertTrue(Math.abs(net.minecraft.util.Mth.wrapDegrees(trader.yaw() - FallbackSites.facing(cell, altar))) < .01,
+                                "The trader faces the altar landing: " + trader);
+                        test.assertFalse(plan.inZone(LobbyFunction.ALTAR_PAD, trader.x(), trader.y(), trader.z(), false), "Not on the altar pad: " + trader);
+                        test.assertFalse(done.warnings().stream().anyMatch(p -> p.kind() == ProblemKind.FAR_FROM_TRADER), "No altar is far from a trader: " + done.warnings());
                         var vault = plan.triggers(LobbyFunction.OMINOUS_VAULT).getFirst().block();
                         test.assertTrue(level.getBlockState(new BlockPos(vault.x(), vault.y(), vault.z()))
                                 .getValue(net.minecraft.world.level.block.VaultBlock.OMINOUS), "The ominous vault stand-in is ominous");

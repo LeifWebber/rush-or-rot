@@ -96,7 +96,7 @@ public final class HumanEntryGameTest {
                     LobbyInteractions.tick(f.server);
                     var router = LobbyInteractions.get(f.server).orElseThrow();
                     var ids = router.roleModels().view(f.a.player);
-                    test.assertValueEqual(ids.size(), 4, "Reconnect restores the three native monster models and the witch");
+                    test.assertValueEqual(ids.size(), 5, "Reconnect restores the three native monster models, the witch and the trader");
                     test.assertTrue(ids.values().stream().flatMap(List::stream).noneMatch(id -> f.oldRoleModels.values().stream().anyMatch(old -> old.contains(id))),
                             "Reconnect never reuses stale role IDs");
                     HuntInputFixtures.click(f.a.player, f.oldRoleModels.get(LobbyFunction.ROLE_ZOMBIE).getFirst(), InteractionHand.MAIN_HAND);
@@ -354,7 +354,7 @@ public final class HumanEntryGameTest {
             LobbyInteractions.tick(server);
             var router = LobbyInteractions.get(server).orElseThrow();
             var ids = router.roleModels().view(a.player);
-            test.assertValueEqual(ids.size(), 4, "Waiting humans see all three monster choices and the witch merchant");
+            test.assertValueEqual(ids.size(), 5, "Waiting humans see all three monster choices, the witch merchant and the wandering trader");
             var others = router.roleModels().view(b.player).values().stream().flatMap(List::stream).toList();
             test.assertTrue(ids.values().stream().flatMap(List::stream).noneMatch(others::contains), "Each connection owns independent role IDs");
             for (var facility : List.of(LobbyFunction.ROLE_ZOMBIE, LobbyFunction.ROLE_SKELETON, LobbyFunction.ROLE_CREEPER)) {
@@ -376,6 +376,10 @@ public final class HumanEntryGameTest {
             test.assertTrue(a.client.packets(ClientboundAddEntityPacket.class).stream().anyMatch(p -> p.getId() == witch
                             && p.getType() == net.minecraft.world.entity.EntityTypes.WITCH), "The merchant is a native witch model");
             test.assertTrue(a.player.level().getEntity(witch) == null, "The witch is never a live mob");
+            int trader = ids.get(LobbyFunction.TRADER).getFirst();
+            test.assertTrue(a.client.packets(ClientboundAddEntityPacket.class).stream().anyMatch(p -> p.getId() == trader
+                            && p.getType() == net.minecraft.world.entity.EntityTypes.WANDERING_TRADER), "The trader is a native wandering trader model");
+            test.assertTrue(a.player.level().getEntity(trader) == null, "The trader is never a live mob");
             test.assertTrue(a.client.packets().stream().anyMatch(p -> p instanceof ClientboundSetEquipmentPacket equipment
                     && equipment.getEntity() == ids.get(LobbyFunction.ROLE_SKELETON).getFirst()
                     && equipment.getSlots().stream().anyMatch(slot -> slot.getFirst() == net.minecraft.world.entity.EquipmentSlot.MAINHAND

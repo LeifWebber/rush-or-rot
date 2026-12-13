@@ -38,6 +38,9 @@ class FunctionGuideTest {
                 "The locker sits right after the vaults it serves");
         assertTrue(FunctionGuide.tips(LOCKER).getFirst().contains("5 格"), FunctionGuide.tips(LOCKER).toString());
         assertEquals(FunctionGuide.Group.ALTAR, FunctionGuide.Group.of(LANDING_ALTAR));
+        var altar = FunctionGuide.Group.ALTAR.functions;
+        assertEquals(TRADER, altar.getLast(), "The trader waits beside the altar, not in the courtyard");
+        assertEquals(List.of("放在复生祭坛旁，16 格以内"), FunctionGuide.tips(TRADER));
     }
 
     @Test void everyLineIsPlainAndNarrow() {
@@ -70,6 +73,7 @@ class FunctionGuideTest {
         assertEquals("必需 · 不放时安装会补一个临时讲台", FunctionGuide.count(RULES));
         assertEquals("必需 · 不放时安装会补一个临时宝库", FunctionGuide.count(OMINOUS_VAULT));
         assertEquals("必需 · 不放时安装会在宝库旁补一个临时寄存柜", FunctionGuide.count(LOCKER));
+        assertEquals("必需 · 不放时安装会在祭坛旁补一个临时模型", FunctionGuide.count(TRADER));
     }
 
     @Test void zonesNameTheirShape() {

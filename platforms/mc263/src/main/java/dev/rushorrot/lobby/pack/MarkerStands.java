@@ -201,6 +201,7 @@ public final class MarkerStands {
             case ROLE_SKELETON -> Items.SKELETON_SPAWN_EGG;
             case ROLE_CREEPER -> Items.CREEPER_SPAWN_EGG;
             case MERCHANT -> Items.WITCH_SPAWN_EGG;
+            case TRADER -> Items.WANDERING_TRADER_SPAWN_EGG;
             default -> throw new IllegalArgumentException(function.id() + " shows no model");
         };
     }
@@ -222,6 +223,7 @@ public final class MarkerStands {
             case ROLE_SKELETON -> Items.SKELETON_SKULL;
             case ROLE_CREEPER -> Items.CREEPER_HEAD;
             case MERCHANT -> Items.POTION;
+            case TRADER -> Items.EMERALD;
             case VAULT -> Items.TRIAL_KEY;
             case OMINOUS_VAULT -> Items.OMINOUS_TRIAL_KEY;
             case LOCKER -> Items.ENDER_CHEST;

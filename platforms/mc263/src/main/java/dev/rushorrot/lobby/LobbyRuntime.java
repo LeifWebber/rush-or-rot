@@ -1056,7 +1056,7 @@ public final class LobbyRuntime {
             case ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX -> LobbyContext.HISTORY;
             case VAULT, OMINOUS_VAULT, LOCKER -> LobbyContext.DISPLAY;
             // The courtyard facilities explain their own refusal when used, so their click always gets through.
-            case PAGE_PREV, PAGE_NEXT, MERCHANT -> LobbyContext.RULES;
+            case PAGE_PREV, PAGE_NEXT, MERCHANT, TRADER -> LobbyContext.RULES;
             // Every role booth, whichever role it picks.
             default -> {
                 if (function.monsterRole().isEmpty()) throw new IllegalArgumentException("Not a clickable lobby function: " + function.id());
@@ -1086,7 +1086,7 @@ public final class LobbyRuntime {
             case ARCHIVE_INDEX -> LobbyInteractions.get(player.level().getServer()).ifPresent(router -> router.archive().openIndex(player));
             case VAULT, OMINOUS_VAULT -> MonsterVaults.use(player, function == LobbyFunction.OMINOUS_VAULT
                     ? ShopOffer.OMINOUS_KEY : ShopOffer.TRIAL_KEY, java.util.Objects.requireNonNull(clicked, "vault position"));
-            case PAGE_PREV, PAGE_NEXT, MERCHANT -> courtyard(player, function, priced ? Entry.PRICED : Entry.UNPRICED, null);
+            case PAGE_PREV, PAGE_NEXT, MERCHANT, TRADER -> courtyard(player, function, priced ? Entry.PRICED : Entry.UNPRICED, null);
             // Never the player's real ender chest: the router consumed the click before vanilla saw it.
             case LOCKER -> MonsterLocker.use(player, java.util.Objects.requireNonNull(clicked, "locker position"));
             // Every role booth, whichever role it picks.
@@ -1113,6 +1113,7 @@ public final class LobbyRuntime {
             Notices.refuse(player, "庭院只在极限挑战或救场期间开放"); return;
         }
         if (function == LobbyFunction.MERCHANT) { MonsterShop.open(player); return; }
+        if (function == LobbyFunction.TRADER) { TraderShop.open(player); return; }
         if (function == LobbyFunction.PAGE_PREV || function == LobbyFunction.PAGE_NEXT) {
             var projections = LobbyInteractions.get(player.level().getServer()).orElseThrow().projections();
             projections.turn(player, function == LobbyFunction.PAGE_NEXT ? 1 : -1);
