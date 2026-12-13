@@ -57,13 +57,20 @@ import java.util.function.Supplier;
  * Main-thread arbiter plus one SQLite worker. Platform gates must verify worlds
  * and player profiles before participation is enabled.
  *
- * <p>Besides the event commit line it still holds death evidence and totem settlement, full-checkpoint save and
- * recovery (storage recheck included), and the admin write line: when an audited admin transition or admin write may
- * run, and how it is committed. The record queries live in {@link RoundRecords}, reached through {@link #records()}
- * and gated here (lifecycle state, query budget); monster damage crediting lives in {@link DamageCredit}, reached
- * through {@link #damageCredit()}, admitted here and committed through the event queue; the admin operations live in
- * {@link RoundAdmin}, reached through {@link #admin()} and committed through {@link RoundAdmin.AdminLine}. All state
- * is read and written on the main thread only; the IO thread touches only the store.
+ * <p>It owns the event commit line: queueing events, writing each {@link RoundEngine} proposal before accepting it,
+ * checkpoints and shutdown. Beside it, it still holds death evidence with the terminal (first dragon) judgement, which
+ * the freeze and shutdown guards read; full-checkpoint save and recovery, the storage recheck included; and the admin
+ * write line, deciding when an audited admin transition or write may run and committing it. The rest lives apart,
+ * each part reaching the session only through a narrow interface:
+ * <ul>
+ * <li>{@link RoundRecords} ({@link #records()}): record queries, gated here by lifecycle state and query budget;</li>
+ * <li>{@link DamageCredit} ({@link #damageCredit()}): monster damage crediting, admitted here and committed through
+ * the event queue;</li>
+ * <li>{@link RoundAdmin} ({@link #admin()}): the admin operations, committed through {@link RoundAdmin.AdminLine};</li>
+ * <li>{@link TotemSaves} ({@link #totemSaves()}): in-place revivals in flight, admitted here, queued through the
+ * event queue and released on each commit callback.</li>
+ * </ul>
+ * All state, theirs included, is read and written on the main thread only; the IO thread touches only the store.
  */
 public final class RoundSession implements AutoCloseable {
     public enum State { OPENING, OPEN, FAILED, RECHECKING, CLOSED }
@@ -136,13 +143,6 @@ public final class RoundSession implements AutoCloseable {
     private final Map<UUID, Map<UUID, RoundDeath>> deathBatches = new LinkedHashMap<>();
     private record DeathIdentity(int life, int deployment) {}
     private final Map<UUID, DeathIdentity> capturedDeaths = new LinkedHashMap<>();
-    // In-place revivals already performed in the world, per (player, life), whose TOTEM_SAVE event has not committed;
-    // and the queued event of each with the revival totem it dropped, if any, released on that event's commit callback
-    // whatever its outcome.
-    private record TotemSaveKey(UUID player, int life) {}
-    private record TotemSaveEvent(TotemSaveKey key, Optional<UUID> drop) {}
-    private final Map<TotemSaveKey, Integer> totemSaves = new LinkedHashMap<>();
-    private final Map<UUID, TotemSaveEvent> totemSaveEvents = new LinkedHashMap<>();
     private CompletableFuture<CommitResult> pendingRotationWrite;
     private RoundSnapshot pendingNextRound;
     private Long shutdownBoundary;
@@ -165,6 +165,7 @@ public final class RoundSession implements AutoCloseable {
             () -> engine == null ? Long.MAX_VALUE : engine.committed().sequence());
     /** Commits through {@link #enqueueAt}; a hit is admitted only while the session would accept it for that round. */
     private final DamageCredit damageCredit;
+    private final TotemSaves totemSaves;
     private final RoundAdmin admin = new RoundAdmin(new RoundAdmin.AdminLine() {
         @Override public void transition(String actor, String reason, boolean abort, Function<RoundEngine, RoundTransition> proposal,
                 Consumer<Reply> reply, String success, String action, Function<RoundSnapshot, String> values) {
@@ -205,6 +206,18 @@ public final class RoundSession implements AutoCloseable {
         this.database = database.toAbsolutePath().normalize();
         this.clock = Objects.requireNonNull(clock);
         // Reads the clock field on each use: gametests swap it reflectively.
+        this.totemSaves = new TotemSaves(new TotemSaves.Line() {
+            @Override public boolean savesOpen(long now) {
+                return !(stopping || state != State.OPEN || !adaptersReady || adminBoundary != null
+                        || shutdownBoundary != null && now > shutdownBoundary || events.size() >= EVENT_BUDGET
+                        || competitionLocked());
+            }
+            @Override public Optional<RoundSnapshot> committed() { return snapshot(); }
+            @Override public Optional<RoundTransition> pendingTransition() { return Optional.ofNullable(pendingTransition); }
+            @Override public boolean enqueueAt(long time, Function<RoundEngine, RoundTransition> action) {
+                return RoundSession.this.enqueueAt(time, action);
+            }
+        }, () -> this.clock.nanoTime());
         this.damageCredit = new DamageCredit(this::creditableView, () -> this.clock.nanoTime(), this::enqueueAt);
         this.callbacks = Objects.requireNonNull(callbacks);
         this.diagnostics = Objects.requireNonNull(diagnostics);
@@ -290,6 +303,8 @@ public final class RoundSession implements AutoCloseable {
     public DamageCredit damageCredit() { return damageCredit; }
     /** Admin operations; call on the main thread, like everything else here. */
     public RoundAdmin admin() { return admin; }
+    /** In-place revivals in flight; call on the main thread, like everything else here. */
+    public TotemSaves totemSaves() { return totemSaves; }
 
     /** Immediately closes new competitive actions, even while the terminal transaction is queued. */
     public boolean competitionLocked() {
@@ -373,87 +388,6 @@ public final class RoundSession implements AutoCloseable {
         if (batchId == null) finishDamageBatch(roundId, batch);
         return taken;
     }
-
-    /**
-     * An active human's revival totem is about to save it in place from a lethal hit (docs/plan/复生图腾掉落.md 2.5). The
-     * world acts at once and the ledger follows, as for deaths: this decides synchronously whether the pop may happen
-     * and, when it may, queues {@code TOTEM_SAVE} on the critical event queue. A death of the same body captured
-     * afterwards (even in the same tick) closes into a batch that is queued behind it, so the charge is spent first.
-     *
-     * <p>True only when the save was queued: the session takes events (as {@link #enqueueAt} requires) within budget,
-     * the competition is not locked, the player is the committed active human of {@code lifeSequence} and still has a
-     * committed charge beyond the saves already in flight. The save then counts as in flight
-     * ({@link #pendingTotemSaves}) until its event's commit callback, whether it commits, voids or fails.
-     * {@code drop} names the revival totem the adapter prepared at the save, and where, registered unless the commit pays
-     * it to a monster ({@code RoundEngine.proposeTotemSave}); it is {@linkplain #totemSaveDropInFlight in flight} for as long.
-     */
-    public boolean captureTotemSave(UUID roundId, UUID playerId, int lifeSequence, Optional<CombatOrigin> killCredit,
-            Optional<TotemDropSpot> drop) {
-        Objects.requireNonNull(roundId); Objects.requireNonNull(playerId); Objects.requireNonNull(killCredit);
-        Objects.requireNonNull(drop);
-        long now = clock.nanoTime();
-        if (stopping || state != State.OPEN || !adaptersReady || adminBoundary != null
-                || shutdownBoundary != null && now > shutdownBoundary || events.size() >= EVENT_BUDGET
-                || competitionLocked()) return false;
-        var committed = engine.committed();
-        var player = committed.participants().get(playerId);
-        if (!committed.roundId().equals(roundId) || player == null || player.role() != ParticipantRole.HUMAN_ACTIVE
-                || player.lifeSequence() != lifeSequence) return false;
-        var key = new TotemSaveKey(playerId, lifeSequence);
-        if (boundCharges(playerId, player) - totemSaves.getOrDefault(key, 0) < 1) return false;
-        UUID eventId = UUID.randomUUID();
-        // Counted before queueing: the event may apply and even commit inside enqueueAt.
-        totemSaves.merge(key, 1, Integer::sum);
-        totemSaveEvents.put(eventId, new TotemSaveEvent(key, drop.map(TotemDropSpot::token)));
-        boolean queued = enqueueAt(now, e -> {
-            try { return e.proposeTotemSave(eventId, roundId, playerId, lifeSequence, killCredit, drop); }
-            catch (RuntimeException error) { releaseTotemSave(eventId); throw error; }
-        });
-        if (!queued) releaseTotemSave(eventId);
-        return queued;
-    }
-
-    /** In-place revivals of the player's committed life already performed in the world but not yet committed. */
-    public int pendingTotemSaves(UUID playerId) {
-        if (engine == null || totemSaves.isEmpty()) return 0;
-        var player = engine.committed().participants().get(playerId);
-        return player == null ? 0 : totemSaves.getOrDefault(new TotemSaveKey(playerId, player.lifeSequence()), 0);
-    }
-
-    /** The player's committed revival charges not already spent by a save in flight: what the held stack shows. */
-    public int totemChargesLeft(UUID playerId) {
-        var player = engine == null ? null : engine.committed().participants().get(playerId);
-        return player == null ? 0 : Math.max(0, boundCharges(playerId, player) - pendingTotemSaves(playerId));
-    }
-
-    /**
-     * The committed balance, lowered by a write still in flight that lowers it: an administrator's take that has not
-     * committed yet already binds, so a save cannot spend a totem whose removal is being written and then void for free.
-     * A save's own write is left out: {@link #totemSaves} already counts it.
-     */
-    private int boundCharges(UUID playerId, Participant committed) {
-        var pending = pendingTransition;
-        var after = pending == null || totemSaveEvents.containsKey(pending.eventId()) ? null
-                : pending.after().participants().get(playerId);
-        return after == null ? committed.revivalCharges() : Math.min(committed.revivalCharges(), after.revivalCharges());
-    }
-
-    /**
-     * Whether {@code token} is the drop of a save whose event has not reached its commit callback: until then the engine
-     * may still register it. Released before the committed listener runs, so a listener sees either the registration
-     * or a drop that will never be registered.
-     */
-    public boolean totemSaveDropInFlight(UUID token) {
-        Objects.requireNonNull(token);
-        return totemSaveEvents.values().stream().anyMatch(event -> event.drop().filter(token::equals).isPresent());
-    }
-
-    private void releaseTotemSave(UUID eventId) {
-        var event = totemSaveEvents.remove(eventId);
-        if (event != null) totemSaves.computeIfPresent(event.key(), (ignored, count) -> count > 1 ? count - 1 : null);
-    }
-
-    private void clearTotemSaves() { totemSaves.clear(); totemSaveEvents.clear(); }
 
     public void captureLethalEvidence(CombatEvent event) {
         if (!event.lethal()) return;
@@ -545,7 +479,7 @@ public final class RoundSession implements AutoCloseable {
         terminalQueued = false;
         deathBatches.clear();
         capturedDeaths.clear();
-        clearTotemSaves();
+        totemSaves.clear();
         adminBoundary = null;
         endPortalProposals.clear();
         endEntrants = 0;
@@ -806,7 +740,7 @@ public final class RoundSession implements AutoCloseable {
         endEntrants = loaded.endEntrants();
         events.clear(); queuedOnce.clear(); queuedConnections.clear(); damageCredit.clear();
         deathBatches.clear(); capturedDeaths.clear(); endPortalProposals.clear();
-        clearTotemSaves();
+        totemSaves.clear();
         terminalCandidate = null; firstDragonId = null; terminalFinisher = null; terminalQueued = false;
         evidenceFailure = null; failureBoundary = null; adminBoundary = null;
         recoveringCountdown = false; adaptersReady = false; unsupportedPhase = true;
@@ -1589,7 +1523,7 @@ public final class RoundSession implements AutoCloseable {
 
     private void complete(RoundTransition transition, CommitResult result, Throwable error) {
         // Before the listener: the stack it projects is the committed balance alone, without a flicker.
-        releaseTotemSave(transition.eventId());
+        totemSaves.release(transition.eventId());
         if (error == null && (result == CommitResult.APPLIED || result == CommitResult.DUPLICATE)) {
             if (!engine.accept(transition)) fail("轮次提交回调标签已过期", new IllegalStateException("旧轮次回调被拒绝"));
             else if (!stopping && state != State.FAILED) {
@@ -1699,7 +1633,7 @@ public final class RoundSession implements AutoCloseable {
             }
             catch (Throwable error) { if (failure == null) failure = error; else failure.addSuppressed(error); }
             io.shutdown();
-            clearTotemSaves();
+            totemSaves.clear();
             state = State.CLOSED;
         }
         if (failure != null) throw new IllegalStateException("比赛正常停服保存未完成，请保留数据库并检查日志", failure);
