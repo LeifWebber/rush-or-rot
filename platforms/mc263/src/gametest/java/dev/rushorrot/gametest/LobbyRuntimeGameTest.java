@@ -491,8 +491,10 @@ public final class LobbyRuntimeGameTest {
                                     && hunter.participant().revivalEntitled(), "Stepping off to shop cancels the rite and keeps the totem"));
                 }
                 sequence.thenExecute(() -> {
+                    // Nothing is refunded, so whatever the earlier sorties left unopened or uncarried still waits beside them.
                     var order = hunter.participant().wallet().order();
-                    f.test.assertValueEqual(order.size(), 5, "Five revival supplies wait for the revival: " + order);
+                    f.test.assertValueEqual(order.keySet().stream().filter(dev.rushorrot.core.round.ShopOffer::revival).count(), 5L,
+                            "Five revival supplies wait for the revival: " + order);
                     var refused = new java.util.concurrent.atomic.AtomicReference<dev.rushorrot.round.RoundSession.Reply>();
                     f.session.requestShopPurchase(f.round().roundId(), hunter.profile.id(), hunter.participant().lifeSequence(),
                             hunter.participant().monsterDeploymentSequence(), dev.rushorrot.core.round.ShopOffer.SWIFTNESS, 10, refused::set);
