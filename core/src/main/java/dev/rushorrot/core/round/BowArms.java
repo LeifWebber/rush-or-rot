@@ -10,8 +10,8 @@ import java.util.Set;
  * of fewer stars lets it bring its share of the gains in pace ({@link HuntPressure#armsPaceShare}: the draw and the
  * rest) and in damage ({@link HuntPressure#armsDamageShare}), and all of every gain that decides where an arrow lands:
  * its speed, its spread, the longest charge and the held breath, so the bow a player has learnt to aim shoots the same
- * whatever its quarry's stars. The three directions add up, never multiply ({@link #profile}), except that their
- * damage multiplies.
+ * whatever its quarry's stars. The three directions add up, never multiply ({@link #profile}): the steady upgrade's
+ * damage and the overdraw's add to one multiplier too ({@link BowProfile#shot}).
  */
 public record BowArms(int assault, int steady, int heavy) {
     /** Every direction at level 1 and no skill: the bow as born. */

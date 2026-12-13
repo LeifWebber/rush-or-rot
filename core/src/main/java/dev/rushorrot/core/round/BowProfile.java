@@ -20,7 +20,7 @@ import java.util.Set;
  * @param difficultySpread the part of the shot's inaccuracy that comes from the difficulty, after the steady upgrade's
  *                         cut; overdraw narrows it further
  * @param addedSpread inaccuracy the assault upgrade adds; a reserve arrow leaves it out ({@link #quiverShot})
- * @param damageMultiplier what the steady upgrade multiplies the native arrow damage by; overdraw multiplies it further
+ * @param damageMultiplier what the steady upgrade multiplies the native arrow damage by; overdraw adds to it
  * @param overdrawSeconds how many seconds past a full draw the bow may go on charging; 0 without the heavy upgrade
  * @param overdrawDamageShare how much of the overdraw's gain in damage this sortie brings, above 0 and at most 1
  *                            ({@link HuntPressure#armsDamageShare}); everything else the overdraw does is the same on
@@ -196,8 +196,9 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
         double power = power(charge);
         // The speed of this draw at full power; a weaker draw scales speed and native damage alike, so power cancels out.
         double fullSpeed = Math.min(MAX_VELOCITY, velocity + interpolate(OVERDRAW_VELOCITY, c));
-        // Fewer stars keep the overdraw's speed, spread and thresholds, and bring only a share of its damage.
-        double damage = damageMultiplier * (1 + (interpolate(OVERDRAW_DAMAGE, c) - 1) * overdrawDamageShare);
+        // The overdraw's gain adds to the steady upgrade's, never multiplies it: both at the top are 1 + 0.33 + 2, not
+        // 1.33 × 3. Fewer stars keep the overdraw's speed, spread and thresholds, and bring only a share of its damage.
+        double damage = damageMultiplier + (interpolate(OVERDRAW_DAMAGE, c) - 1) * overdrawDamageShare;
         int punch = c >= PUNCH_TWO_SECONDS - EPSILON ? 2 : c >= PUNCH_ONE_SECONDS - EPSILON ? 1 : 0;
         return new Shot(power, fullSpeed * power, difficultySpread * interpolate(OVERDRAW_SPREAD_KEPT, c) + addedSpread,
                 damage, damage * BASE_VELOCITY / fullSpeed, c > 0, punch, c >= SHIELD_BREAK_SECONDS - EPSILON);

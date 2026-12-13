@@ -129,8 +129,8 @@ class BowArmsTest {
         assertEquals(1.15, at(1, 1, 2, 1).shot(1000).damageMultiplier(), 1e-9);
         assertEquals(1.7, at(1, 1, 3, 5).shot(1000).damageMultiplier(), 1e-9);
         assertEquals(1.6, at(1, 1, 4, 1).shot(1000).damageMultiplier(), 1e-9);
-        assertEquals(1.33 * 3.0, at(1, 5, 5, 5).shot(1000).damageMultiplier(), 1e-9, "steady and heavy multiply");
-        assertEquals((1 + 0.33 * 0.5) * 2.0, at(1, 5, 5, 1).shot(1000).damageMultiplier(), 1e-9);
+        assertEquals(1 + 0.33 + 2.0, at(1, 5, 5, 5).shot(1000).damageMultiplier(), 1e-9, "steady and heavy add up");
+        assertEquals(1 + (0.33 + 2.0) * 0.5, at(1, 5, 5, 1).shot(1000).damageMultiplier(), 1e-9);
     }
 
     @Test void noUpgradesIsTheBaseBowAtEveryTier() {

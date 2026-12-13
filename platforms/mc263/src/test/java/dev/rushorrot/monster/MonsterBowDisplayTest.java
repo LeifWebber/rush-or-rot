@@ -42,6 +42,9 @@ class MonsterBowDisplayTest {
         var oneStar = MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 1), 1, true);
         assertEquals("最长蓄力 **10** 秒 · 蓄满伤害 **×2**", oneStar.getLast(), "Fewer stars charge as long and hit less hard");
         assertEquals("本次追 **★1**：伤害提升 **50%** · 拉弓和间隔的提升 **40%**", oneStar.get(1));
+        var both = new BowArms(1, 5, 5);
+        assertEquals("最长蓄力 **10** 秒 · 蓄满伤害 **×3.33**", MonsterBowDisplay.armsLines(both, both.profile(20, 20, 3, 5), 5, true).getLast(),
+                "The steady upgrade's damage and the overdraw's add up");
     }
 
     @Test
