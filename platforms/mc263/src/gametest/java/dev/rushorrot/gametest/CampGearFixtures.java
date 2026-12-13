@@ -334,7 +334,7 @@ final class CampGearFixtures {
      */
     private static void carriedCap(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
         int batch = MonsterWallet.MAX_CARRIED_GEAR - 2;
-        step(sequence, f, "Grant coins for the keys", reply -> f.session.adminCoins(f.round().roundId(), m.profile.id(),
+        step(sequence, f, "Grant coins for the keys", reply -> f.session.admin().adminCoins(f.round().roundId(), m.profile.id(),
                 m.participant().lifeSequence(), m.participant().wallet().coins(),
                 (batch + 1) * m.participant().wallet().nextPrice(f.round().rules(), ShopOffer.TRIAL_KEY), "gametest", "试炼钥匙", reply));
         for (int i = 0; i <= batch; i++) step(sequence, f, "Buy a trial key", reply -> f.session.requestShopPurchase(f.round().roundId(),
@@ -400,7 +400,7 @@ final class CampGearFixtures {
 
     /** Pays for one trial key. */
     private static void buyKey(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m) {
-        step(sequence, f, "Grant coins for a trial key", reply -> f.session.adminCoins(f.round().roundId(), m.profile.id(),
+        step(sequence, f, "Grant coins for a trial key", reply -> f.session.admin().adminCoins(f.round().roundId(), m.profile.id(),
                 m.participant().lifeSequence(), m.participant().wallet().coins(),
                 m.participant().wallet().nextPrice(f.round().rules(), ShopOffer.TRIAL_KEY), "gametest", "试炼钥匙", reply));
         step(sequence, f, "Buy a trial key", reply -> f.session.requestShopPurchase(f.round().roundId(),
@@ -585,7 +585,7 @@ final class CampGearFixtures {
     /** Pays for one trial key and opens it into exactly {@code item}. */
     private static void draw(GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f, LobbyRuntimeGameTest.Fixture.Peer m,
                              MonsterWallet.GearSlot slot, Item item) {
-        step(sequence, f, "Grant coins for a trial key", reply -> f.session.adminCoins(f.round().roundId(), m.profile.id(),
+        step(sequence, f, "Grant coins for a trial key", reply -> f.session.admin().adminCoins(f.round().roundId(), m.profile.id(),
                 m.participant().lifeSequence(), m.participant().wallet().coins(),
                 m.participant().wallet().nextPrice(f.round().rules(), ShopOffer.TRIAL_KEY), "gametest", "试炼钥匙", reply));
         step(sequence, f, "Buy a trial key", reply -> f.session.requestShopPurchase(f.round().roundId(),

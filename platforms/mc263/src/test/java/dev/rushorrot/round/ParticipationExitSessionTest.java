@@ -54,7 +54,7 @@ class ParticipationExitSessionTest {
             assertEquals(ParticipantRole.HUMAN_ACTIVE, session.snapshot().orElseThrow().participants().get(a).role());
             pump(callbacks, () -> reply.get() != null);
             assertTrue(reply.get().success()); assertFalse(session.participationExitReserved(a));
-            var audits = query(callbacks, session.audits(null, 20, 0));
+            var audits = query(callbacks, session.records().audits(null, 20, 0));
             assertEquals(1, audits.size());
             assertEquals("system:anti-cheat", audits.getFirst().actor());
             assertEquals("DISQUALIFY", audits.getFirst().action());
@@ -63,7 +63,7 @@ class ParticipationExitSessionTest {
         }
         try (var session = open(path, callbacks)) {
             assertEquals(ParticipantRole.DISQUALIFIED, session.snapshot().orElseThrow().participants().get(a).role());
-            assertEquals(1, query(callbacks, session.audits(null, 20, 0)).size());
+            assertEquals(1, query(callbacks, session.records().audits(null, 20, 0)).size());
         }
     }
     @Test void voluntaryExitIsAuditedWithoutMarkingTheRoundAsCheatingAndDuplicatesDoNotWriteAgain() throws Exception {
@@ -75,7 +75,7 @@ class ParticipationExitSessionTest {
             assertTrue(reply.get().success()); assertFalse(session.snapshot().orElseThrow().timingUncertain());
             reply.set(null); exit(session, ParticipantRole.WITHDRAWN, "player:" + a, "重复点击", reply);
             assertFalse(reply.get().success());
-            var audits = query(callbacks, session.audits(null, 20, 0));
+            var audits = query(callbacks, session.records().audits(null, 20, 0));
             assertEquals(1, audits.size()); assertEquals("WITHDRAW", audits.getFirst().action());
         }
     }
@@ -105,7 +105,7 @@ class ParticipationExitSessionTest {
             var reply = new AtomicReference<RoundSession.Reply>();
             exit(session, ParticipantRole.DISQUALIFIED, "admin:fixture", " ", reply);
             assertFalse(reply.get().success()); assertFalse(session.participationExitReserved(a));
-            assertTrue(query(callbacks, session.audits(null, 20, 0)).isEmpty());
+            assertTrue(query(callbacks, session.records().audits(null, 20, 0)).isEmpty());
         }
     }
     @Test void aSanctionUpgradeAlsoSealsTheAlreadyWithdrawnObserverBeforeCommit() throws Exception {
@@ -121,7 +121,7 @@ class ParticipationExitSessionTest {
             pump(callbacks, () -> reply.get() != null);
             assertTrue(reply.get().success()); assertFalse(session.participationExitReserved(a));
             assertEquals(ParticipantRole.DISQUALIFIED, session.snapshot().orElseThrow().participants().get(a).role());
-            assertEquals(2, query(callbacks, session.audits(null, 20, 0)).size());
+            assertEquals(2, query(callbacks, session.records().audits(null, 20, 0)).size());
         }
     }
     @Test void aDisqualifiedCampMonsterLosesItsEntitlementAtTheAltarThroughTheSession() throws Exception {

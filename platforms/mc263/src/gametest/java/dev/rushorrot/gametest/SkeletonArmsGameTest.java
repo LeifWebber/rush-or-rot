@@ -439,7 +439,7 @@ public final class SkeletonArmsGameTest {
         });
         // The credit is buffered on the hit and flushed once the session clock has moved a second past the last flush.
         sequence.thenExecute(() -> f.clock.addAndGet(TimeUnit.SECONDS.toNanos(1)))
-                .thenWaitUntil(() -> f.await(!f.session.damageCreditPending() && !f.session.mutationPending(), "The hit's credit is committed"))
+                .thenWaitUntil(() -> f.await(!f.session.damageCredit().pending() && !f.session.mutationPending(), "The hit's credit is committed"))
                 .thenExecute(() -> {
                     UUID human = f.target.profile.id();
                     var wallet = f.monster.participant().wallet();

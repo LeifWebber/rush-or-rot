@@ -162,7 +162,7 @@ public final class HumanEntryGameTest {
                     test.assertTrue(f.round().participants().values().stream().allMatch(p -> p.role() == dev.rushorrot.core.round.ParticipantRole.HUMAN_ACTIVE), "Both are active humans");
                 })
                 .thenWaitUntil(() -> f.await(f.idle(), "Idle before aborting the first round"))
-                .thenExecute(() -> { f.reply.set(null); f.session.adminAbort("fixture", "结束第一轮入场测试，验证准备中的营地与死者拒绝", f.reply::set); })
+                .thenExecute(() -> { f.reply.set(null); f.session.admin().adminAbort("fixture", "结束第一轮入场测试，验证准备中的营地与死者拒绝", f.reply::set); })
                 .thenWaitUntil(() -> f.await(f.round().sequence() == 2 && f.round().phase() == RoundPhase.PREPARING
                         && PlayerProfiles.canMoveInLobby(f.a.player) && PlayerProfiles.canMoveInLobby(f.b.player), "Next round preparing with both back in camp"))
                 .thenExecute(() -> {

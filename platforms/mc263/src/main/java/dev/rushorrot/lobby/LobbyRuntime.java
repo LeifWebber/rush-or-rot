@@ -129,30 +129,30 @@ public final class LobbyRuntime {
                 return contextAvailable(player, binding, context);
             }
             public java.util.concurrent.CompletionStage<Optional<dev.rushorrot.core.record.ChampionStand>> championStand() {
-                return session.championStand();
+                return session.records().championStand();
             }
             public java.util.concurrent.CompletionStage<dev.rushorrot.core.record.HonourRoll> honourRoll() {
-                return session.honourRoll();
+                return session.records().honourRoll();
             }
             public LobbyArchive.Source archive() {
                 return new LobbyArchive.Source() {
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.LeaderboardEntry>> fastest(int limit) {
-                        return session.leaderboard(limit, 0);
+                        return session.records().leaderboard(limit, 0);
                     }
                     public java.util.concurrent.CompletionStage<Optional<dev.rushorrot.core.record.ArchiveRound>> round(dev.rushorrot.core.lobby.ArchivePages.Seek seek) {
-                        return session.archiveRound(seek);
+                        return session.records().archiveRound(seek);
                     }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.RoundListing>> rounds(int limit, int offset) {
-                        return session.roundListings(limit, offset);
+                        return session.records().roundListings(limit, offset);
                     }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.Season>> pastSeasons() {
-                        return session.pastSeasons();
+                        return session.records().pastSeasons();
                     }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.LeaderboardEntry>> fastest(int season, int limit) {
-                        return session.leaderboard(season, limit, 0);
+                        return session.records().leaderboard(season, limit, 0);
                     }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.RoundListing>> rounds(int season, int limit, int offset) {
-                        return session.roundListings(season, limit, offset);
+                        return session.records().roundListings(season, limit, offset);
                     }
                 };
             }
@@ -189,13 +189,13 @@ public final class LobbyRuntime {
             }
         });
         // A save in flight already left the hand: the projection shows the balance it will commit to.
-        dev.rushorrot.revival.RevivalTotems.pendingSaves(server, session::pendingTotemSaves);
+        dev.rushorrot.revival.RevivalTotems.pendingSaves(server, session.totemSaves()::pendingTotemSaves);
         dev.rushorrot.revival.TotemSave.configure(server, (player, round, life, killCredit, drop) -> {
             // The body whose death AFTER_DEATH would capture, inside its lethal hit; the session decides the rest.
             if (!current(player, binding) || !PlayerProfiles.verifiedDyingRoundBody(player)
                     || ((dev.rushorrot.player.ProfileTagged) player).ror$lifeSequence() != life
-                    || !session.captureTotemSave(round, player.getUUID(), life, killCredit, drop)) return OptionalInt.empty();
-            return OptionalInt.of(session.totemChargesLeft(player.getUUID()));
+                    || !session.totemSaves().captureTotemSave(round, player.getUUID(), life, killCredit, drop)) return OptionalInt.empty();
+            return OptionalInt.of(session.totemSaves().totemChargesLeft(player.getUUID()));
         });
         dev.rushorrot.locator.TotemWaypoints.configure(server, new dev.rushorrot.locator.TotemWaypoints.Access() {
             @Override public Optional<RoundSnapshot> committed() { return session.snapshot(); }
@@ -203,7 +203,7 @@ public final class LobbyRuntime {
         });
         dev.rushorrot.revival.TotemTab.configure(server, new dev.rushorrot.revival.TotemTab.Access() {
             @Override public Optional<RoundSnapshot> committed() { return session.snapshot(); }
-            @Override public int chargesLeft(UUID player) { return session.totemChargesLeft(player); }
+            @Override public int chargesLeft(UUID player) { return session.totemSaves().totemChargesLeft(player); }
         });
         dev.rushorrot.revival.TotemDrops.configure(server, new dev.rushorrot.revival.TotemDrops.Access() {
             @Override public Optional<RoundSnapshot> view() { return session.view(); }
@@ -217,7 +217,7 @@ public final class LobbyRuntime {
                     java.util.function.Consumer<RoundSession.Reply> reply) {
                 session.requestLooseTotemPickup(round, token, player, life, sortie, reply);
             }
-            @Override public boolean saveInFlight(UUID token) { return session.totemSaveDropInFlight(token); }
+            @Override public boolean saveInFlight(UUID token) { return session.totemSaves().totemSaveDropInFlight(token); }
             @Override public void relocate(UUID round, UUID token, dev.rushorrot.core.round.TotemPlace place) {
                 session.looseTotemMoved(round, token, place);
             }

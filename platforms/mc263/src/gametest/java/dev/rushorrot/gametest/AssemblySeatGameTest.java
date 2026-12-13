@@ -214,7 +214,7 @@ public final class AssemblySeatGameTest {
                     f.a.interact(f.cushion2);
                     test.assertTrue(!f.a.player.isPassenger(), "A monster cannot sit on an assembly cushion");
                     f.oldRound = f.round().roundId();
-                    f.session.adminAbort("gametest", "席位换轮", reply -> { });
+                    f.session.admin().adminAbort("gametest", "席位换轮", reply -> { });
                 })
                 .thenWaitUntil(() -> {
                     f.clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(50));
