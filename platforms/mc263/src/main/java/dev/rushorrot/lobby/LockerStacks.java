@@ -2,13 +2,13 @@ package dev.rushorrot.lobby;
 
 /**
  * How one kind of goods the wallet counts by the piece shows as native items in the camp backpack and the locker, and
- * how many pieces a move of items between the two stands for (docs/plan/流浪商人与绿宝石.md 第 5 节). Free of Minecraft,
- * so the arithmetic is tested on its own.
+ * how many pieces a stack of them stands for (docs/plan/流浪商人与绿宝石.md 第 5 节). Free of Minecraft, so the
+ * arithmetic is tested on its own.
  *
  * <p>A piece is {@code unit} items (a bundle of tipped arrows is several, an egg or a key one), shown in one stack of at
  * most {@code maxStack}. While all the pieces fit, the stack's count tells them and any whole number of pieces moves;
- * once they do not (a bottle of which the stack holds one), the stack stands for them all and moves only whole, its
- * description telling how many there are.
+ * once they do not (a bottle of which the stack holds one), the stack stands for them all and moves only whole: it
+ * carries how many it stands for in itself ({@link #mark}), its description telling the player.
  *
  * @param unit     items per piece, at least 1
  * @param maxStack the native stack size, at least 1
@@ -33,20 +33,29 @@ record LockerStacks(int unit, int maxStack) {
     boolean whole(int pieces) { return (long) unit * pieces > maxStack; }
 
     /**
-     * How many of the {@code pieces} shown in one place {@code items} items taken from there stand for.
-     *
-     * @return the pieces moved, or a refusal when the items are no whole number of pieces
+     * The pieces the stack showing {@code pieces} carries in itself: all of them for a {@linkplain #whole whole} stack,
+     * none (0) for any other, which its count tells. Only a whole stack is marked, so stacks the count tells still
+     * split and merge natively, and a whole one never merges with anything.
      */
-    Moved moved(int pieces, int items) {
-        if (items <= 0 || items > items(pieces)) throw new IllegalArgumentException("Moved " + items + " of " + items(pieces));
-        if (whole(pieces)) return items == items(pieces) ? Moved.of(pieces) : Moved.refused(WHOLE);
-        return items % unit == 0 ? Moved.of(items / unit) : Moved.refused(BUNDLES);
+    int mark(int pieces) { return whole(pieces) ? pieces : 0; }
+
+    /**
+     * How many pieces one stack of {@code items} stands for, {@code marked} being the pieces it carries in itself
+     * ({@link #mark}, 0 for none). A stack the count tells is a whole number of pieces, or part of a bundle; a marked one
+     * shows exactly what its mark does, or it is part of a whole stack split.
+     *
+     * @return the pieces, or a refusal when the stack is no whole number of pieces
+     */
+    Counted count(int items, int marked) {
+        if (items <= 0 || marked < 0) throw new IllegalArgumentException("Counted " + items + " marked " + marked);
+        if (marked > 0) return whole(marked) && items == items(marked) ? Counted.of(marked) : Counted.refused(WHOLE);
+        return items % unit == 0 ? Counted.of(items / unit) : Counted.refused(BUNDLES);
     }
 
-    /** The pieces a move stands for, or why it stands for none. */
-    record Moved(int pieces, String refusal) {
-        static Moved of(int pieces) { return new Moved(pieces, null); }
-        static Moved refused(String why) { return new Moved(0, why); }
+    /** The pieces a stack stands for, or why it stands for none. */
+    record Counted(int pieces, String refusal) {
+        static Counted of(int pieces) { return new Counted(pieces, null); }
+        static Counted refused(String why) { return new Counted(0, why); }
         boolean refused() { return refusal != null; }
     }
 }

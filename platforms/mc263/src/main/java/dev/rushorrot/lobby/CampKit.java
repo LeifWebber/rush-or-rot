@@ -45,6 +45,8 @@ public final class CampKit {
     private static final int MIN_EMERALD_STACKS = 2;
     private static final String EMERALD_USAGE = "在营地右键流浪商人，换复生图腾和复生补给";
     private static final String USAGE = "ror_camp_kit_usage";
+    /** The pieces a goods stack that shows fewer items than it stands for carries in itself ({@link LockerStacks#mark}). */
+    private static final String PIECES = "ror_camp_kit_pieces";
     /** Key prefix of a paid order's projection, followed by its offer's id: the same in the backpack and the locker. */
     private static final String ORDER = "order:";
     /** Key prefix of a vault piece's projection, followed by its wallet serial. */
@@ -407,14 +409,30 @@ public final class CampKit {
     }
 
     /**
+     * How many pieces of {@code offer} ({@link #lockerGoods} of {@code stack}) the stack stands for, as shown for
+     * {@code role}: what its count tells, or what a stack showing fewer items carries in itself; or why it is no whole
+     * number of pieces (part of a bundle, part of a whole stack).
+     */
+    static LockerStacks.Counted pieces(ItemStack stack, ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role) {
+        int marked = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getIntOr(PIECES, 0);
+        return stacks(offer, rules, role).count(stack.getCount(), marked);
+    }
+
+    /**
      * {@code count} of the sortie goods or keys {@code offer}, as the backpack and the locker both show them: the text
      * never depends on where they are, so stacks of one kind merge natively wherever the player puts them. A stack that
-     * shows fewer items than it stands for ({@link LockerStacks#whole}) tells how many in its description.
+     * shows fewer items than it stands for ({@link LockerStacks#whole}) tells how many in its description, and carries
+     * them in itself ({@link #pieces}).
      */
-    private static ItemStack goods(ShopOffer offer, int count, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role) {
+    static ItemStack goods(ShopOffer offer, int count, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role) {
         var stack = MonsterShop.goods(offer, rules, role);
         var shown = new LockerStacks(stack.getCount(), stack.getMaxStackSize());
         stack.setCount(shown.items(count));
+        if (shown.mark(count) > 0) {
+            var data = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+            data.putInt(PIECES, shown.mark(count));
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
+        }
         String key = goodsKey(offer);
         if (offer.key()) {
             return tagged(stack, key, sellable(offer.roles(), role) ? "手持右键庭院的宝库，开出一件装备"

@@ -14,4 +14,6 @@ interface CampAccess {
     /** Personal deployment/revival work that must not race with a balance change. */
     boolean busy(UUID player);
     RoundSession session();
+    /** Whether {@code level} is where the camp stands: the live lobby. */
+    default boolean camp(net.minecraft.server.level.ServerLevel level) { return dev.rushorrot.world.LobbyWorld.isLobby(level); }
 }
