@@ -88,7 +88,7 @@ final class AdminSessionTest {
                 assertTrue(session.competitionLocked()); assertNull(reply.get());
                 clock.set(TimeUnit.SECONDS.toNanos(100));
                 session.onOnline(player, "Human", false);
-                session.captureDeath(initial.roundId(), player, 1, 0, null, Optional.empty(), false);
+                session.terminal().captureDeath(initial.roundId(), player, 1, 0, null, Optional.empty(), false);
                 sql.execute("ROLLBACK");
             }
             pump(tasks, () -> reply.get() != null && !session.mutationPending());

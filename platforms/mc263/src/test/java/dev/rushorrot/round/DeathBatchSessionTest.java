@@ -31,10 +31,10 @@ class DeathBatchSessionTest {
             var cause = new CombatEvent(round, UUID.randomUUID(), batch, 1, victim, Optional.of(origin),
                     CombatEvent.Attribution.HUMAN, "minecraft:player_attack", Optional.of(hunter), Optional.of(hunter),
                     20, true, clock.get());
-            session.captureDeath(round, victim, 1, 0, batch, cause.origin(), false);
-            session.captureLethalEvidence(cause);
-            session.captureLethalEvidence(cause);
-            session.finishDamageBatch(round, batch);
+            session.terminal().captureDeath(round, victim, 1, 0, batch, cause.origin(), false);
+            session.terminal().captureLethalEvidence(cause);
+            session.terminal().captureLethalEvidence(cause);
+            session.terminal().finishDamageBatch(round, batch);
             pump(() -> !session.mutationPending());
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             var committed = session.snapshot().orElseThrow();
@@ -43,7 +43,7 @@ class DeathBatchSessionTest {
             assertEquals(ParticipantRole.MONSTER_LOBBY, committed.participants().get(victim).role());
             // This adapter drops no totem yet and passes no token, so nothing is registered.
             assertTrue(committed.looseTotems().isEmpty());
-            session.finishDamageBatch(round, batch);
+            session.terminal().finishDamageBatch(round, batch);
             assertFalse(session.mutationPending());
         }
         try (var store = new SqliteRoundStore(path, "test")) {
@@ -64,11 +64,11 @@ class DeathBatchSessionTest {
             var cause = new CombatEvent(round, UUID.randomUUID(), batch, 1, victim, Optional.of(origin),
                     CombatEvent.Attribution.HUMAN, "minecraft:player_attack", Optional.of(hunter), Optional.of(hunter),
                     20, true, clock.get());
-            assertTrue(session.captureDeath(round, victim, 1, 0, batch, cause.origin(), false, Optional.of(new dev.rushorrot.core.round.TotemDropSpot(token, PLACE))));
-            assertFalse(session.captureDeath(round, victim, 1, 0, batch, cause.origin(), false, Optional.of(new dev.rushorrot.core.round.TotemDropSpot(UUID.randomUUID(), PLACE))),
+            assertTrue(session.terminal().captureDeath(round, victim, 1, 0, batch, cause.origin(), false, Optional.of(new dev.rushorrot.core.round.TotemDropSpot(token, PLACE))));
+            assertFalse(session.terminal().captureDeath(round, victim, 1, 0, batch, cause.origin(), false, Optional.of(new dev.rushorrot.core.round.TotemDropSpot(UUID.randomUUID(), PLACE))),
                     "The same death is captured once; a second drop would not be registered");
-            session.captureLethalEvidence(cause);
-            session.finishDamageBatch(round, batch);
+            session.terminal().captureLethalEvidence(cause);
+            session.terminal().finishDamageBatch(round, batch);
             pump(() -> !session.mutationPending());
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             var committed = session.snapshot().orElseThrow();
@@ -90,8 +90,8 @@ class DeathBatchSessionTest {
             assertEquals(1, session.snapshot().orElseThrow().participants().get(hunter).revivalCharges());
 
             UUID later = UUID.randomUUID();
-            session.captureDeath(round, hunter, 1, 0, later, Optional.empty(), false);
-            session.finishDamageBatch(round, later);
+            session.terminal().captureDeath(round, hunter, 1, 0, later, Optional.empty(), false);
+            session.terminal().finishDamageBatch(round, later);
             pump(() -> !session.mutationPending());
             assertEquals(RoundPhase.RESCUE, session.snapshot().orElseThrow().phase());
             assertEquals(1, session.snapshot().orElseThrow().participants().get(hunter).revivalCharges(), "The charge goes along to camp");
@@ -120,10 +120,10 @@ class DeathBatchSessionTest {
         var head = new Trophy(UUID.randomUUID(), victim, "Human", 1, "overworld", 100, "\"epitaph\"", "");
         try (var session = open(path)) {
             UUID batch = UUID.randomUUID();
-            assertTrue(session.captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false, Optional.empty(),
+            assertTrue(session.terminal().captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false, Optional.empty(),
                     Optional.of(head)));
-            session.captureLethalEvidence(lethal(batch));
-            session.finishDamageBatch(round, batch);
+            session.terminal().captureLethalEvidence(lethal(batch));
+            session.terminal().finishDamageBatch(round, batch);
             pump(() -> !session.mutationPending());
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             assertEquals(List.of(head), session.snapshot().orElseThrow().participants().get(hunter).trophies().held());
@@ -151,15 +151,15 @@ class DeathBatchSessionTest {
         Path path = seed();
         try (var session = open(path)) {
             UUID batch = UUID.randomUUID();
-            session.captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false);
-            session.captureDeath(round, hunter, 1, 1, batch, Optional.empty(), false);
+            session.terminal().captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false);
+            session.terminal().captureDeath(round, hunter, 1, 1, batch, Optional.empty(), false);
             assertFalse(session.mutationPending(), "Native batch must close before any partial identity is published");
-            session.captureLethalEvidence(lethal(batch));
-            session.finishDamageBatch(round, batch);
+            session.terminal().captureLethalEvidence(lethal(batch));
+            session.terminal().finishDamageBatch(round, batch);
             assertEquals(ParticipantRole.HUMAN_ACTIVE, session.snapshot().orElseThrow().participants().get(victim).role());
-            session.captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false);
-            session.captureLethalEvidence(lethal(batch));
-            session.finishDamageBatch(round, batch);
+            session.terminal().captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false);
+            session.terminal().captureLethalEvidence(lethal(batch));
+            session.terminal().finishDamageBatch(round, batch);
             pump(() -> !session.mutationPending());
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             var saved = session.snapshot().orElseThrow();
@@ -167,7 +167,7 @@ class DeathBatchSessionTest {
             assertTrue(saved.participants().get(hunter).revivalEntitled());
             assertEquals(ParticipantRole.MONSTER_LOBBY, saved.participants().get(hunter).role());
             long version = saved.version();
-            session.finishDamageBatch(round, batch);
+            session.terminal().finishDamageBatch(round, batch);
             assertEquals(version, session.snapshot().orElseThrow().version());
             clock.addAndGet(TimeUnit.SECONDS.toNanos(59));
             var first = new AtomicReference<RoundSession.Reply>();
@@ -207,9 +207,9 @@ class DeathBatchSessionTest {
         Path path = seed();
         try (var session = open(path)) {
             UUID batch = UUID.randomUUID();
-            session.captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false);
-            session.captureLethalEvidence(lethal(batch));
-            session.finishDamageBatch(round, batch);
+            session.terminal().captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false);
+            session.terminal().captureLethalEvidence(lethal(batch));
+            session.terminal().finishDamageBatch(round, batch);
             pump(() -> !session.mutationPending());
             // The kill's revival sent the hunter straight back to the camp while rescue runs.
             assertEquals(ParticipantRole.MONSTER_LOBBY, session.snapshot().orElseThrow().participants().get(hunter).role());
@@ -260,10 +260,10 @@ class DeathBatchSessionTest {
     @Test void revivalQueuedBeforeTheRescueDeadlineIsJudgedAtItsArrivalNotItsTurn() throws Exception {
         try (var session = open(seed())) {
             UUID batch = UUID.randomUUID();
-            session.captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false);
-            session.captureDeath(round, hunter, 1, 1, batch, Optional.empty(), false);
-            session.captureLethalEvidence(lethal(batch));
-            session.finishDamageBatch(round, batch);
+            session.terminal().captureDeath(round, victim, 1, 0, batch, lethal(batch).origin(), false);
+            session.terminal().captureDeath(round, hunter, 1, 1, batch, Optional.empty(), false);
+            session.terminal().captureLethalEvidence(lethal(batch));
+            session.terminal().finishDamageBatch(round, batch);
             pump(() -> !session.mutationPending());
             assertEquals(RoundPhase.RESCUE, session.snapshot().orElseThrow().phase());
             clock.addAndGet(TimeUnit.SECONDS.toNanos(59));

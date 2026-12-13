@@ -128,9 +128,9 @@ public final class SessionCrashProcessFixture {
                 session.requestRevival(ROUND, HUNTER, 1, 1, revived::set);
                 check(revived.get() != null && !revived.get().success(), "Old revival callback cannot consume again");
                 session.onOnline(HUNTER, "Hunter", true);
-                session.captureDeath(ROUND, VICTIM, 1, 0, BATCH, lethal().origin(), false);
-                session.captureLethalEvidence(lethal());
-                session.finishDamageBatch(ROUND, BATCH);
+                session.terminal().captureDeath(ROUND, VICTIM, 1, 0, BATCH, lethal().origin(), false);
+                session.terminal().captureLethalEvidence(lethal());
+                session.terminal().finishDamageBatch(ROUND, BATCH);
                 finish(session); // A repeated dragon signal must not publish another terminal.
                 session.rotationReady(ROUND);
                 clock.addAndGet(TimeUnit.DAYS.toNanos(100));
@@ -162,10 +162,10 @@ public final class SessionCrashProcessFixture {
     }
 
     private void award(RoundSession session) {
-        session.captureDeath(ROUND, VICTIM, 1, 0, BATCH, lethal().origin(), false);
-        session.captureDeath(ROUND, HUNTER, 1, 1, BATCH, Optional.empty(), false);
-        session.captureLethalEvidence(lethal());
-        session.finishDamageBatch(ROUND, BATCH);
+        session.terminal().captureDeath(ROUND, VICTIM, 1, 0, BATCH, lethal().origin(), false);
+        session.terminal().captureDeath(ROUND, HUNTER, 1, 1, BATCH, Optional.empty(), false);
+        session.terminal().captureLethalEvidence(lethal());
+        session.terminal().finishDamageBatch(ROUND, BATCH);
     }
 
     private CombatEvent lethal() {
@@ -180,8 +180,8 @@ public final class SessionCrashProcessFixture {
                 new CombatActor(WINNER, ParticipantRole.HUMAN_ACTIVE, 1, 0), AttackKind.MELEE, Optional.of(WINNER), List.of());
         var death = new CombatEvent(ROUND, UUID.randomUUID(), UUID.randomUUID(), 2, DRAGON, Optional.of(origin),
                 CombatEvent.Attribution.HUMAN, "minecraft:player_attack", Optional.of(WINNER), Optional.of(WINNER), 1, true, clock.get());
-        session.captureDragonDeath(death, DRAGON, null);
-        session.finishDamageBatch(ROUND, death.batchId());
+        session.terminal().captureDragonDeath(death, DRAGON, null);
+        session.terminal().finishDamageBatch(ROUND, death.batchId());
     }
 
     private static void verifyBoundary(RoundSnapshot value, String boundary) {

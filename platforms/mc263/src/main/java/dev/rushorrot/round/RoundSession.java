@@ -16,13 +16,8 @@ import dev.rushorrot.core.round.RoundTransition;
 import dev.rushorrot.core.round.MonsterRole;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
-import dev.rushorrot.core.round.DragonDeathArbiter;
-import dev.rushorrot.core.round.RoundDeath;
-import dev.rushorrot.core.round.TotemDropSpot;
 import dev.rushorrot.core.round.Trophy;
 import dev.rushorrot.core.combat.CombatEvent;
-import dev.rushorrot.core.combat.CombatOrigin;
-import dev.rushorrot.core.combat.CombatEventCodec;
 import dev.rushorrot.persistence.CommitResult;
 import dev.rushorrot.persistence.SnapshotWrite;
 import dev.rushorrot.persistence.SqliteRoundStore;
@@ -59,11 +54,13 @@ import java.util.function.Supplier;
  * and player profiles before participation is enabled.
  *
  * <p>It owns the event commit line: queueing events, writing each {@link RoundEngine} proposal before accepting it,
- * checkpoints and shutdown. Beside it, it still holds death evidence with the terminal (first dragon) judgement, which
- * the freeze and shutdown guards read; full-checkpoint save and recovery, the storage recheck included; and the admin
- * write line, deciding when an audited admin transition or write may run and committing it. The rest lives apart,
- * each part reaching the session only through a narrow interface:
+ * checkpoints and shutdown. Beside it, it still holds full-checkpoint save and recovery, the storage recheck included;
+ * and the admin write line, deciding when an audited admin transition or write may run and committing it. The rest
+ * lives apart, each part reaching the session only through a narrow interface:
  * <ul>
+ * <li>{@link RoundTerminal} ({@link #terminal()}): death evidence and the terminal (first dragon) judgement; the
+ * freeze and shutdown guards here ask it whether the round is frozen or its terminal batch still awaits the queue, and
+ * the terminal write takes its evidence from it;</li>
  * <li>{@link RoundRecords} ({@link #records()}): record queries, gated here by lifecycle state and query budget;</li>
  * <li>{@link DamageCredit} ({@link #damageCredit()}): monster damage crediting, admitted here and committed through
  * the event queue;</li>
@@ -71,7 +68,8 @@ import java.util.function.Supplier;
  * <li>{@link TotemSaves} ({@link #totemSaves()}): in-place revivals in flight, admitted here, queued through the
  * event queue and released on each commit callback.</li>
  * </ul>
- * All state, theirs included, is read and written on the main thread only; the IO thread touches only the store.
+ * All state, theirs included, is read and written on the main thread only; the IO thread touches only the store, and
+ * reads the terminal write ({@link RoundTerminal}) of a transition the main thread has already handed to it.
  */
 public final class RoundSession implements AutoCloseable {
     public enum State { OPENING, OPEN, FAILED, RECHECKING, CLOSED }
@@ -150,13 +148,6 @@ public final class RoundSession implements AutoCloseable {
      * stop never reports a clean save over a lost write. Cleared when a recovery installs a reloaded round.
      */
     private volatile Throwable durableIoFailure;
-    private CombatEvent terminalCandidate;
-    private UUID firstDragonId;
-    private dev.rushorrot.core.record.FinisherLook terminalFinisher;
-    private boolean terminalQueued;
-    private final Map<UUID, Map<UUID, RoundDeath>> deathBatches = new LinkedHashMap<>();
-    private record DeathIdentity(int life, int deployment) {}
-    private final Map<UUID, DeathIdentity> capturedDeaths = new LinkedHashMap<>();
     private CompletableFuture<CommitResult> pendingRotationWrite;
     private RoundSnapshot pendingNextRound;
     private Long shutdownBoundary;
@@ -180,6 +171,7 @@ public final class RoundSession implements AutoCloseable {
     /** Commits through {@link #enqueueAt}; a hit is admitted only while the session would accept it for that round. */
     private final DamageCredit damageCredit;
     private final TotemSaves totemSaves;
+    private final RoundTerminal terminal;
     private final RoundAdmin admin = new RoundAdmin(new RoundAdmin.AdminLine() {
         @Override public void transition(String actor, String reason, boolean abort, Function<RoundEngine, RoundTransition> proposal,
                 Consumer<Reply> reply, String success, String action, Function<RoundSnapshot, String> values) {
@@ -233,6 +225,18 @@ public final class RoundSession implements AutoCloseable {
             }
         }, () -> this.clock.nanoTime());
         this.damageCredit = new DamageCredit(this::creditableView, () -> this.clock.nanoTime(), this::enqueueAt);
+        this.terminal = new RoundTerminal(new RoundTerminal.Line() {
+            @Override public Optional<RoundSnapshot> committed() { return snapshot(); }
+            @Override public boolean dragonDeathRefused(CombatEvent event) { return RoundSession.this.dragonDeathRefused(event); }
+            @Override public boolean deathRefused(UUID roundId) {
+                return engine == null || stopping || state != State.OPEN || !roundId.equals(engine.committed().roundId())
+                        || engine.committed().result() != null;
+            }
+            @Override public void flushDamageAt(long time) { damageCredit.flushAt(time); }
+            @Override public boolean enqueueAt(long time, Function<RoundEngine, RoundTransition> action) {
+                return RoundSession.this.enqueueAt(time, action);
+            }
+        }, () -> this.clock.nanoTime());
         this.callbacks = Objects.requireNonNull(callbacks);
         this.diagnostics = Objects.requireNonNull(diagnostics);
         this.restoredFullCheckpoint = restoredFullCheckpoint;
@@ -319,6 +323,8 @@ public final class RoundSession implements AutoCloseable {
     public RoundAdmin admin() { return admin; }
     /** In-place revivals in flight; call on the main thread, like everything else here. */
     public TotemSaves totemSaves() { return totemSaves; }
+    /** Death evidence and the round's end; call on the main thread, like everything else here. */
+    public RoundTerminal terminal() { return terminal; }
 
     /** Immediately closes new competitive actions, even while the terminal transaction is queued. */
     public boolean competitionLocked() {
@@ -331,91 +337,19 @@ public final class RoundSession implements AutoCloseable {
      * being decided (the dragon's death, rescue time run out). Players are told the round is ending, not to retry.
      */
     public boolean competitionEnding() {
-        return shutdownBoundary != null || adminBoundary != null || terminalCandidate != null
+        return shutdownBoundary != null || adminBoundary != null || terminal.frozen()
                 || pendingTransition != null && pendingTransition.after().result() != null
                 || engine != null && engine.rescueExpiredAt(clock.nanoTime());
     }
 
-    public Optional<UUID> terminalBatchId() {
-        return terminalCandidate == null ? Optional.empty() : Optional.of(terminalCandidate.batchId());
-    }
-
-    /**
-     * Called only after the platform verifies the native first dragon and its irreversible death. {@code finisher} is the
-     * killer's look at the blow, recorded with the terminal; {@code null} when not captured.
-     */
-    public void captureDragonDeath(CombatEvent event, UUID dragonId, dev.rushorrot.core.record.FinisherLook finisher) {
-        Objects.requireNonNull(event); Objects.requireNonNull(dragonId);
-        if (stopping || adminBoundary != null || shutdownBoundary != null || state != State.OPEN || !adaptersReady || terminalCandidate != null
+    /** {@link RoundTerminal}'s guard for a verified first dragon's death; true refuses it. */
+    private boolean dragonDeathRefused(CombatEvent event) {
+        return stopping || adminBoundary != null || shutdownBoundary != null || state != State.OPEN || !adaptersReady || terminal.frozen()
                 || !event.roundId().equals(engine.committed().roundId())
                 || pendingTransition != null && pendingTransition.after().result() != null
                 || engine.rescueExpiredAt(event.observedNanoTime())
                 || engine.committed().result() != null || engine.committed().phase() != RoundPhase.RUNNING
-                    && engine.committed().phase() != RoundPhase.RESCUE) return;
-        // Validate before locking; source identity is frozen at attack creation, not checked against today's role.
-        DragonDeathArbiter.adjudicate(engine.committed(), event, dragonId);
-        terminalCandidate = event;
-        firstDragonId = dragonId;
-        terminalFinisher = finisher;
-    }
-
-    /**
-     * Native AFTER_DEATH runs before hurtServer returns its immutable lethal evidence. killCredit is the
-     * vanilla-style kill credit resolved at death; recentlyHurtByPlayer is the native getLastHurtByPlayer()
-     * memory at death, naming someone other than the victim.
-     */
-    public void captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
-            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer) {
-        captureDeath(roundId, playerId, lifeSequence, deploymentSequence, batchId, killCredit, recentlyHurtByPlayer, Optional.empty());
-    }
-
-    /**
-     * As above; {@code drop} names the revival totem the adapter prepared at this death, and where
-     * ({@link RoundDeath#drop}). Returns whether the death was taken into a batch: a refused death drops nothing.
-     * The batch may commit before this returns when it closes at once and the write completes on this thread.
-     */
-    public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
-            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop) {
-        return captureDeath(roundId, playerId, lifeSequence, deploymentSequence, batchId, killCredit, recentlyHurtByPlayer,
-                drop, Optional.empty());
-    }
-
-    /** As above; {@code trophy} is the dying human's head, given only if the engine credits a monster ({@link RoundDeath#trophy}). */
-    public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
-            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop,
-            Optional<Trophy> trophy) {
-        return captureDeath(roundId, playerId, lifeSequence, deploymentSequence, batchId, killCredit, recentlyHurtByPlayer,
-                drop, trophy, List.of());
-    }
-
-    /** As above; {@code assailants} is everyone recently remembered to have hurt the player ({@link RoundDeath#assailants}). */
-    public boolean captureDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, UUID batchId,
-            Optional<CombatOrigin> killCredit, boolean recentlyHurtByPlayer, Optional<TotemDropSpot> drop,
-            Optional<Trophy> trophy, List<CombatOrigin> assailants) {
-        Objects.requireNonNull(killCredit); Objects.requireNonNull(drop);
-        Objects.requireNonNull(trophy); Objects.requireNonNull(assailants);
-        if (engine == null || stopping || state != State.OPEN || !roundId.equals(engine.committed().roundId())
-                || engine.committed().result() != null || terminalQueued) return false;
-        var participant = engine.committed().participants().get(playerId);
-        var identity = new DeathIdentity(lifeSequence, deploymentSequence);
-        if (participant == null || participant.lifeSequence() != lifeSequence
-                || participant.monsterDeploymentSequence() != deploymentSequence
-                || participant.role() != ParticipantRole.HUMAN_ACTIVE && participant.role() != ParticipantRole.MONSTER_DEPLOYED
-                || identity.equals(capturedDeaths.get(playerId))) return false;
-        capturedDeaths.put(playerId, identity);
-        UUID batch = batchId == null ? UUID.randomUUID() : batchId;
-        var death = new RoundDeath(playerId, lifeSequence, deploymentSequence, Optional.empty(), killCredit, recentlyHurtByPlayer,
-                drop, trophy, assailants);
-        boolean taken = deathBatches.computeIfAbsent(batch, ignored -> new LinkedHashMap<>()).putIfAbsent(playerId, death) == null;
-        if (batchId == null) finishDamageBatch(roundId, batch);
-        return taken;
-    }
-
-    public void captureLethalEvidence(CombatEvent event) {
-        if (!event.lethal()) return;
-        var deaths = deathBatches.get(event.batchId());
-        var death = deaths == null ? null : deaths.get(event.victimId());
-        if (death != null) deaths.put(event.victimId(), death.withCause(event));
+                    && engine.committed().phase() != RoundPhase.RESCUE;
     }
 
     /** {@link DamageCredit}'s admission: the live view while a hit of {@code roundId} may be credited. */
@@ -448,25 +382,6 @@ public final class RoundSession implements AutoCloseable {
         return java.util.OptionalInt.of(dev.rushorrot.core.round.MonsterWorth.milliLevels(projected.rules(), owner.wallet()));
     }
 
-    /** All victims, rewards and self-death commit once, before rescue or completion is published. */
-    public void finishDamageBatch(UUID roundId, UUID batchId) {
-        if (engine == null || !engine.committed().roundId().equals(roundId)) return;
-        boolean completes = terminalCandidate != null && !terminalQueued
-                && terminalCandidate.roundId().equals(roundId) && terminalCandidate.batchId().equals(batchId);
-        var deaths = deathBatches.remove(batchId);
-        if (!completes && (deaths == null || deaths.isEmpty())) return;
-        if (completes) terminalQueued = true;
-        var terminal = completes ? terminalCandidate : null;
-        var dragon = firstDragonId;
-        var victims = deaths == null ? List.<RoundDeath>of() : List.copyOf(deaths.values());
-        long time = completes ? terminal.observedNanoTime() : clock.nanoTime();
-        // Damage dealt before these deaths is credited first, on the batch's own timestamp: the
-        // first dragon's batch replays the earlier observed time and must not follow a later event.
-        damageCredit.flushAt(time);
-        enqueueAt(time, e -> e.proposeDeathBatch(UUID.randomUUID(), roundId, victims,
-                terminal == null ? null : DragonDeathArbiter.adjudicate(e.committed(), terminal, dragon)));
-    }
-
     /** A verified adapter calls this only after players, recordings and all world handles have been released. */
     public void rotationReady(UUID oldRoundId) {
         if (stopping || state != State.OPEN || mutationPending() || !events.isEmpty()
@@ -495,12 +410,7 @@ public final class RoundSession implements AutoCloseable {
     private void installNextRound(RoundSnapshot next) {
         var before = engine.committed();
         engine = RoundEngine.create(next.roundId(), next.sequence(), next.seed(), next.rules(), this::engineTime);
-        terminalCandidate = null;
-        firstDragonId = null;
-        terminalFinisher = null;
-        terminalQueued = false;
-        deathBatches.clear();
-        capturedDeaths.clear();
+        terminal.reset();
         totemSaves.clear();
         adminBoundary = null;
         endPortalProposals.clear();
@@ -547,7 +457,7 @@ public final class RoundSession implements AutoCloseable {
     public boolean canSaveFullCheckpoint() {
         return state == State.OPEN && !stopping && adaptersReady && !unsupportedPhase && !competitionLocked()
                 && !mutationPending() && events.isEmpty() && evidencePending == 0 && progressPending == 0 && queriesPending == 0
-                && deathBatches.isEmpty() && engine.committed().phase() == RoundPhase.RUNNING;
+                && !terminal.deathsPending() && engine.committed().phase() == RoundPhase.RUNNING;
     }
 
     public boolean beginFullCheckpoint() {
@@ -764,9 +674,8 @@ public final class RoundSession implements AutoCloseable {
         events.clear(); queuedOnce.clear(); queuedConnections.clear(); damageCredit.clear();
         // Their events went with the queue: none of them will commit.
         arrowsInFlight.clear();
-        deathBatches.clear(); capturedDeaths.clear(); endPortalProposals.clear();
+        terminal.reset(); endPortalProposals.clear();
         totemSaves.clear();
-        terminalCandidate = null; firstDragonId = null; terminalFinisher = null; terminalQueued = false;
         durableIoFailure = null; failureBoundary = null; adminBoundary = null;
         recoveringCountdown = false; adaptersReady = false; unsupportedPhase = true;
         lastCheckpointNanos = clock.nanoTime();
@@ -865,7 +774,7 @@ public final class RoundSession implements AutoCloseable {
     private void requestAdminTransition(String actor, String reason, boolean abort,
             Function<RoundEngine, RoundTransition> proposal, Consumer<Reply> reply, String success,
             String action, java.util.function.Function<RoundSnapshot, String> values) {
-        if (fullCheckpointSaving || state != State.OPEN || stopping || shutdownBoundary != null || terminalCandidate != null) {
+        if (fullCheckpointSaving || state != State.OPEN || stopping || shutdownBoundary != null || terminal.frozen()) {
             reply.accept(new Reply(false, "轮次已冻结或状态不可写，不能执行管理转换。")); return;
         }
         if (!adaptersReady) { reply.accept(blockedParticipation()); return; }
@@ -1450,7 +1359,7 @@ public final class RoundSession implements AutoCloseable {
      */
     private Reply requestRefusal() {
         if (fullCheckpointSaving) return Reply.refused(Refusal.BUSY, "正在保存完整对局，请稍候。");
-        if (terminalCandidate != null || shutdownBoundary != null || adminBoundary != null) {
+        if (terminal.frozen() || shutdownBoundary != null || adminBoundary != null) {
             return Reply.refused(Refusal.FROZEN, "本轮已冻结，不能开始新的竞技操作。");
         }
         if (state != State.OPEN || stopping || !adaptersReady) return blockedParticipation();
@@ -1523,7 +1432,7 @@ public final class RoundSession implements AutoCloseable {
         else online.remove(playerId);
         if (fullCheckpointSaving) return;
         if (shutdownBoundary != null || adminBoundary != null) return;
-        if (terminalCandidate != null && !terminalQueued) return;
+        if (terminal.awaitingQueue()) return;
         boolean awaitingProof = restoredReady.contains(playerId);
         if (awaitingProof && !connected) {
             restoredReady.remove(playerId);
@@ -1638,7 +1547,7 @@ public final class RoundSession implements AutoCloseable {
     }
 
     public void tick() {
-        if (shutdownBoundary != null || terminalCandidate != null && !terminalQueued) return;
+        if (shutdownBoundary != null || terminal.awaitingQueue()) return;
         damageCredit.flushIfDue();
         if (stopping || state != State.OPEN || unsupportedPhase || mutationPending()) return;
         if (!events.isEmpty()) { drainEvent(); return; }
@@ -1718,11 +1627,11 @@ public final class RoundSession implements AutoCloseable {
         var after = transition.after();
         var write = new SnapshotWrite(after.roundId(), transition.before().version(), after.version(),
                 RoundSnapshotCodec.encode(after), transition.eventId(), transition.eventType());
-        if (transition.before().result() == null && transition.after().result() != null && terminalCandidate != null) {
-            return store.commitTerminal(write, new EvidenceWrite(terminalCandidate.roundId(), terminalCandidate.eventId(),
-                    "COMBAT", CombatEventCodec.encode(terminalCandidate)), firstDragonId,
-                    // Only the winner's look is kept: a kill the arbiter credited to nobody has no finisher to show.
-                    terminalFinisher != null && terminalFinisher.playerId().equals(after.result().winner()) ? terminalFinisher : null);
+        var terminalWrite = transition.before().result() == null && transition.after().result() != null
+                ? terminal.terminalWrite(after) : Optional.<RoundTerminal.TerminalWrite>empty();
+        if (terminalWrite.isPresent()) {
+            var decided = terminalWrite.get();
+            return store.commitTerminal(write, decided.evidence(), decided.firstDragonId(), decided.finisher());
         }
         return store.commit(write);
     }
@@ -1760,7 +1669,7 @@ public final class RoundSession implements AutoCloseable {
         // A queued request's success would act on the world, which is going away: it is answered, never proposed. Taken
         // before the final flush, whose events drain the queue; answered once stopping refuses whatever a reply asks.
         var frozen = takeQueuedRequests();
-        if (terminalCandidate != null && !terminalQueued) finishDamageBatch(terminalCandidate.roundId(), terminalCandidate.batchId());
+        if (terminal.awaitingQueue()) terminal.finishTerminalBatch();
         else damageCredit.flushAt(shutdownTime);
         stopping = true;
         Throwable failure = null;
@@ -1856,7 +1765,7 @@ public final class RoundSession implements AutoCloseable {
             shutdownBoundary = clock.nanoTime();
             if (assemblyGuard != null) stopAssemblyEligible = online.keySet().stream().filter(assemblyGuard).collect(java.util.stream.Collectors.toSet());
         }
-        if (terminalCandidate != null && !terminalQueued) finishDamageBatch(terminalCandidate.roundId(), terminalCandidate.batchId());
+        if (terminal.awaitingQueue()) terminal.finishTerminalBatch();
         // Buffered damage still belongs to the sorties it was dealt in; credit it inside the stop boundary.
         else damageCredit.flushAt(shutdownBoundary);
     }

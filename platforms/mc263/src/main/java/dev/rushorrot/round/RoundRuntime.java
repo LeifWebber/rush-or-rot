@@ -245,10 +245,10 @@ public final class RoundRuntime {
                     return session.competitionLocked() && !CelebrationRuntime.arena(level);
                 }
                 @Override public boolean mayDamage(net.minecraft.server.level.ServerLevel level, UUID batchId) {
-                    return !session.competitionLocked() || session.terminalBatchId().filter(id -> id.equals(batchId)).isPresent()
+                    return !session.competitionLocked() || session.terminal().terminalBatchId().filter(id -> id.equals(batchId)).isPresent()
                             || CelebrationRuntime.arena(level);
                 }
-                @Override public void batchClosed(UUID roundId, UUID batchId) { session.finishDamageBatch(roundId, batchId); }
+                @Override public void batchClosed(UUID roundId, UUID batchId) { session.terminal().finishDamageBatch(roundId, batchId); }
                 @Override public void playerDamaged(net.minecraft.server.level.ServerLevel level, ServerPlayer victim,
                         dev.rushorrot.core.combat.CombatOrigin origin, float incomingDamage, boolean ownBowArrow) {
                     var round = session.snapshot().orElse(null);
@@ -264,10 +264,10 @@ public final class RoundRuntime {
                 var dragon = verifiedFirstDragon(worlds, event);
                 if (dragon.isPresent()) {
                     // Looked at now, while the blow lands; the session keeps it only if the arbiter names this attacker.
-                    session.captureDragonDeath(event, dragon.orElseThrow(), dev.rushorrot.record.FinisherLooks.capture(server, event, blow));
+                    session.terminal().captureDragonDeath(event, dragon.orElseThrow(), dev.rushorrot.record.FinisherLooks.capture(server, event, blow));
                     return;
                 }
-                session.captureLethalEvidence(event);
+                session.terminal().captureLethalEvidence(event);
                 session.recordEvidence(new EvidenceWrite(event.roundId(), event.eventId(), "COMBAT", CombatEventCodec.encode(event)));
             });
             while (!bootstrapCallbacks.isEmpty()) bootstrapCallbacks.remove().run();
@@ -492,7 +492,7 @@ public final class RoundRuntime {
                         participant.lifeSequence(), killCredit, kept,
                         epitaph.filter(dev.rushorrot.death.DeathNarration.Epitaph::avenged).isPresent(), player.connection);
                 boolean reported = dev.rushorrot.lobby.CampArrivals.report(player.level().getServer(), report);
-                boolean captured = session.captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(),
+                boolean captured = session.terminal().captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(),
                         participant.monsterDeploymentSequence(), CombatRuntime.currentBatch(player.level()).orElse(null), killCredit,
                         false, drop, trophy);
                 if (reported && !captured) dev.rushorrot.lobby.CampArrivals.withdraw(player.level().getServer(), report);
@@ -509,7 +509,7 @@ public final class RoundRuntime {
                     && RoundWorldBundle.owns(player.level())) {
                 var profiles = PROFILES.get(player.level().getServer());
                 if (profiles != null) profiles.holdDeath(player);
-                session.captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(), participant.monsterDeploymentSequence(),
+                session.terminal().captureDeath(round.roundId(), player.getUUID(), participant.lifeSequence(), participant.monsterDeploymentSequence(),
                         CombatRuntime.currentBatch(player.level()).orElse(null), killCredit,
                         dev.rushorrot.monster.MonsterRoles.recentlyHurtByOtherPlayer(player), Optional.empty(), Optional.empty(), assailants);
             }

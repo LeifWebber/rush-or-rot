@@ -468,12 +468,12 @@ public final class TotemSaveGameTest {
                             .filter(p -> p.role() == ParticipantRole.HUMAN_ACTIVE)
                             .map(p -> new CombatActor(p.id(), p.role(), p.lifeSequence(), 0));
                 }
-                @Override public void batchClosed(UUID roundId, UUID batchId) { session.finishDamageBatch(roundId, batchId); }
+                @Override public void batchClosed(UUID roundId, UUID batchId) { session.terminal().finishDamageBatch(roundId, batchId); }
                 @Override public void playerDamaged(ServerLevel level, ServerPlayer victim, CombatOrigin origin, float actualDamage,
                         boolean ownBowArrow) {
                     coins.add(actualDamage);
                 }
-            }, (event, blow) -> session.captureLethalEvidence(event)));
+            }, (event, blow) -> session.terminal().captureLethalEvidence(event)));
         }
 
         /** {@code RoundRuntime}'s capture of a human's death, minus the profile hold; nothing is captured while locked. */
@@ -482,7 +482,7 @@ public final class TotemSaveGameTest {
             var killCredit = CombatRuntime.killCredit(player.level(), player, source);
             var p = session == null ? null : session.snapshot().map(r -> r.participants().get(player.getUUID())).orElse(null);
             if (p == null || p.role() != ParticipantRole.HUMAN_ACTIVE || session.competitionLocked()) return;
-            session.captureDeath(round, p.id(), p.lifeSequence(), 0, CombatRuntime.currentBatch(player.level()).orElse(null),
+            session.terminal().captureDeath(round, p.id(), p.lifeSequence(), 0, CombatRuntime.currentBatch(player.level()).orElse(null),
                     killCredit, false, Optional.empty());
         }
 

@@ -116,8 +116,8 @@ class TotemSaveSessionTest {
             // The stack in hand is gone; the next lethal hit of the same tick kills, and its batch queues behind the save.
             assertFalse(session.totemSaves().capture(round, human, 1, Optional.empty(), Optional.empty()), "The only charge is in flight");
             UUID batch = UUID.randomUUID();
-            assertTrue(session.captureDeath(round, human, 1, 0, batch, Optional.empty(), false, Optional.empty()));
-            session.finishDamageBatch(round, batch);
+            assertTrue(session.terminal().captureDeath(round, human, 1, 0, batch, Optional.empty(), false, Optional.empty()));
+            session.terminal().finishDamageBatch(round, batch);
             pump(() -> !session.mutationPending() && session.totemSaves().pending(human) == 0);
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             assertEquals(List.of("TOTEM_SAVE"), saves(), "Never voided");
@@ -131,8 +131,8 @@ class TotemSaveSessionTest {
     @Test void aSaveVoidedByAnEarlierDeathIsStillReleased() throws Exception {
         try (var session = open(seed(1))) {
             UUID batch = UUID.randomUUID();
-            assertTrue(session.captureDeath(round, human, 1, 0, batch, Optional.empty(), false, Optional.empty()));
-            session.finishDamageBatch(round, batch);
+            assertTrue(session.terminal().captureDeath(round, human, 1, 0, batch, Optional.empty(), false, Optional.empty()));
+            session.terminal().finishDamageBatch(round, batch);
             assertTrue(session.mutationPending(), "The death is being written");
             // The committed snapshot still shows the life: the session books, the engine voids it behind the death.
             assertTrue(session.totemSaves().capture(round, human, 1, Optional.empty(), Optional.empty()));
@@ -188,8 +188,8 @@ class TotemSaveSessionTest {
             var hit = new CombatOrigin(round, UUID.randomUUID(), new CombatActor(rival, ParticipantRole.HUMAN_ACTIVE, 1, 0),
                     AttackKind.MELEE, Optional.empty(), List.of());
             UUID batch = UUID.randomUUID(), token = UUID.randomUUID();
-            assertTrue(session.captureDeath(round, human, 1, 0, batch, Optional.empty(), false, Optional.empty()));
-            session.finishDamageBatch(round, batch);
+            assertTrue(session.terminal().captureDeath(round, human, 1, 0, batch, Optional.empty(), false, Optional.empty()));
+            session.terminal().finishDamageBatch(round, batch);
             assertTrue(session.totemSaves().capture(round, human, 1, Optional.of(hit), Optional.of(new dev.rushorrot.core.round.TotemDropSpot(token, PLACE))));
             pump(() -> !session.mutationPending() && saves().contains("TOTEM_SAVE_VOID"));
             assertFalse(session.totemSaves().dropInFlight(token));

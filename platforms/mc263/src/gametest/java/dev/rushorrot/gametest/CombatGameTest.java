@@ -139,16 +139,16 @@ public final class CombatGameTest {
                         }
                         @Override public boolean competitionFrozen(ServerLevel level) { return session[0].competitionLocked(); }
                         @Override public boolean mayDamage(ServerLevel level, UUID batch) {
-                            return !session[0].competitionLocked() || session[0].terminalBatchId().filter(id -> id.equals(batch)).isPresent();
+                            return !session[0].competitionLocked() || session[0].terminal().terminalBatchId().filter(id -> id.equals(batch)).isPresent();
                         }
-                        @Override public void batchClosed(UUID round, UUID batch) { session[0].finishDamageBatch(round, batch); }
+                        @Override public void batchClosed(UUID round, UUID batch) { session[0].terminal().finishDamageBatch(round, batch); }
                     };
                     try (var fixture = dev.rushorrot.gametest.RuntimeFixtures.combatBlows(server, access, (event, blow) -> {
                         var verified = dev.rushorrot.round.RoundRuntime.verifiedFirstDragon(bundle[0], event);
                         if (verified.isPresent()) {
                             lethal[0] = event;
                             finisher[0] = dev.rushorrot.record.FinisherLooks.capture(server, event, blow);
-                            session[0].captureDragonDeath(event, verified.orElseThrow(), finisher[0]);
+                            session[0].terminal().captureDragonDeath(event, verified.orElseThrow(), finisher[0]);
                         }
                     })) {
                         player.attack(first[0].head);
