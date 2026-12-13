@@ -406,6 +406,26 @@ class HonoursStoreTest {
         }
     }
 
+    /** Issue #183: the terminal's payload is no longer decoded on read, so its bytes alone tie the history to the dragon's death. */
+    @Test void aHistoryWhoseOriginalBytesDifferFromItsTerminalFailsVerification() throws Exception {
+        try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db)) {
+            UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
+            win(store, round, A, 1_000_000_000L);
+            var s = RoundSnapshotCodec.decode(store.terminal(round).orElseThrow().snapshot().payload());
+            // Same round, winner and trust, a different time, every digest recomputed: only the terminal's bytes disagree.
+            byte[] forged = RoundSnapshotCodec.encode(new RoundSnapshot(s.roundId(), s.sequence(), s.seed(), s.version(), s.rules(),
+                    s.phase(), s.pauseReason(), s.challengeNanos() + 1_000_000_000L, s.remainingPhaseNanos(), s.participants(),
+                    s.cleanShutdown(), s.timingUncertain(), s.result(), s.commons(), s.adminPaused(), s.joinOrder()));
+            try (var original = raw.prepareStatement("UPDATE history_originals SET payload=?,payload_digest=?");
+                 var history = raw.prepareStatement("UPDATE history_rounds SET payload=?,payload_digest=?,challenge_millis=challenge_millis+1000")) {
+                original.setBytes(1, forged); original.setBytes(2, RecordEncoding.historyDigest(forged, true)); original.executeUpdate();
+                history.setBytes(1, forged); history.setBytes(2, RecordEncoding.historyDigest(forged, true, 1, false)); history.executeUpdate();
+            }
+            var mismatch = assertThrows(SQLException.class, () -> store.roundHistory(round));
+            assertTrue(mismatch.getMessage().contains("does not match its terminal evidence"), mismatch.getMessage());
+        }
+    }
+
     @Test void theFinishersLookIsKeptWithTheTerminalAndItsIntegrityChecked() throws Exception {
         try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             UUID refused = start(store, RulesConfig.defaults(), false, human(A, "Alice", null), human(B, "Bob", null));

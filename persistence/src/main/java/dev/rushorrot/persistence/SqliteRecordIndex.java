@@ -129,8 +129,9 @@ final class SqliteRecordIndex {
      * store decoded and matched to the write's round and version tags before its transaction began.
      */
     void index(SnapshotWrite write, RoundSnapshot snapshot, UUID firstDragonId) throws SQLException {
-        // The first terminal commit owns immutable participant facts and result data.
-        if (history(snapshot.roundId()).isPresent()) return;
+        // The first terminal commit owns immutable participant facts and result data. Only existence matters here: a stored
+        // history row is verified on every read, so the commit path does not decode it again.
+        if (hasHistory(snapshot.roundId())) return;
         Map<UUID, DragonShare> dragon = snapshot.result() != null && firstDragonId != null
                 ? dragonShares(snapshot.roundId(), firstDragonId) : Map.of();
         for (Participant participant : snapshot.participants().values()) {
@@ -253,6 +254,11 @@ final class SqliteRecordIndex {
         return CommitResult.APPLIED;
     }
 
+    private boolean hasHistory(UUID roundId) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT 1 FROM history_rounds WHERE round_id=?")) {
+            statement.setString(1, roundId.toString()); try (var rows = statement.executeQuery()) { return rows.next(); }
+        }
+    }
     Optional<RoundHistory> history(UUID roundId) throws SQLException {
         try (var statement = connection.prepareStatement("SELECT * FROM history_rounds WHERE round_id=?")) {
             statement.setString(1, roundId.toString()); try (var rows = statement.executeQuery()) { return rows.next() ? Optional.of(history(rows)) : Optional.empty(); }

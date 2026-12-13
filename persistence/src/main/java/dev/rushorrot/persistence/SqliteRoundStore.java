@@ -633,13 +633,10 @@ public final class SqliteRoundStore implements AutoCloseable {
             if (source.trusted()) throw new SQLException("Trusted history has no original terminal evidence");
             return; // A failed or aborted round settles without dragon-death evidence.
         }
-        var original = RoundSnapshotCodec.decode(terminal.orElseThrow().snapshot().payload());
-        var indexed = source.snapshot();
+        // The original is the terminal's SETTLING snapshot byte for byte, so its decoded result is the terminal's too and
+        // the terminal's payload needs no decoding of its own here.
         if (!java.util.Arrays.equals(source.payload(), terminal.orElseThrow().snapshot().payload())
-                || !Objects.equals(indexed.result(), original.result()) || indexed.sequence() != original.sequence()
-                || indexed.seed() != original.seed() || !indexed.rules().equals(original.rules())
-                || indexed.challengeNanos() != original.challengeNanos() || indexed.timingUncertain() != original.timingUncertain()
-                || source.trusted() != (original.result().winner() != null)) {
+                || source.trusted() != (source.snapshot().result().winner() != null)) {
             throw new SQLException("History original does not match its terminal evidence");
         }
     }
