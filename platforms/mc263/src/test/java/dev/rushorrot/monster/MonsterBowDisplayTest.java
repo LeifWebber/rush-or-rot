@@ -23,7 +23,7 @@ class MonsterBowDisplayTest {
         var arms = new BowArms(1, 5, 1);
         assertEquals(List.of(
                 "冲锋 **1** 级 · 沉稳 **5** 级 · 重弓 **1** 级",
-                "本次追 **★5**：伤害提升 **100%** · 拉弓和间隔的提升 **100%**",
+                "本次追 **★5**：伤害、拉弓和间隔的提升 **100%**",
                 "拉满 **0.8** 秒 · 射后间隔 **0.8** 秒 · 箭速 **3.2** · 散布 **0** · 伤害 **×1.33**"),
                 MonsterBowDisplay.armsLines(arms, arms.profile(20, 20, 3, 5), 5, true));
     }
@@ -33,7 +33,7 @@ class MonsterBowDisplayTest {
         var arms = new BowArms(5, 1, 3);
         assertEquals(List.of(
                 "冲锋 **5** 级 · 沉稳 **1** 级 · 重弓 **3** 级",
-                "本次追 **★3**：伤害提升 **70%** · 拉弓和间隔的提升 **70%**",
+                "本次追 **★3**：伤害、拉弓和间隔的提升 **70%**",
                 "拉满 **0.5** 秒 · 射后间隔 **0.3** 秒 · 箭速 **1.6** · 散布 **6** · 伤害 **×1**",
                 "最长蓄力 **4** 秒 · 蓄满伤害 **×1.49**"),
                 MonsterBowDisplay.armsLines(arms, arms.profile(20, 20, 3, 3), 3, false), "The full draw counts as its first second");
@@ -41,7 +41,10 @@ class MonsterBowDisplayTest {
         assertEquals("最长蓄力 **10** 秒 · 蓄满伤害 **×3**", MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 5), 5, true).getLast());
         var oneStar = MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 1), 1, true);
         assertEquals("最长蓄力 **10** 秒 · 蓄满伤害 **×2**", oneStar.getLast(), "Fewer stars charge as long and hit less hard");
-        assertEquals("本次追 **★1**：伤害提升 **50%** · 拉弓和间隔的提升 **40%**", oneStar.get(1));
+        assertEquals("本次追 **★1**：伤害、拉弓和间隔的提升 **50%**", oneStar.get(1));
+        var both = new BowArms(1, 5, 5);
+        assertEquals("最长蓄力 **10** 秒 · 蓄满伤害 **×3.33**", MonsterBowDisplay.armsLines(both, both.profile(20, 20, 3, 5), 5, true).getLast(),
+                "The steady upgrade's damage and the overdraw's add up");
     }
 
     @Test

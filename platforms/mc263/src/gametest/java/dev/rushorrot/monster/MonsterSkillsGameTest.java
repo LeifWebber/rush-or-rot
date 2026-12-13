@@ -246,7 +246,12 @@ public final class MonsterSkillsGameTest {
             var shown = shownBow(test, ownerClient.packets(), slot);
             test.assertValueEqual(shown.getHoverName().getString(), "骷髅之弓", "The owner sees the skeleton's bow name");
             test.assertFalse(shown.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME), "The bow is named like a native item, not an italic rename");
-            test.assertFalse(shown.hasFoil(), "A bow never upgraded does not glint for its owner");
+            // The native model's bow is born enchanted now and then (Mob.enchantSpawnedWeapon: a quarter of the difficulty's
+            // special multiplier, which other tests raise with the world's difficulty), and then glints for everyone.
+            test.assertFalse(shown.has(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE),
+                    "The owner's view adds no glint to a bow never upgraded");
+            test.assertValueEqual(shown.hasFoil(), f.owner.getInventory().getItem(slot).hasFoil(),
+                    "A bow never upgraded glints for its owner only as the real bow does");
             test.assertFalse(shown.isBarVisible(), "The bow shows no bar");
             var written = shown.get(net.minecraft.core.component.DataComponents.LORE);
             var lore = written == null ? List.<String>of() : written.lines().stream().map(line -> line.getString()).toList();

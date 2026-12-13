@@ -7,11 +7,11 @@ import java.util.Set;
  * A skeleton's bow upgrades (docs/plan/骷髅专武.md 第 4–7 节): the level of each {@link BowArm}, and with it the
  * {@linkplain #skills skills} of those at the top level. Every table here is indexed by level, 1 to
  * {@link BowArm#MAX_LEVEL}, and gives the full gain over level 1, as a sortie against five stars brings it. A quarry
- * of fewer stars lets it bring its share of the gains in pace ({@link HuntPressure#armsPaceShare}: the draw and the
- * rest) and in damage ({@link HuntPressure#armsDamageShare}), and all of every gain that decides where an arrow lands:
- * its speed, its spread, the longest charge and the held breath, so the bow a player has learnt to aim shoots the same
- * whatever its quarry's stars. The three directions add up, never multiply ({@link #profile}), except that their
- * damage multiplies.
+ * of fewer stars lets it bring its share ({@link HuntPressure#armsShare}) of the gains in pace (the draw and the rest)
+ * and in damage, and all of every gain that decides where an arrow lands: its speed, its spread, the longest charge and
+ * the held breath, so the bow a player has learnt to aim shoots the same whatever its quarry's stars. The three
+ * directions add up, never multiply ({@link #profile}): the steady upgrade's damage and the overdraw's add to one
+ * multiplier too ({@link BowProfile#shot}).
  */
 public record BowArms(int assault, int steady, int heavy) {
     /** Every direction at level 1 and no skill: the bow as born. */
@@ -66,17 +66,17 @@ public record BowArms(int assault, int steady, int heavy) {
      */
     public BowProfile profile(int ruleDrawTicks, int nativeRestTicks, int difficultyId, int quarryStars) {
         if (ruleDrawTicks < 0 || nativeRestTicks < 0) throw new IllegalArgumentException("Negative draw or rest");
-        double pace = HuntPressure.armsPaceShare(quarryStars), damage = HuntPressure.armsDamageShare(quarryStars);
-        long steadyTicks = Math.round(STEADY_TICKS[steady - 1] * pace);
-        long draw = Math.round(ruleDrawTicks * (1 - ASSAULT_DRAW_CUT[assault - 1] * pace)) - steadyTicks;
-        long rest = Math.round(nativeRestTicks * (1 - ASSAULT_REST_CUT[assault - 1] * pace)) - steadyTicks;
+        double share = HuntPressure.armsShare(quarryStars);
+        long steadyTicks = Math.round(STEADY_TICKS[steady - 1] * share);
+        long draw = Math.round(ruleDrawTicks * (1 - ASSAULT_DRAW_CUT[assault - 1] * share)) - steadyTicks;
+        long rest = Math.round(nativeRestTicks * (1 - ASSAULT_REST_CUT[assault - 1] * share)) - steadyTicks;
         return new BowProfile((int) Math.max(Math.min(ruleDrawTicks, MIN_FULL_DRAW_TICKS), draw), (int) Math.max(0, rest),
                 BowProfile.BASE_VELOCITY + STEADY_VELOCITY[steady - 1],
                 BowProfile.difficultySpread(difficultyId) * (1 - STEADY_SPREAD_CUT[steady - 1]),
                 ASSAULT_SPREAD[assault - 1],
-                1 + STEADY_DAMAGE[steady - 1] * damage,
+                1 + STEADY_DAMAGE[steady - 1] * share,
                 HEAVY_OVERDRAW[heavy - 1],
-                damage,
+                share,
                 skills());
     }
 
