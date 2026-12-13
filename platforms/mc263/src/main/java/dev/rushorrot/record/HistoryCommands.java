@@ -4,6 +4,7 @@ import dev.rushorrot.permission.RushOrRotPermissions;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import dev.rushorrot.core.record.RoundCard;
 import dev.rushorrot.core.record.RoundHistory;
 import dev.rushorrot.core.record.RoundTab;
 import dev.rushorrot.core.book.SafeBookText;
@@ -71,11 +72,14 @@ public final class HistoryCommands {
     private static int detail(CommandSourceStack source, Function<MinecraftServer, RoundSession> sessions, String round, boolean verify) {
         var session = session(source, sessions);
         if (session == null) return 0;
-        resolve(session, round).whenComplete((found, error) -> {
+        // The score card carries the settling mod version; only this single-round view pays for its extra reads.
+        resolve(session, round).thenCompose(found -> found.isEmpty()
+                ? CompletableFuture.completedFuture(Optional.<RoundCard>empty())
+                : session.roundCard(found.orElseThrow().roundId())).whenComplete((found, error) -> {
             if (error != null) { failed(source); return; }
             if (found.isEmpty()) { missing(source); return; }
-            var row = found.orElseThrow();
-            HistoryQueries.details(row).forEach(text -> say(source, text));
+            var card = found.orElseThrow(); var row = card.round();
+            HistoryQueries.details(card).forEach(text -> say(source, text));
             if (verify) say(source, "已核对历史快照与进度集合摘要；胜者已确立（首龙证据或管理员修正） " + row.trustedWinner()
                     + "；本查询不修正成绩。旧记录可能缺少首龙证据。书版 " + row.edition());
         });
