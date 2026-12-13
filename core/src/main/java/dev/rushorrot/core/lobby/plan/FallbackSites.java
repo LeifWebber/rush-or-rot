@@ -13,7 +13,7 @@ public final class FallbackSites {
     public static final int MIN_RADIUS = 2, MAX_RADIUS = 8;
     /** How far from a vault a locker stand-in may still go when none of its {@link LobbyPlanValidator#LOCKER_REACH} has room. */
     public static final int LOCKER_SEARCH = 16;
-    /** How far from the first altar landing, block centre to block centre, a trader stand-in goes: 2 to 5 blocks. */
+    /** How far from an altar landing, block centre to block centre, a trader stand-in goes: 2 to 5 blocks. */
     public static final int TRADER_MIN = 2, TRADER_MAX = 5;
     /** Squared distance a stand-in keeps from everything else. */
     private static final int CLEARANCE_SQR = 4;
@@ -117,16 +117,14 @@ public final class FallbackSites {
 
     /**
      * Where a trader stand-in goes (design 流浪商人与绿宝石 6): the nearest acceptable cell {@link #TRADER_MIN} to
-     * {@link #TRADER_MAX} blocks from the plan's first altar landing, on its layer or one up or down, facing it. The
+     * {@link #TRADER_MAX} blocks from an altar landing, the plan's first that has room, on its layer or one up or down, facing it. The
      * altar's pads and every other zone are obstacles, so monsters do not trade standing on the altar; only the
      * courtyard is welcome, as for the locker, since an altar built inside it has no cell outside it nearby. With no
-     * room there, or no altar landing, it goes beside {@code center} like the other models do. Empty only when neither
+     * room at any of them, or no altar landing, it goes beside {@code center} like the other models do. Empty only when neither
      * has room.
      */
     public static Optional<Trader> trader(LobbyPlan plan, Point center, Collection<Cell> taken, Ground ground) {
-        var landings = LandingRules.candidates(plan, Landing.ALTAR);
-        if (!landings.isEmpty()) {
-            var landing = landings.getFirst();
+        for (var landing : LandingRules.candidates(plan, Landing.ALTAR)) {
             var origin = landing.cell();
             var near = around(origin, TRADER_MAX).stream().filter(c -> distanceSqr(c, origin) >= TRADER_MIN * TRADER_MIN).toList();
             var site = sites(plan, near, taken, ground, Set.of(LobbyFunction.COURTYARD)).findFirst();

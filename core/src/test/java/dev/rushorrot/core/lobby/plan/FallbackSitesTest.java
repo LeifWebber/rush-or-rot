@@ -218,9 +218,20 @@ class FallbackSitesTest {
         assertEquals(FallbackSites.find(plan, CENTER, List.of(), ground).orElseThrow(), trader.cell(), "beside the central landing");
     }
 
-    @Test void noRoomBesideTheAltarFallsBackToTheCentralLanding() {
+    @Test void noRoomBesideTheFirstAltarLandingTriesTheNext() {
         var plan = withoutTrader();
-        FallbackSites.Ground ground = cell -> distance(cell, ALTAR_LANDING.cell()) > FallbackSites.TRADER_MAX;
+        var landings = LandingRules.candidates(plan, Landing.ALTAR).stream().map(Point::cell).toList();
+        var first = landings.getFirst();
+        FallbackSites.Ground ground = cell -> distance(cell, first) > FallbackSites.TRADER_MAX;
+        var trader = FallbackSites.trader(plan, CENTER, List.of(), ground).orElseThrow();
+        assertTrue(landings.stream().skip(1).anyMatch(l -> distance(trader.cell(), l) <= FallbackSites.TRADER_MAX),
+                "beside another altar landing rather than the central one: " + trader + " of " + landings);
+    }
+
+    @Test void noRoomBesideAnyAltarLandingFallsBackToTheCentralLanding() {
+        var plan = withoutTrader();
+        var landings = LandingRules.candidates(plan, Landing.ALTAR).stream().map(Point::cell).toList();
+        FallbackSites.Ground ground = cell -> landings.stream().allMatch(l -> distance(cell, l) > FallbackSites.TRADER_MAX);
         var trader = FallbackSites.trader(plan, CENTER, List.of(), ground).orElseThrow();
         assertEquals(FallbackSites.find(plan, CENTER, List.of(), ground).orElseThrow(), trader.cell(), "beside the central landing");
         assertEquals(FallbackSites.facing(trader.cell(), CENTER), trader.yaw(), 1e-4, "facing the central landing");
