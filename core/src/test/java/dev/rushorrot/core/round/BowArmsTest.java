@@ -82,13 +82,13 @@ class BowArmsTest {
         assertEquals(0, new BowArms(5, 5, 1).profile(0, 40, HARD, FULL).fullDrawTicks());
     }
 
-    @Test void aLowerTierBringsItsShareOfThePaceAndTheDamage() {
+    @Test void fewerStarsBringTheirShareOfThePaceAndTheDamage() {
         double[] pace = {0.40, 0.55, 0.70, 0.85, 1.00}, damage = {0.50, 0.60, 0.70, 0.80, 1.00};
-        for (int tier = 1; tier <= 5; tier++) {
-            assertEquals(pace[tier - 1], HuntPressure.armsPaceShare(tier));
-            assertEquals(damage[tier - 1], HuntPressure.armsDamageShare(tier));
+        for (int stars = 1; stars <= 5; stars++) {
+            assertEquals(pace[stars - 1], HuntPressure.armsPaceShare(stars));
+            assertEquals(damage[stars - 1], HuntPressure.armsDamageShare(stars));
         }
-        assertEquals(0.40, HuntPressure.armsPaceShare(0), "tiers clamp to the table");
+        assertEquals(0.40, HuntPressure.armsPaceShare(0), "stars clamp to the table");
         assertEquals(1.00, HuntPressure.armsPaceShare(9));
         assertEquals(0.50, HuntPressure.armsDamageShare(0));
         assertEquals(1.00, HuntPressure.armsDamageShare(9));
@@ -100,7 +100,7 @@ class BowArmsTest {
         assertEquals(1 + 0.33 * 0.8, at(1, 5, 1, 4).damageMultiplier(), 1e-9);
     }
 
-    @Test void aLowerTierNeverChangesWhereAnArrowLands() {
+    @Test void fewerStarsNeverChangeWhereAnArrowLands() {
         for (int tier = 1; tier <= 5; tier++) {
             assertEquals(4, at(5, 1, 1, tier).addedSpread(), 1e-9, "the assault spread at " + tier);
             var steady = at(1, 5, 1, tier);
@@ -120,7 +120,7 @@ class BowArmsTest {
         }
     }
 
-    @Test void theOverdrawsDamageClimbsWithTheTier() {
+    @Test void theOverdrawsDamageClimbsWithTheQuarrysStars() {
         double[] top = {2.0, 2.2, 2.4, 2.6, 3.0};
         for (int tier = 1; tier <= 5; tier++) {
             var heavy = at(1, 1, 5, tier);

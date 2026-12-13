@@ -6,11 +6,12 @@ import java.util.Set;
 /**
  * A skeleton's bow upgrades (docs/plan/骷髅专武.md 第 4–7 节): the level of each {@link BowArm}, and with it the
  * {@linkplain #skills skills} of those at the top level. Every table here is indexed by level, 1 to
- * {@link BowArm#MAX_LEVEL}, and gives the full gain over level 1, as a sortie against five stars brings it. A lower
- * tier brings its share of the gains in pace ({@link HuntPressure#armsPaceShare}: the draw and the rest) and in damage
- * ({@link HuntPressure#armsDamageShare}), and all of every gain that decides where an arrow lands: its speed, its
- * spread, the longest charge and the held breath, so the bow a player has learnt to aim shoots the same on every
- * sortie. The three directions add up, never multiply ({@link #profile}), except that their damage multiplies.
+ * {@link BowArm#MAX_LEVEL}, and gives the full gain over level 1, as a sortie against five stars brings it. A quarry
+ * of fewer stars lets it bring its share of the gains in pace ({@link HuntPressure#armsPaceShare}: the draw and the
+ * rest) and in damage ({@link HuntPressure#armsDamageShare}), and all of every gain that decides where an arrow lands:
+ * its speed, its spread, the longest charge and the held breath, so the bow a player has learnt to aim shoots the same
+ * whatever its quarry's stars. The three directions add up, never multiply ({@link #profile}), except that their
+ * damage multiplies.
  */
 public record BowArms(int assault, int steady, int heavy) {
     /** Every direction at level 1 and no skill: the bow as born. */
@@ -60,11 +61,12 @@ public record BowArms(int assault, int steady, int heavy) {
      * @param ruleDrawTicks the rules' full draw ({@code skeleton.bowChargeTicks})
      * @param nativeRestTicks the form's native rest between shots on the current difficulty
      * @param difficultyId the native difficulty's id: peaceful 0, easy 1, normal 2, hard 3
-     * @param tier the sortie's tier ({@link HuntPressure}), which scales the gains in pace and in damage
+     * @param quarryStars the quarry's current stars ({@link HuntPressure#quarryStars}), which scale the gains in pace
+     *                    and in damage
      */
-    public BowProfile profile(int ruleDrawTicks, int nativeRestTicks, int difficultyId, int tier) {
+    public BowProfile profile(int ruleDrawTicks, int nativeRestTicks, int difficultyId, int quarryStars) {
         if (ruleDrawTicks < 0 || nativeRestTicks < 0) throw new IllegalArgumentException("Negative draw or rest");
-        double pace = HuntPressure.armsPaceShare(tier), damage = HuntPressure.armsDamageShare(tier);
+        double pace = HuntPressure.armsPaceShare(quarryStars), damage = HuntPressure.armsDamageShare(quarryStars);
         long steadyTicks = Math.round(STEADY_TICKS[steady - 1] * pace);
         long draw = Math.round(ruleDrawTicks * (1 - ASSAULT_DRAW_CUT[assault - 1] * pace)) - steadyTicks;
         long rest = Math.round(nativeRestTicks * (1 - ASSAULT_REST_CUT[assault - 1] * pace)) - steadyTicks;

@@ -64,9 +64,6 @@ public final class RoundEngine {
     private long boundary;
     // Native effects cannot survive a process restart. Only this process's actual reservations
     // can be compensated; preserve their last deadline to distinguish same-millisecond retries.
-    private final Map<SkillKey, SkillReservation> skillReservations = new LinkedHashMap<>();
-    private record SkillKey(UUID player, MonsterSkill skill) {}
-    private record SkillReservation(int life, int deployment, long consumedReadyAt, long previousReadyAt) {}
 
     private RoundEngine(RoundSnapshot snapshot, MonotonicClock clock) {
         this.committed = snapshot;
@@ -305,7 +302,7 @@ public final class RoundEngine {
                         player.online(), false, player.humanNanos(), player.joinedAtChallengeNanos(),
                         player.lifeSequence(), player.revivalCharges(), MonsterRole.ZOMBIE,
                         deployCooldownNanos(before.rules()),
-                        player.monsterDeploymentSequence(), player.monsterSkillReadyAtMillis(),
+                        player.monsterDeploymentSequence(),
                         becameMonster(before.rules(), player.wallet(), Bounty.standing(before.rules(),
                                 before.participants(), player.id()).stars())).withWitch(player.witch())
                         .withRecordOf(player));
@@ -545,11 +542,8 @@ public final class RoundEngine {
             throw new Refusal.Exception(Refusal.HUNT_LOCKED, "这只怪物在追猎这名人类时阵亡，锁定尚未结束。");
         if (huntersOn(before, request.target()) >= HuntPressure.concurrentHunters(stars))
             throw new Refusal.Exception(Refusal.HUNT_FULL, "追猎这名人类的怪物已满。");
-        // Resuming a paused sortie never climbs: its body already holds the kit of the tier it was issued for.
-        int tier = hunter.wallet().hasParkedBody() && hunter.sortie().tier() > 0
-                ? HuntPressure.resumedTier(hunter.sortie().tier(), stars) : stars;
         var deployed = deployMonster(before, request.round(), request.hunter(), request.hunterLife(), sortie)
-                .withSortie(Sortie.onto(request.target(), tier));
+                .withSortie(Sortie.onto(request.target()));
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         players.put(deployed.id(), deployed);
         return proposal(eventId, "MONSTER_DEPLOY", before, before.phase(), before.remainingPhaseNanos(), players, before.result(), false);
@@ -632,56 +626,55 @@ public final class RoundEngine {
                 before.result(), false, before.timingUncertain(), before.commons().withEndPortals(entry.next()));
     }
 
-    /** The platform may apply the effect only after this cooldown reservation is durably accepted. */
-    public RoundTransition proposeMonsterSkill(UUID eventId, UUID roundId, UUID playerId,
-            int expectedLifeSequence, int expectedDeploymentSequence, MonsterSkill skill, long nowEpochMillis) {
-        Objects.requireNonNull(skill);
+    /** Event type of {@link #proposeArrowSpent}. */
+    public static final String ARROW_SPENT = "ARROW_SPENT";
+    /** Event type of {@link #proposeArrowRestar}. */
+    public static final String ARROW_RESTAR = "ARROW_RESTAR";
+
+    /**
+     * A skeleton loosed one reserve arrow (备箭, docs/plan/骷髅专武.md §5.1) at {@code nowEpochMillis}. Only a landed
+     * skeleton whose sortie bow has the skill stocks them ({@link #proposeMonsterLanded}); the stock is settled on its
+     * quarry's current stars first, so a change of stars not yet recorded is counted from now. Refused without an arrow
+     * to hand.
+     */
+    public RoundTransition proposeArrowSpent(UUID eventId, UUID roundId, UUID playerId,
+            int expectedLifeSequence, int expectedDeploymentSequence, long nowEpochMillis) {
         if (nowEpochMillis < 0) throw new IllegalArgumentException("Invalid epoch millis");
         RoundSnapshot before = capture();
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_DEPLOYED);
         requireOpenRescue(before);
-        if (player.monsterRole() != skill.role()) throw new IllegalStateException("当前怪物角色不能使用此技能。");
-        // The quiver is earned, not born with the form (docs/plan/骷髅专武.md §5.1): only a bow that has it may open it.
-        if (skill == MonsterSkill.SKELETON_QUIVER && !player.wallet().bowArms().has(BowSkill.QUIVER))
-            throw new IllegalStateException("这把弓还没有备箭，把" + ShopOffer.ARMS_ASSAULT.title() + "升满才有。");
-        if (player.monsterSkillRemainingMillis(skill, nowEpochMillis) > 0) {
-            throw new Refusal.Exception(Refusal.SKILL_COOLDOWN, "技能仍在冷却。");
-        }
-        var key = new SkillKey(playerId, skill);
-        var preceding = skillReservations.get(key);
-        long readyAt;
-        try {
-            readyAt = Math.addExact(nowEpochMillis, skill.cooldownMillis(player.sortie().tier()));
-            if (preceding != null) readyAt = Math.max(readyAt, Math.addExact(preceding.consumedReadyAt(), 1));
-        } catch (ArithmeticException overflow) {
-            throw new IllegalArgumentException("Skill cooldown deadline overflow", overflow);
-        }
-        var transition = monsterProposal(eventId, "MONSTER_SKILL_" + skill.name(), before,
-                player.withMonsterSkillReadyAt(skill, readyAt));
-        skillReservations.put(key, new SkillReservation(expectedLifeSequence, expectedDeploymentSequence,
-                readyAt, player.monsterSkillReadyAtMillis().getOrDefault(skill, 0L)));
-        return transition;
+        var spent = stockedReserve(player).spend(HuntPressure.quarryStars(before, player.id()), nowEpochMillis)
+                .orElseThrow(() -> new Refusal.Exception(Refusal.NO_ARROWS, "备箭已经用完。"));
+        return monsterProposal(eventId, ARROW_SPENT, before, player.withSortie(player.sortie().withReserve(spent)));
     }
 
-    /** Adapter-only compensation when a reserved effect could not start; never refunds a newer use. */
-    public RoundTransition proposeMonsterSkillCancelled(UUID eventId, UUID roundId, UUID playerId,
-            int expectedLifeSequence, int expectedDeploymentSequence, MonsterSkill skill,
-            long consumedReadyAtMillis, long previousReadyAtMillis) {
-        Objects.requireNonNull(skill);
+    /**
+     * The skeleton's quarry changed stars: its reserve arrows move onto the new stars' table at {@code nowEpochMillis},
+     * keeping what has already come ({@link Sortie.Reserve#restar}). Refused when the stock already is on that table.
+     *
+     * <p>A spend moves the stock by itself ({@link Sortie.Reserve#spend(int, long)}), but only at the spend's own moment:
+     * this records the moment the platform saw the stars change, so the new table runs from then on rather than from
+     * the next spend (a stock full under the old cap would otherwise never start filling toward a higher one). The
+     * platform passes that moment and counts the move in its reading while it is queued, as it does a queued spend.
+     */
+    public RoundTransition proposeArrowRestar(UUID eventId, UUID roundId, UUID playerId,
+            int expectedLifeSequence, int expectedDeploymentSequence, long nowEpochMillis) {
+        if (nowEpochMillis < 0) throw new IllegalArgumentException("Invalid epoch millis");
         RoundSnapshot before = capture();
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_DEPLOYED);
-        var reservation = skillReservations.get(new SkillKey(playerId, skill));
-        if (player.monsterRole() != skill.role() || reservation == null
-                || reservation.life() != expectedLifeSequence || reservation.deployment() != expectedDeploymentSequence
-                || reservation.consumedReadyAt() != consumedReadyAtMillis
-                || reservation.previousReadyAt() != previousReadyAtMillis
-                || !Objects.equals(player.monsterSkillReadyAtMillis().get(skill), consumedReadyAtMillis)) {
-            throw new IllegalStateException("技能退款标签已过期或无效。");
-        }
-        return monsterProposal(eventId, "MONSTER_SKILL_CANCELLED_" + skill.name(), before,
-                player.withMonsterSkillReadyAt(skill, previousReadyAtMillis));
+        var recorded = stockedReserve(player);
+        var reserve = recorded.restar(HuntPressure.quarryStars(before, player.id()), nowEpochMillis);
+        if (reserve.equals(recorded)) throw new IllegalStateException("备箭已按目标当前星级计算。");
+        return monsterProposal(eventId, ARROW_RESTAR, before, player.withSortie(player.sortie().withReserve(reserve)));
+    }
+
+    /** {@code player}'s reserve arrows as recorded; refused when it stocks none. */
+    private static Sortie.Reserve stockedReserve(Participant player) {
+        if (player.monsterRole() != MonsterRole.SKELETON || !player.wallet().bowArms().has(BowSkill.QUIVER))
+            throw new IllegalStateException("这把弓没有备箭，把" + ShopOffer.ARMS_ASSAULT.title() + "升满才有。");
+        return player.arrowReserve().orElseThrow(() -> new IllegalStateException("出击还没有落地，没有备箭。"));
     }
 
     public RoundTransition proposeMonsterReturn(UUID eventId, UUID roundId, UUID playerId,
@@ -703,7 +696,7 @@ public final class RoundEngine {
         long cooldown = returnCooldownNanos(before.rules());
         var lobby = player.monsterLobby(cooldown);
         var returned = parkedBody.isEmpty() ? lobby.withWallet(player.wallet().endSortie())
-                : lobby.withWallet(player.wallet().park(parkedBody)).withSortie(player.sortie());
+                : lobby.withWallet(player.wallet().park(parkedBody));
         return monsterProposal(eventId, "MONSTER_RETURN", before, returned);
     }
 
@@ -719,16 +712,22 @@ public final class RoundEngine {
     }
 
     /**
-     * The platform put the body down at its drop point. From here on the sortie counts as used: a disconnect, death
-     * or recall ends it with what it carried spent, where before landing it would only have been cancelled.
+     * The platform put the body down at its drop point, at {@code nowEpochMillis}. From here on the sortie counts as
+     * used: a disconnect, death or recall ends it with what it carried spent, where before landing it would only have
+     * been cancelled. A skeleton whose sortie bow has the reserve arrows lands with a full stock of them, a resumed
+     * sortie's as much as a new one's (docs/plan/骷髅专武.md §5.1).
      */
     public RoundTransition proposeMonsterLanded(UUID eventId, UUID roundId, UUID playerId,
-            int expectedLifeSequence, int expectedDeploymentSequence) {
+            int expectedLifeSequence, int expectedDeploymentSequence, long nowEpochMillis) {
+        if (nowEpochMillis < 0) throw new IllegalArgumentException("Invalid epoch millis");
         RoundSnapshot before = capture();
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence,
                 ParticipantRole.MONSTER_DEPLOYED);
         if (!player.sortie().landing()) throw new IllegalStateException("出击已经落地。");
-        return monsterProposal(eventId, "MONSTER_LANDED", before, player.withSortie(player.sortie().landed()));
+        var reserve = player.monsterRole() == MonsterRole.SKELETON && player.wallet().bowArms().has(BowSkill.QUIVER)
+                ? Optional.of(Sortie.Reserve.full(HuntPressure.quarryStars(before, playerId), nowEpochMillis))
+                : Optional.<Sortie.Reserve>empty();
+        return monsterProposal(eventId, "MONSTER_LANDED", before, player.withSortie(player.sortie().landed(reserve)));
     }
 
     public RoundTransition proposeMonsterDeath(UUID eventId, UUID roundId, UUID playerId,
@@ -1573,6 +1572,9 @@ public final class RoundEngine {
                                      RoundCommons commons, boolean adminPaused) {
         // capture() and proposal() share one event timestamp, even if the clock advances between calls.
         long captured = capturedTime;
+        // Every transition passes here, so every way a human stops being one (a death, a withdrawal, a
+        // disqualification, a settlement) keeps its stars for the sorties out on it.
+        players = keepFallenQuarryStars(before, players);
         // Every transition of a live round passes here, so no path can leave it running without a
         // connected human and without a deadline. A clean stop only marks the boundary.
         if (!clean && result == null && (phase == RoundPhase.RUNNING || phase == RoundPhase.RESCUE)) {
@@ -1589,6 +1591,26 @@ public final class RoundEngine {
                 settled(phase, result) ? RoundCommons.EMPTY : commons, paused, before.joinOrder());
         pending = new RoundTransition(id, type, before, after, captured);
         return pending;
+    }
+
+    /**
+     * {@code players} with every sortie out on a human that stops being an active human in this transition, that
+     * life ending included, holding the stars that human had in {@code before} ({@link Sortie#quarryFell}): the sortie
+     * reads them until it ends ({@link HuntPressure#quarryStars}).
+     */
+    private static Map<UUID, Participant> keepFallenQuarryStars(RoundSnapshot before, Map<UUID, Participant> players) {
+        var fallen = new java.util.HashMap<UUID, Integer>();
+        for (Participant human : before.participants().values()) {
+            if (human.role() != ParticipantRole.HUMAN_ACTIVE) continue;
+            Participant after = players.get(human.id());
+            if (after == null || after.role() != ParticipantRole.HUMAN_ACTIVE || after.lifeSequence() != human.lifeSequence())
+                fallen.put(human.id(), Bounty.stars(before.rules(), human));
+        }
+        if (fallen.isEmpty()) return players;
+        Map<UUID, Participant> kept = new LinkedHashMap<>(players);
+        kept.replaceAll((id, p) -> p.role() != ParticipantRole.MONSTER_DEPLOYED ? p
+                : p.quarry().map(fallen::get).map(stars -> p.withSortie(p.sortie().quarryFellAt(stars))).orElse(p));
+        return kept;
     }
 
     /**

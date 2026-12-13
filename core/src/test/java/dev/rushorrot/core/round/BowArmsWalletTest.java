@@ -106,7 +106,7 @@ class BowArmsWalletTest {
     @Test void revivalEmptiesTheUpgradesAndTheSkill() {
         var wallet = buy(skeleton(2000), times(ShopOffer.ARMS_ASSAULT, 4));
         var skeleton = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 1,
-                SKELETON, 0, 2, Map.of()).withWallet(wallet);
+                SKELETON, 0, 2).withWallet(wallet);
         assertEquals(BowArms.NONE, skeleton.revive().wallet().bowArms());
         assertEquals(Set.of(), skeleton.revive().wallet().bowArms().skills());
     }
@@ -152,7 +152,7 @@ class BowArmsWalletTest {
         assertEquals(20.0, RULES.combatValues().get(MonsterCoins.GATHER_CAP));
         var human = new Participant(this.human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false);
         var skeleton = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                SKELETON, 0, 2, Map.of()).withWallet(buy(skeleton(500), times(ShopOffer.ARMS_STEADY, 4)));
+                SKELETON, 0, 2).withWallet(buy(skeleton(500), times(ShopOffer.ARMS_STEADY, 4)));
         Map<UUID, Participant> players = new LinkedHashMap<>();
         players.put(this.human, human); players.put(monster, skeleton);
         MonotonicClock clock = () -> 0;

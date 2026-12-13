@@ -195,10 +195,10 @@ public final class MonsterSkillsGameTest {
 
     /**
      * A skeleton without bow upgrades has no skill (docs/plan/骷髅专武.md §5): a sneaking full draw gives no cue and looses
-     * one ordinary arrow, like a standing one, and no quiver opens or cools down.
+     * one ordinary arrow, like a standing one, and spends no reserve arrow.
      */
     @GameTest(maxTicks = 400)
-    public void aSneakingFullDrawWithoutTheQuiverLoosesOneOrdinaryArrow(GameTestHelper test) {
+    public void aSneakingFullDrawWithoutTheReserveLoosesOneOrdinaryArrow(GameTestHelper test) {
         var f = new Fixture(test, 2);
         var sneaking = new ArrayList<Shot>();
         var standing = new ArrayList<Shot>();
@@ -212,14 +212,14 @@ public final class MonsterSkillsGameTest {
         }).thenIdle(25).thenExecute(() -> {
             test.assertFalse(ownerClient.packets().stream().anyMatch(packet -> packet instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound
                     && sound.getSound().is(net.minecraft.sounds.SoundEvents.CROSSBOW_QUICK_CHARGE_3.unwrapKey().orElseThrow())),
-                    "Without the quiver a sneaking full draw gives no cue");
+                    "Without the reserve arrows a sneaking full draw gives no cue");
             test.assertTrue(f.owner.isShiftKeyDown(), "The owner still sneaks at the release");
             MonsterBow.release(f.owner); MonsterBow.release(f.target);
             test.assertValueEqual(sneaking.size(), 1, "A sneaking release is one ordinary arrow");
             test.assertValueEqual(standing.size(), 1, "A standing release is one ordinary arrow");
-            test.assertTrue(MonsterRoles.status(f.owner).contains("quiverLeft=0"), "No quiver opens: " + MonsterRoles.status(f.owner));
-            test.assertFalse(MonsterBow.raised(f.owner), "The native body does not hold its bow raised after the shot");
-            test.assertValueEqual(MonsterBow.quiverCooldownRemaining(f.owner), 0L, "Nothing cools down");
+            test.assertTrue(MonsterRoles.status(f.owner).contains("reserveArrowsFired=0"), "No reserve arrow is loosed: " + MonsterRoles.status(f.owner));
+            test.assertFalse(MonsterReserveArrow.is(f.owner, f.owner.getInventory().getItem(MonsterReserveArrow.SLOT)),
+                    "A bow without the reserve arrows puts none in the ninth slot");
         }).thenIdle(45).thenExecute(() -> {
             try {
                 test.assertValueEqual(sneaking.size(), 1, "No further arrow follows the sneaking release");
@@ -232,11 +232,11 @@ public final class MonsterSkillsGameTest {
     }
 
     /**
-     * The owner alone sees its bow named after the form; without the quiver it neither glints nor shows a bar, and its
+     * The owner alone sees its bow named after the form; never upgraded it does not glint, never shows a bar, and its
      * description only points to the witch's upgrades.
      */
     @GameTest(maxTicks = 400)
-    public void ownerAloneSeesFormNamedBowWithoutGlintOrBarBeforeTheQuiver(GameTestHelper test) {
+    public void ownerAloneSeesFormNamedBowWithoutGlintOrBarBeforeAnyUpgrade(GameTestHelper test) {
         var f = new Fixture(test, 2);
         var ownerClient = f.clients.get(f.owner.getUUID());
         MonsterRoles.select(f.owner, "skeleton");
@@ -245,14 +245,13 @@ public final class MonsterSkillsGameTest {
             var shown = shownBow(test, ownerClient.packets(), slot);
             test.assertValueEqual(shown.getHoverName().getString(), "骷髅之弓", "The owner sees the skeleton's bow name");
             test.assertFalse(shown.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME), "The bow is named like a native item, not an italic rename");
-            test.assertValueEqual(shown.get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE), Boolean.FALSE,
-                    "A bow without the quiver does not glint for its owner");
-            test.assertFalse(shown.isBarVisible(), "A bow without the quiver shows a full, hidden bar");
+            test.assertFalse(shown.hasFoil(), "A bow never upgraded does not glint for its owner");
+            test.assertFalse(shown.isBarVisible(), "The bow shows no bar");
             var written = shown.get(net.minecraft.core.component.DataComponents.LORE);
             var lore = written == null ? List.<String>of() : written.lines().stream().map(line -> line.getString()).toList();
             test.assertValueEqual(lore, List.of(), "A bow outside a formal round has no skill, no upgrades, and no witch to send its owner to");
             test.assertTrue(MonsterBowDisplay.heldHint(f.owner, f.owner.getInventory().getItem(slot)).isEmpty(),
-                    "A bow without the quiver says nothing in hand");
+                    "A bow without the reserve arrows says nothing in hand");
             var real = f.owner.getInventory().getItem(slot);
             test.assertTrue(real.is(Items.BOW) && !real.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME) && !real.getHoverName().getString().equals("骷髅之弓")
                     && !real.has(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE)
@@ -307,23 +306,17 @@ public final class MonsterSkillsGameTest {
         }).thenSucceed();
     }
 
+    /** docs/plan/骷髅专武.md §8: an upgraded sortie bow glints, a plain one does not, and neither shows a bar. */
     @GameTest
-    public void everySkeletonFormNamesItsBowAndTheBarTracksTheCooldown(GameTestHelper test) {
+    public void everySkeletonFormNamesItsBowAndOnlyAnUpgradedOneGlints(GameTestHelper test) {
         for (var form : MonsterForm.values())
             test.assertValueEqual(MonsterBowDisplay.bowName(form) != null, form.skeleton(), "Only skeleton forms carry a named bow: " + form);
         var bow = new ItemStack(Items.BOW);
-        for (long remaining = 0; remaining <= 20_000; remaining += 250) {
-            var look = MonsterBowDisplay.look(MonsterForm.SKELETON, true, remaining, 20_000, List.of(MonsterBowDisplay.UPGRADE_HINT));
-            var shown = MonsterBowDisplay.dress(bow, look);
-            if (remaining == 0) test.assertTrue(look.ready() && !shown.isBarVisible()
-                    && Boolean.TRUE.equals(shown.get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
-                    "A ready quiver glints over a full bar");
-            else test.assertTrue(!look.ready() && shown.isBarVisible() && shown.getBarWidth() == look.filled(),
-                    "Each cooldown step shows exactly its bar pixel: " + remaining);
-            var plain = MonsterBowDisplay.dress(bow, MonsterBowDisplay.look(MonsterForm.SKELETON, false, remaining, 20_000, List.of()));
-            test.assertTrue(!plain.isBarVisible() && Boolean.FALSE.equals(plain.get(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
-                    "A bow without the quiver never shows a cooldown or a glint: " + remaining);
-        }
+        var upgraded = MonsterBowDisplay.dress(bow, MonsterBowDisplay.look(MonsterForm.SKELETON, new BowArms(2, 1, 1), true,
+                List.of(MonsterBowDisplay.RESERVE_HOW_TO)));
+        test.assertTrue(upgraded.hasFoil() && !upgraded.isBarVisible(), "An upgraded bow glints and shows no bar");
+        var plain = MonsterBowDisplay.dress(bow, MonsterBowDisplay.look(MonsterForm.SKELETON, BowArms.NONE, false, List.of(MonsterBowDisplay.UPGRADE_HINT)));
+        test.assertTrue(!plain.hasFoil() && !plain.isBarVisible(), "A plain bow neither glints nor shows a bar");
         test.assertFalse(bow.has(net.minecraft.core.component.DataComponents.CUSTOM_NAME) || bow.getHoverName().getString().equals("骷髅之弓"),
                 "Dressing never mutates the source stack");
         test.succeed();

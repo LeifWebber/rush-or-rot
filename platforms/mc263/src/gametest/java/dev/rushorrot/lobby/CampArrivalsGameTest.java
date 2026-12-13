@@ -313,7 +313,7 @@ public final class CampArrivalsGameTest {
             monster = client("M"); alice = client("A"); bob = client("B"); carol = client("C"); dave = client("D");
             var players = new LinkedHashMap<UUID, Participant>();
             players.put(monster.id(), new Participant(monster.id(), monster.name(), ParticipantRole.MONSTER_LOBBY, true, false,
-                    70, 20, 1, 0, MonsterRole.ZOMBIE, 0, 3, Map.of()));
+                    70, 20, 1, 0, MonsterRole.ZOMBIE, 0, 3));
             for (var c : List.of(alice, bob, carol, dave))
                 // Joined at the start: a human who came in mid-round would still be sheltered from hunts.
                 players.put(c.id(), new Participant(c.id(), c.name(), ParticipantRole.HUMAN_ACTIVE, true, false, 100, 0, 1, false));
@@ -346,7 +346,7 @@ public final class CampArrivalsGameTest {
         void deploy() {
             accept(engine.proposePersonalHunt(UUID.randomUUID(),
                     new PersonalHuntRequest(id, monster.id(), 1, 3, MonsterRole.ZOMBIE, alice.id(), 1), 3));
-            accept(engine.proposeMonsterLanded(UUID.randomUUID(), id, monster.id(), 1, 4));
+            accept(engine.proposeMonsterLanded(UUID.randomUUID(), id, monster.id(), 1, 4, 0));
         }
 
         /** The monster kills {@code victim}, head and report prepared as {@code RoundRuntime} does. */

@@ -34,6 +34,18 @@ class BowProfileTest {
     }
 
     @Test
+    void aSneakingClickAsksForAReserveArrowHoweverFarTheBowGot() {
+        // Every direction at the top against five stars, sneaking with the held breath: fully drawn within two ticks.
+        var bow = new BowArms(5, 5, 5).profile(20, 0, 2, 5);
+        double twoTicks = bow.charge(2, 2 * (bow.chargeRate(true) - 1));
+        assertTrue(bow.fullyDrawn(twoTicks), "Two sneaking ticks already draw it fully: " + twoTicks);
+        assertTrue(bow.asksReserve(2, twoTicks), "A click is a click, fully drawn or not");
+        assertTrue(bow.asksReserve(BowProfile.CLICK_TICKS, bow.maxCharge()), "Up to " + BowProfile.CLICK_TICKS + " ticks is a click");
+        assertFalse(bow.asksReserve(BowProfile.CLICK_TICKS + 1, bow.fullDrawTicks()), "Held longer and fully drawn, it is the ordinary arrow");
+        assertTrue(bow.asksReserve(BowProfile.CLICK_TICKS + 1, bow.fullDrawTicks() - 1), "Held longer but short of the full draw, it asks for one");
+    }
+
+    @Test
     void powerFollowsThePlayersBowCurve() {
         var bow = BowProfile.base(20, 20, 3);
         assertFalse(bow.looses(2), "Two ticks are too weak to loose an arrow");
@@ -132,7 +144,7 @@ class BowProfileTest {
     }
 
     @Test
-    void aLowerTierBringsAShareOfTheOverdrawsDamageAndAllOfTheRest() {
+    void fewerStarsBringAShareOfTheOverdrawsDamageAndAllOfTheRest() {
         var full = bow(20, 9);
         var half = new BowProfile(20, 20, 1.6, 2, 0, 1, 9, 0.5, Set.of());
         double[][] points = {{0, 1.0}, {1, 1.15}, {3, 1.35}, {6, 1.6}, {9, 2.0}, {7.5, 1.8}};
@@ -196,21 +208,19 @@ class BowProfileTest {
     }
 
     @Test
-    void aQuiverShotIsAFullDrawWithoutTheAssaultSpread() {
+    void aReserveArrowIsAFullDrawWithoutTheAssaultSpread() {
         var bow = new BowProfile(6, 0, 1.6, 2, 4, 1, 0, 1, Set.of(BowSkill.QUIVER));
         assertEquals(6, bow.spread());
         assertEquals(2, bow.quiverSpread());
         assertEquals(new BowProfile.Shot(1, 1.6, 2, 1, 1, false, 0, false), bow.quiverShot());
         assertEquals(6, bow.shot(6).spread(), "An ordinary shot keeps the assault spread");
-        // Even on an overdrawing bow: a quiver arrow is a full draw, scaled back to native damage like one.
+        // Even on an overdrawing bow: a reserve arrow is a full draw, scaled back to native damage like one.
         var heavy = new BowArms(5, 5, 5).profile(20, 20, 3, 5);
         var quiver = heavy.quiverShot();
         var full = heavy.shot(heavy.fullDrawTicks());
         assertEquals(new BowProfile.Shot(1, full.velocity(), heavy.quiverSpread(), full.damageMultiplier(), full.baseDamageScale(),
                 false, 0, false), quiver);
         assertTrue(heavy.shot(heavy.maxCharge()).overdrawn() && !full.overdrawn(), "Only a draw past the full draw is overdrawn");
-        assertEquals(5, BowProfile.QUIVER_ARROWS);
-        assertEquals(100, BowProfile.QUIVER_TICKS);
     }
 
     @Test
