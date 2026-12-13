@@ -7,6 +7,7 @@ import dev.rushorrot.core.round.*;
 import dev.rushorrot.revival.TotemProjection.Holder;
 import dev.rushorrot.revival.TotemProjection.Identity;
 import dev.rushorrot.revival.TotemProjection.State;
+import dev.rushorrot.round.TestParticipants;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -15,8 +16,9 @@ class TotemProjectionTest {
     private static final UUID ROUND = UUID.randomUUID(), PLAYER = UUID.randomUUID();
 
     private static Participant participant(ParticipantRole role, boolean online, int life, int charges, int sortie, boolean entering) {
-        return new Participant(PLAYER, "Holder", role, online, false, 0, role == ParticipantRole.MONSTER_LOBBY ? -1 : 0, life,
-                charges, MonsterRole.ZOMBIE, 0, sortie, Map.of(), MonsterWallet.EMPTY, 0, entering);
+        return TestParticipants.inRole(role, r -> new Participant(PLAYER, "Holder", r, online, false, 0,
+                role == ParticipantRole.MONSTER_LOBBY ? -1 : 0, life, charges, MonsterRole.ZOMBIE, 0, sortie, Map.of(),
+                MonsterWallet.EMPTY, 0, entering));
     }
 
     private static Participant human(int charges) { return participant(ParticipantRole.HUMAN_ACTIVE, true, 2, charges, 1, false); }

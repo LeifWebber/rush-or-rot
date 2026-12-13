@@ -10,6 +10,7 @@ import dev.rushorrot.core.round.*;
 import dev.rushorrot.gametest.TestArenas;
 import dev.rushorrot.gametest.TestClients;
 import dev.rushorrot.gametest.TestTeardown;
+import dev.rushorrot.gametest.TestParticipants;
 import dev.rushorrot.notice.Notices;
 import dev.rushorrot.revival.TotemProjection.Decision;
 import dev.rushorrot.revival.TotemProjection.Identity;
@@ -710,8 +711,8 @@ public final class TotemDropGameTest {
         Script(MinecraftServer server) { this.server = server; }
 
         void put(UUID id, String name, ParticipantRole role, int life, int charges, int sortie, boolean online) {
-            players.put(id, new Participant(id, name, role, online, false, 0, 0, life, charges,
-                    MonsterRole.ZOMBIE, 0, sortie, Map.of(), MonsterWallet.EMPTY, 0, false));
+            players.put(id, TestParticipants.inRole(role, r -> new Participant(id, name, r, online, false, 0, 0, life, charges,
+                    MonsterRole.ZOMBIE, 0, sortie, Map.of(), MonsterWallet.EMPTY, 0, false)));
         }
 
         /** Registers {@code token} where its entity lies, as the session's commit would; the patrol moves it from there. */

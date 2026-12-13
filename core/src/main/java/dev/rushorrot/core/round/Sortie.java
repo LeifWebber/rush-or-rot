@@ -7,7 +7,8 @@ import java.util.UUID;
 /**
  * A monster's current personal hunt (docs/plan/悬赏分档与追猎强度.md §3–§5).
  *
- * @param quarry  the human it was sent onto from the camp, while it is out; never kept in the camp
+ * @param quarry  the human it was sent onto from the camp, while it is out: every deployed monster has one
+ *                ({@link Participant}); never kept in the camp
  * @param tier    1–5, the stars that sortie's kit and skills were issued for; kept while a deliberate return pauses
  *                the sortie, so a resumed one never climbs ({@link HuntPressure#resumedTier}); 0 when none
  * @param landing committed from the camp, but the platform has not yet confirmed that the body reached its drop

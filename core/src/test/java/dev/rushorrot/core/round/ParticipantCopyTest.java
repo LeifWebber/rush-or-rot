@@ -111,15 +111,29 @@ class ParticipantCopyTest {
     @Test void withRoleClearsReadyAndForgetsTheShelterWaiver() {
         // shelterWaived is deliberately not carried over by withRole (it falls to false).
         assertChanged(lobby(2), lobby(2).withRole(ParticipantRole.LOBBY), "ready", false, "shelterWaived", false);
-        assertChanged(lobby(2), lobby(2).withRole(ParticipantRole.MONSTER_DEPLOYED),
-                "role", ParticipantRole.MONSTER_DEPLOYED, "ready", false, "shelterWaived", false);
         var base = deployed();
-        assertChanged(base, base.withRole(ParticipantRole.MONSTER_DEPLOYED), "shelterWaived", false);
         assertChanged(base, base.withRole(ParticipantRole.HUMAN_ACTIVE),
                 "role", ParticipantRole.HUMAN_ACTIVE, "sortie", Sortie.NONE, "shelterWaived", false);
         var human = human();
         assertChanged(human, human.withRole(ParticipantRole.MONSTER_LOBBY),
                 "role", ParticipantRole.MONSTER_LOBBY, "sortie", new Sortie(Optional.empty(), 0));
+    }
+
+    @Test void withRoleNeverDeploysAMonsterThatHasNoQuarry() {
+        for (var base : everyKind()) {
+            assertThrows(IllegalArgumentException.class, () -> base.withRole(ParticipantRole.MONSTER_DEPLOYED));
+        }
+    }
+
+    @Test void deployedOnSetsTheRoleAndTheSortieTogether() {
+        var onto = new Sortie(Optional.of(OTHER), 2);
+        assertChanged(lobby(2), lobby(2).deployedOn(onto),
+                "role", ParticipantRole.MONSTER_DEPLOYED, "ready", false, "sortie", onto, "shelterWaived", false);
+        var base = deployed();
+        assertChanged(base, base.deployedOn(onto), "sortie", onto, "shelterWaived", false);
+        assertThrows(IllegalArgumentException.class, () -> camp().deployedOn(new Sortie(Optional.empty(), 3)),
+                "A paused sortie has no quarry to be out on");
+        assertThrows(IllegalArgumentException.class, () -> camp().deployedOn(Sortie.NONE));
     }
 
     @Test void accrueAddsToBothSurvivalClocks() {
@@ -161,16 +175,30 @@ class ParticipantCopyTest {
                 "monsterCooldownNanos", 0L, "sortie", Sortie.NONE);
     }
 
-    @Test void deployMonsterClearsCooldownAndTheSortie() {
+    @Test void deployMonsterClearsCooldownAndSetsOutOnItsQuarry() {
+        var onto = Sortie.onto(OTHER, 4);
         var base = deployed();
-        assertChanged(base, base.deployMonster(), "monsterCooldownNanos", 0L, "monsterDeploymentSequence", 6,
-                "entering", false, "sortie", Sortie.NONE);
+        assertChanged(base, base.deployMonster(onto), "monsterCooldownNanos", 0L, "monsterDeploymentSequence", 6,
+                "entering", false, "sortie", onto);
         var camp = camp();
-        assertChanged(camp, camp.deployMonster(), "role", ParticipantRole.MONSTER_DEPLOYED, "monsterCooldownNanos", 0L,
-                "monsterDeploymentSequence", 4, "sortie", Sortie.NONE);
+        assertChanged(camp, camp.deployMonster(onto), "role", ParticipantRole.MONSTER_DEPLOYED, "monsterCooldownNanos", 0L,
+                "monsterDeploymentSequence", 4, "sortie", onto);
         var lobby = lobby(2);
-        assertChanged(lobby, lobby.deployMonster(), "role", ParticipantRole.MONSTER_DEPLOYED, "ready", false,
-                "monsterCooldownNanos", 0L, "monsterDeploymentSequence", 5, "sortie", Sortie.NONE);
+        assertChanged(lobby, lobby.deployMonster(onto), "role", ParticipantRole.MONSTER_DEPLOYED, "ready", false,
+                "monsterCooldownNanos", 0L, "monsterDeploymentSequence", 5, "sortie", onto);
+        assertThrows(IllegalArgumentException.class, () -> camp.deployMonster(Sortie.NONE),
+                "No monster leaves the camp without a quarry");
+    }
+
+    @Test void aDeployedMonsterCannotBeBuiltWithoutAQuarry() {
+        for (var sortie : List.of(Sortie.NONE, new Sortie(Optional.empty(), 3))) {
+            var failure = assertThrows(IllegalArgumentException.class, () -> new Participant(ID, "Alpha",
+                    ParticipantRole.MONSTER_DEPLOYED, true, false, 0, 0, 1, 0, MonsterRole.ZOMBIE, 0, 1,
+                    Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, sortie));
+            assertTrue(failure.getMessage().contains("quarry"), failure.getMessage());
+        }
+        assertThrows(IllegalArgumentException.class, () -> new Participant(ID, "Alpha", ParticipantRole.MONSTER_DEPLOYED,
+                true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1), "The short constructors are out on no one");
     }
 
     @Test void reviveStartsANewLifeThatForgetsTheMonsterAndTheShelterWaiver() {

@@ -69,8 +69,8 @@ final class RoundTabTest {
     @Test void rescueShowsRemainingTimeWithoutInventingOnlineHumansOrExposingEntitlementOwners() {
         var entitled = new Participant(UUID.randomUUID(), "SecretOwner", ParticipantRole.MONSTER_LOBBY,
                 true, false, 12_000_000_000L, 0, 1, true);
-        var outside = new Participant(UUID.randomUUID(), "Outside", ParticipantRole.MONSTER_DEPLOYED,
-                false, false, 5_000_000_000L, 0, 1, false);
+        var outside = TestHunts.deployed(new Participant(UUID.randomUUID(), "Outside", ParticipantRole.MONSTER_LOBBY,
+                false, false, 5_000_000_000L, 0, 1, false));
         var text = RoundTab.from(snapshot(RoundPhase.RESCUE, PauseReason.RESCUE, 59_000_000_001L,
                 Map.of(entitled.id(), entitled, outside.id(), outside), false, null), 1, null);
         assertTrue(text.header().contains("救场中"));

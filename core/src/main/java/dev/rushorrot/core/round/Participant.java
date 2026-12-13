@@ -24,6 +24,8 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         // Only a monster out hunting knows its quarry; only a paused sortie's body keeps the tier in the camp.
         if (role == ParticipantRole.MONSTER_LOBBY) sortie = wallet.hasParkedBody() ? sortie.paused() : Sortie.NONE;
         else if (role != ParticipantRole.MONSTER_DEPLOYED) sortie = Sortie.NONE;
+        // A camp monster leaves only onto a chosen human, so a deployed one always has a quarry and a tier of 1–5.
+        else if (sortie.quarry().isEmpty()) throw new IllegalArgumentException("A deployed monster must hunt a quarry");
         huntLocks = Map.copyOf(Objects.requireNonNull(huntLocks));
         if (huntLocks.size() > MAX_HUNT_LOCKS || huntLocks.values().stream().anyMatch(remaining -> remaining <= 0)) {
             throw new IllegalArgumentException("Invalid hunt locks");
@@ -310,9 +312,25 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
 
     public Participant withReady(boolean value) { return copy(c -> c.ready = value); }
 
+    /**
+     * This participant in {@code value}, as a snapshot edit outside the rules. A deployed monster needs a quarry, so it
+     * is never reached this way: see {@link #deployedOn}.
+     */
     public Participant withRole(ParticipantRole value) {
+        if (value == ParticipantRole.MONSTER_DEPLOYED) {
+            throw new IllegalArgumentException("A deployed monster needs its sortie: use deployedOn");
+        }
         // The shelter waiver is deliberately not carried over: a role change leaves it false.
         return copy(c -> { c.role = value; c.ready = false; c.shelterWaived = false; });
+    }
+
+    /**
+     * This participant as a monster out on {@code value}, every other field kept except as {@link #withRole} leaves
+     * them: a snapshot edit outside the rules, for setting a round up directly. It counts no deployment and draws no
+     * kit; a camp monster's real departure is {@link RoundEngine#proposePersonalHunt}.
+     */
+    public Participant deployedOn(Sortie value) {
+        return copy(c -> { c.role = ParticipantRole.MONSTER_DEPLOYED; c.ready = false; c.shelterWaived = false; c.sortie = value; });
     }
 
     Participant accrue(long elapsed) {
@@ -397,11 +415,12 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         });
     }
 
-    Participant deployMonster() {
+    /** Leaves the camp on {@code onto}: the role and the sortie change together, so no deployed monster lacks a quarry. */
+    Participant deployMonster(Sortie onto) {
         return copy(c -> {
             c.role = ParticipantRole.MONSTER_DEPLOYED; c.ready = false; c.monsterCooldownNanos = 0;
             c.monsterDeploymentSequence = Math.addExact(monsterDeploymentSequence, 1);
-            c.entering = false; c.sortie = Sortie.NONE;
+            c.entering = false; c.sortie = onto;
         });
     }
 
@@ -433,7 +452,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
 
     Participant withSortie(Sortie value) { return copy(c -> c.sortie = value); }
 
-    /** The human this deployed monster was sent onto from the camp; empty for any other outing. */
+    /** The human this monster was sent onto from the camp: present exactly while it is deployed. */
     public Optional<UUID> quarry() { return sortie.quarry(); }
 
     Participant withTrophies(Trophies value) { return copy(c -> c.trophies = value); }

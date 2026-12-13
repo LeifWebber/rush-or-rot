@@ -10,6 +10,7 @@ import dev.rushorrot.combat.CombatRuntime;
 import dev.rushorrot.combat.MonsterCombatRuntime;
 import dev.rushorrot.gametest.TestArenas;
 import dev.rushorrot.gametest.TestClient;
+import dev.rushorrot.gametest.TestParticipants;
 import java.util.*;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -474,9 +475,8 @@ public final class MonsterCreeperGameTest {
                 player.teleportTo(center.x + index * 24, center.y, center.z);
                 player.setGameMode(GameType.SURVIVAL); client.acknowledge();
                 players.add(player);
-                participants.put(player.getUUID(), new Participant(player.getUUID(), profile.name(),
-                        index == 0 ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
-                        true, false, 0, 0, 1, false, MonsterRole.CREEPER, 0, 1));
+                participants.put(player.getUUID(), TestParticipants.inRole(index == 0 ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
+                        r -> new Participant(player.getUUID(), profile.name(), r, true, false, 0, 0, 1, false, MonsterRole.CREEPER, 0, 1)));
             }
             owner = players.getFirst();
         }

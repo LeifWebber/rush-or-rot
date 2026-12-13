@@ -162,7 +162,7 @@ class MonsterSkillTest {
         assertEquals(cooldowns, p.start(1).monsterSkillReadyAtMillis());
         assertEquals(cooldowns, p.selectMonsterRole(MonsterRole.CREEPER).monsterSkillReadyAtMillis());
         assertEquals(cooldowns, p.monsterLobby(1).monsterSkillReadyAtMillis());
-        assertEquals(cooldowns, p.deployMonster().monsterSkillReadyAtMillis());
+        assertEquals(cooldowns, p.deployMonster(Sortie.onto(UUID.randomUUID(), 1)).monsterSkillReadyAtMillis());
         assertEquals(cooldowns, p.elapseMonsterCooldown(1).monsterSkillReadyAtMillis());
     }
 
