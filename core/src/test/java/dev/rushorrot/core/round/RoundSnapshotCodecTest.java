@@ -211,13 +211,13 @@ class RoundSnapshotCodecTest {
         }
     }
 
-    /** One byte of a wallet's encoding (a gear piece's state, or its sneaking bow skill), read from {@code in} and rewritten to {@code out}. */
+    /** A gear piece's state byte, read from {@code in} and rewritten to {@code out}. */
     private interface WalletByte { void rewrite(ByteBuffer in, ByteArrayOutputStream out); }
 
     private static final WalletByte KEEP = (in, out) -> copy(in, out, 1);
 
-    /** {@code from} with each gear piece's state byte and each wallet's sneaking bow skill byte rewritten. */
-    private static byte[] rewriteWallets(byte[] from, WalletByte gearState, WalletByte sneakSkill) {
+    /** {@code from} with each gear piece's state byte rewritten. */
+    private static byte[] rewriteWallets(byte[] from, WalletByte gearState) {
         var in = ByteBuffer.wrap(from);
         var out = new ByteArrayOutputStream();
         copy(in, out, 4 + 4 + 16 + 8 + 8 + 8);
@@ -238,7 +238,6 @@ class RoundSnapshotCodecTest {
             for (int n = copyInt(in, out); n > 0; n--) copy(in, out, 16 + 8 + 8 + 4); // Damage credits.
             copyText(in, out); // The parked body.
             copy(in, out, 1 + 8 + 4 + 4); // Ticket, investment, net spending, parked gear.
-            sneakSkill.rewrite(in, out);
             for (int n = copyInt(in, out); n > 0; n--) copy(in, out, 16 + 8 + 8 + 4); // Gathered hits.
             copy(in, out, 8); // The life's human time.
             for (int part = 0; part < OPTIONAL_PARTS; part++) {
@@ -272,10 +271,10 @@ class RoundSnapshotCodecTest {
         var snapshot = withTotems(Map.of(), wallet);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        assertArrayEquals(bytes, rewriteWallets(bytes, KEEP, KEEP), "The rewrite walks the current layout");
+        assertArrayEquals(bytes, rewriteWallets(bytes, KEEP), "The rewrite walks the current layout");
         for (byte bad : new byte[] {3, -1}) {
             var error = assertThrows(IllegalArgumentException.class,
-                    () -> RoundSnapshotCodec.decode(rewriteWallets(bytes, (in, out) -> { in.get(); out.write(bad); }, KEEP)));
+                    () -> RoundSnapshotCodec.decode(rewriteWallets(bytes, (in, out) -> { in.get(); out.write(bad); })));
             assertInstanceOf(java.io.IOException.class, error.getCause(), "a decoding error, not a stray exception");
         }
         // The weapon (the last piece) recorded as worn.
@@ -283,7 +282,7 @@ class RoundSnapshotCodecTest {
         var error = assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(rewriteWallets(bytes, (in, out) -> {
             byte state = in.get();
             out.write(++count[0] == 3 ? 0 : state); // 0 is the stored code of WORN.
-        }, KEEP)));
+        })));
         assertInstanceOf(java.io.IOException.class, error.getCause());
     }
 
@@ -297,31 +296,18 @@ class RoundSnapshotCodecTest {
         assertEquals(7, decoded.participants().get(VICTIM).wallet().parkedGear());
     }
 
-    @Test void bowSkillsAndGatheringRoundTripAndRejectCorruption() {
-        var assault = Map.of(ShopOffer.ARMS_ASSAULT, 4, ShopOffer.ARMS_STEADY, 4);
+    @Test void bowUpgradesAndGatheringRoundTrip() {
+        var topped = Map.of(ShopOffer.ARMS_ASSAULT, 4, ShopOffer.ARMS_STEADY, 4, ShopOffer.ARMS_HEAVY, 4);
         var gathered = Map.of(KILLER, new MonsterWallet.DamageCredit(3_000, 4_500, 4));
-        var wallet = new MonsterWallet(15, true, assault, Map.of(), Map.of(), List.of(), List.of(), 0,
-                Map.of(KILLER, new MonsterWallet.DamageCredit(2_000, 2_000, 2)), "", 0, CreeperTicket.NONE, 0, 0,
-                gathered, java.util.Optional.of(BowSkill.QUIVER));
+        var wallet = new MonsterWallet(15, true, topped, Map.of(), Map.of(), List.of(), List.of(), 0,
+                Map.of(KILLER, new MonsterWallet.DamageCredit(2_000, 2_000, 2)), "", 0, CreeperTicket.NONE, 0, 0, gathered);
         var snapshot = withTotems(Map.of(), wallet);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
         var decoded = RoundSnapshotCodec.decode(bytes).participants().get(VICTIM).wallet();
-        assertEquals(new BowArms(5, 5, 1, java.util.Set.of(BowSkill.QUIVER, BowSkill.GATHER)), decoded.bowArms());
+        assertEquals(new BowArms(5, 5, 5), decoded.bowArms());
+        assertEquals(java.util.Set.of(BowSkill.values()), decoded.bowArms().skills(), "the skills follow from the levels alone");
         assertEquals(gathered, decoded.sortieGather());
-
-        var breath = withTotems(Map.of(), new MonsterWallet(15, true, Map.of(ShopOffer.ARMS_HEAVY, 4), Map.of(), Map.of(),
-                List.of(), List.of(), 0, Map.of(), "", 0, CreeperTicket.NONE, 0, 0, Map.of(), java.util.Optional.of(BowSkill.BREATH)));
-        assertEquals(breath, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(breath)));
-
-        for (byte bad : new byte[] {3, -1}) {
-            var error = assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(
-                    rewriteWallets(bytes, KEEP, (in, out) -> { in.get(); out.write(bad); })));
-            assertInstanceOf(java.io.IOException.class, error.getCause(), "a decoding error, not a stray exception");
-        }
-        // The held breath recorded for a wallet whose heavy bow is not at the top level.
-        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(
-                rewriteWallets(bytes, KEEP, (in, out) -> { in.get(); out.write(2); })));
     }
 
     @Test void sortiesRoundTripAndOnlyAMonsterOutHuntingKnowsItsQuarry() {

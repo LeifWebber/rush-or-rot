@@ -87,8 +87,8 @@ class BowProfileTest {
         assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 1.6, 2, 0, 1, 0, 2, Set.of()),
                 "Only the held breath charges faster");
         assertThrows(IllegalArgumentException.class, () -> new BowProfile(20, 20, 1.6, 2, 0, 1, 0, 0.5, Set.of(BowSkill.BREATH)));
-        assertThrows(IllegalArgumentException.class,
-                () -> new BowProfile(20, 20, 1.6, 2, 0, 1, 0, 1, Set.of(BowSkill.QUIVER, BowSkill.BREATH)));
+        assertDoesNotThrow(() -> new BowProfile(20, 20, 1.6, 2, 0, 1, 0, 2, Set.of(BowSkill.QUIVER, BowSkill.BREATH)),
+                "the quiver and the held breath come together");
         assertThrows(IllegalArgumentException.class, () -> BowProfile.base(20, 20, 4));
         assertThrows(IllegalArgumentException.class, () -> BowProfile.base(20, 20, -1));
     }
@@ -178,7 +178,7 @@ class BowProfileTest {
         assertEquals(new BowProfile.Shot(1, 1.6, 2, 1, 1, false, 0, false), bow.quiverShot());
         assertEquals(6, bow.shot(6).spread(), "An ordinary shot keeps the assault spread");
         // Even on an overdrawing bow: a quiver arrow is a full draw, scaled back to native damage like one.
-        var heavy = new BowArms(5, 5, 5, Set.of(BowSkill.QUIVER)).profile(20, 20, 3, 5);
+        var heavy = new BowArms(5, 5, 5).profile(20, 20, 3, 5);
         var quiver = heavy.quiverShot();
         var full = heavy.shot(heavy.fullDrawTicks());
         assertEquals(new BowProfile.Shot(1, full.velocity(), heavy.quiverSpread(), full.damageMultiplier(), full.baseDamageScale(),
@@ -229,12 +229,12 @@ class BowProfileTest {
         for (int tier = 1; tier <= 5; tier++) assertEquals(1, BowArms.NONE.profile(20, 20, 3, tier).shot(20).baseDamageScale(), 1e-9);
         assertEquals(base.power(10), base.shot(10).power(), "The shot carries the release's power");
 
-        var steady = new BowArms(1, 5, 1, Set.of()).profile(20, 20, 3, 5);
+        var steady = new BowArms(1, 5, 1).profile(20, 20, 3, 5);
         int full = steady.fullDrawTicks();
         assertEquals(1.33 * 1.6 / 3.2, steady.shot(full).baseDamageScale(), 1e-9, "Steady five: ×1.33 at a native speed");
         assertEquals(1.33 * 1.6 / 3.2, steady.shot(full / 2.0).baseDamageScale(), 1e-9, "A weak draw scales speed and native damage alike");
 
-        var heavy = new BowArms(1, 5, 5, Set.of()).profile(20, 20, 3, 5);
+        var heavy = new BowArms(1, 5, 5).profile(20, 20, 3, 5);
         double overdrawn = heavy.fullDrawTicks() + 3 * 20;
         assertEquals(1.33 * 1.7 * 1.6 / (3.2 + 1.4), heavy.shot(overdrawn).baseDamageScale(), 1e-9, "Three seconds of overdraw: ×1.7 more");
         assertEquals(heavy.shot(overdrawn).damageMultiplier() * BowProfile.BASE_VELOCITY / heavy.shot(overdrawn).velocity(),

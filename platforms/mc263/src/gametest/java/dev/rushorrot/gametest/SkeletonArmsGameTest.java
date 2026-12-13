@@ -53,7 +53,8 @@ public final class SkeletonArmsGameTest {
      * upgraded ({@link #aPlainBowIsNotUpgraded}); the quiver opens, looses and closes ({@link #quiverOpensLoosesAndCloses});
      * gathering pays for a hit on T and not for a shielded one ({@link #gatheringPaysForHitsThatLand}). Then the heavy
      * bow's overdraw, bought during a return to the camp
-     * ({@link #heavyBowOverdraws}): a dedicated storage holds one formal round, so it goes on in the same round. Last,
+     * ({@link #heavyBowOverdraws}): a dedicated storage holds one formal round, so it goes on in the same round. With
+     * every direction at the top, the held breath and the quiver work together ({@link #heldBreathBesideTheQuiver}). Last,
      * resumed onto a one-star human the same bow brings 40% of each gain: about 2.24, and it rests after the shot.
      */
     @GameTest(maxTicks = 30000)
@@ -86,6 +87,7 @@ public final class SkeletonArmsGameTest {
         quiverOpensLoosesAndCloses(test, sequence, f);
         gatheringPaysForHitsThatLand(test, sequence, f);
         heavyBowOverdraws(test, sequence, f);
+        heldBreathBesideTheQuiver(test, sequence, f);
         SkeletonArmsFixtures.returnAndResume(test, sequence, f, 1, 3);
         // The heavy bow is at the top by now and a one-star draw is full after 12 ticks: held just past that, the arrow
         // has next to no overdraw, so the speed is still the steady upgrade's share.
@@ -100,13 +102,14 @@ public final class SkeletonArmsGameTest {
     }
 
     /** Ticks the one-star shot is held: one past the 12 its full draw takes with every direction at the top. */
-    private static final int ONE_STAR_HOLD = new BowArms(5, 5, 5, Set.of()).profile(20, 0, 2, 1).fullDrawTicks() + 1;
+    private static final int ONE_STAR_HOLD = new BowArms(5, 5, 5).profile(20, 0, 2, 1).fullDrawTicks() + 1;
     /** The full draw of every direction at the top against five stars, which the heavy bow's draws below count from. */
-    private static final int FULL_DRAW = new BowArms(5, 5, 5, Set.of()).profile(20, 0, 2, 5).fullDrawTicks();
+    private static final int FULL_DRAW = new BowArms(5, 5, 5).profile(20, 0, 2, 5).fullDrawTicks();
     /** M stands this far east of T, so an arrow aimed at T arrives within a tick or two and a few degrees of spread still hit. */
     private static final double RANGE = 4;
     /** The skill lines of a bow with the quiver and gathering (docs/plan/骷髅专武.md §8). */
-    private static final String QUIVER_LINE = "备箭：潜行时拉满弓松手，5 秒内右键连射，共 5 支", GATHER_LINE = "采集：射中人类额外获得怪物币";
+    private static final String QUIVER_LINE = "备箭：潜行时拉满弓松手，5 秒内右键连射，共 5 支", GATHER_LINE = "采集：射中人类额外获得怪物币",
+            BREATH_LINE = "屏息：潜行时蓄力速度 ×2";
 
     /**
      * A plain bow, not the sortie's own, in M's hand shoots as a bow never upgraded (§4): a full draw leaves at a native
@@ -341,8 +344,8 @@ public final class SkeletonArmsGameTest {
 
     /**
      * The heavy bow (docs/plan/骷髅专武.md §4.4, §8). M returns to the camp, buys heavy to the top and resumes onto
-     * T at five stars: nine seconds of overdraw, and no held breath, as the quiver came first. M stands 4 blocks east of
-     * T, after dusk so the arrows may hit.
+     * T at five stars: nine seconds of overdraw, and the held breath beside the quiver. M stands 4 blocks east of T,
+     * after dusk so the arrows may hit.
      * <ol>
      *   <li>Held to the limit, facing away from T: while held, the owner's experience packets show the charge in
      *   milliseconds, T receives the overdraw's particles and M none, and M hears a chime at Punch I, at Punch II and
@@ -352,8 +355,7 @@ public final class SkeletonArmsGameTest {
      *   <li>Five seconds of overdraw into T's raised shield: blocked, T unhurt, the shield disabled; two seconds: blocked,
      *   the shield still up.</li>
      * </ol>
-     * The held breath (sneaking charges twice as fast) cannot be reached here: assault reached the top first in this
-     * round, and a monster keeps only the first sneaking skill. Its charge is covered by BowProfileTest.
+     * Every draw here stands upright, so the held breath never speeds it; {@link #heldBreathBesideTheQuiver} sneaks.
      */
     private static void heavyBowOverdraws(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
         var heavy = new LinkedHashMap<ShopOffer, Integer>();
@@ -370,9 +372,10 @@ public final class SkeletonArmsGameTest {
             nativePunch.set(punchOf(f, f.monster.player.getMainHandItem()));
             test.assertValueEqual(bow.fullDrawTicks(), FULL_DRAW, "Every direction at the top draws fully in " + FULL_DRAW + " ticks");
             test.assertValueEqual(bow.overdrawSeconds(), 9.0, "Heavy at the top against five stars overdraws nine seconds");
-            test.assertTrue(bow.has(BowSkill.QUIVER) && !bow.has(BowSkill.BREATH), "The quiver came first, so no held breath: " + bow.skills());
+            test.assertValueEqual(bow.skills(), Set.of(BowSkill.values()), "Heavy at the top brings the held breath beside the quiver");
             var lore = SkeletonArmsFixtures.shownLore(test, f, f.monster.player.getInventory().getSelectedSlot());
-            test.assertTrue(lore.contains("先有了备箭，重弓升满也没有屏息"), "The owner's bow says why heavy at the top brought no held breath: " + lore);
+            test.assertValueEqual(lore.subList(0, 3), List.of(QUIVER_LINE, BREATH_LINE, GATHER_LINE),
+                    "The owner's bow lists all three skills: " + lore);
             f.allowCombat();
             SkeletonArmsFixtures.stand(f, f.target, f.anchor, -90, 0);
             SkeletonArmsFixtures.stand(f, f.monster, f.anchor.add(RANGE, 0, 0), 90, 0);
@@ -435,6 +438,47 @@ public final class SkeletonArmsGameTest {
             f.target.player.getCooldowns().removeCooldown(f.target.player.getCooldowns().getCooldownGroup(shield));
         });
         shieldShot(test, sequence, f, FULL_DRAW + 40, false);
+    }
+
+    /**
+     * The held breath beside the quiver (docs/plan/骷髅专武.md §5, §5.3), every direction at the top against five stars,
+     * M facing away from T. Once the quiver is ready again, M draws while sneaking: the owner's bar reads about twice
+     * the charge the ticks held alone would bring. Released still sneaking, the overdrawn arrow leaves as drawn, crits
+     * and all, and opens the quiver; its four arrows then close it again, leaving the bow as the later steps expect.
+     */
+    private static void heldBreathBesideTheQuiver(GameTestHelper test, GameTestSequence sequence, LobbyRuntimeGameTest.Fixture f) {
+        int held = 40;
+        sequence.thenWaitUntil(() -> {
+            long left = MonsterRoundRuntime.skillRemaining(f.monster.player, MonsterSkill.SKELETON_QUIVER).orElse(0);
+            // The cooldown runs on wall time: slow the ticks down rather than spend the test's tick budget on it.
+            if (left > 0) java.util.concurrent.locks.LockSupport.parkNanos(Math.min(left, 50) * 1_000_000L);
+            test.assertValueEqual(left, 0L, "The quiver's cooldown has run out");
+        });
+        SkeletonArmsFixtures.startDraw(test, sequence, f, -90, 0);
+        sequence.thenExecute(() -> { f.monster.player.setShiftKeyDown(true); f.monster.client.clearPackets(); })
+                .thenIdle(held)
+                .thenExecute(() -> {
+                    var bow = SkeletonArmsFixtures.profile(f);
+                    var player = f.monster.player;
+                    var levels = experienceLevels(f);
+                    test.assertTrue(!levels.isEmpty() && levels.getLast() >= bow.chargeMillis(held * 1.8),
+                            "Sneaking with the held breath, " + held + " ticks charge about twice as far: " + levels);
+                    int before = SkeletonArmsFixtures.arrowsFired(f);
+                    MonsterBow.release(player);
+                    player.setShiftKeyDown(false);
+                    test.assertValueEqual(SkeletonArmsFixtures.arrowsFired(f), before + 1, "The sneaking release looses its own arrow at once");
+                    var arrows = f.level.getEntitiesOfClass(AbstractArrow.class, player.getBoundingBox().inflate(4),
+                            arrow -> arrow.getOwner() == player && !arrow.isRemoved());
+                    test.assertTrue(arrows.size() == 1 && arrows.getFirst().isCritArrow(), "The quiver's first arrow keeps its overdraw");
+                    arrows.forEach(AbstractArrow::discard);
+                })
+                .thenWaitUntil(() -> f.await(SkeletonArmsFixtures.quiverLeft(f) == BowProfile.QUIVER_ARROWS - 1,
+                        "A sneaking release of an overdrawn draw opens the quiver"));
+        for (int arrow = 2; arrow <= BowProfile.QUIVER_ARROWS; arrow++)
+            sequence.thenIdle(1).thenExecute(() ->
+                    test.assertTrue(MonsterRoles.useControl(f.monster.player, InteractionHand.MAIN_HAND), "A use in the open quiver looses an arrow"));
+        sequence.thenExecute(() -> test.assertValueEqual(SkeletonArmsFixtures.quiverLeft(f), 0, "Its last arrow closes the quiver"))
+                .thenIdle(2);
     }
 
     /** T raises its shield facing M, and M, held for {@code drawTicks}, shoots into it; T is never hurt. */

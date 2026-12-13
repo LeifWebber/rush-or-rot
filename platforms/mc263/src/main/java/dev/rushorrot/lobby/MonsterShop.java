@@ -68,7 +68,7 @@ public final class MonsterShop {
      * potion of harming and the creeper's potion of healing.
      */
     public static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role) {
-        return goods(offer, rules, role, 0, dev.rushorrot.core.round.MonsterWallet.EMPTY);
+        return goods(offer, rules, role, 0);
     }
 
     /** A witch potion as a sortie carries it: the shop's name, and the drinking line ahead of the witch's notes. */
@@ -91,12 +91,8 @@ public final class MonsterShop {
                 .withStyle(Style.EMPTY.withItalic(false).withColor(color));
     }
 
-    /**
-     * {@code owned} names the next soulcatcher step or bow upgrade level; other goods ignore it. The bow upgrades read
-     * from {@code wallet} which sneaking skill the buyer already has.
-     */
-    private static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role, int owned,
-                                   dev.rushorrot.core.round.MonsterWallet wallet) {
+    /** {@code owned} names the next soulcatcher step or bow upgrade level; other goods ignore it. */
+    private static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role, int owned) {
         int arrows = rules.intValue(MonsterCoins.ARROWS_PER_BUNDLE);
         var stack = offer.potion() ? dev.rushorrot.monster.MonsterPotions.bottle(offer, rules, role) : switch (offer) {
             case ADULT_EGG, BABY_EGG -> campEgg();
@@ -119,7 +115,7 @@ public final class MonsterShop {
         };
         stack.set(DataComponents.CUSTOM_NAME, name(offer, role));
         var lore = new ArrayList<Component>(dev.rushorrot.notice.ItemText.lines(
-                BowArm.of(offer).map(arm -> armsDescription(arm, owned + 2, rules, wallet)).orElseGet(() -> description(offer, owned))));
+                BowArm.of(offer).map(arm -> armsDescription(arm, owned + 2, rules)).orElseGet(() -> description(offer, owned))));
         for (var note : dev.rushorrot.monster.MonsterPotions.notes(offer))
             lore.add(Component.literal(note).withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GRAY)));
         boolean arms = BowArm.of(offer).isPresent();
@@ -172,19 +168,17 @@ public final class MonsterShop {
 
     /**
      * What a bow upgrade to {@code level} brings, at its full gain against five stars, read from core's tables
-     * ({@link BowArms}), then the skill the direction's top level grants, or why it will grant none. Every level says
-     * so, not only the last: a buyer reads what the direction leads to, and that a bow keeps only the first of its two
-     * sneaking skills, before paying for the levels on the way (docs/plan/骷髅专武.md 第 5 节). The longest charge reads
-     * as the experience bar counts it, the full draw included ({@link BowProfile#chargeMillis}).
+     * ({@link BowArms}), then the skill the direction's top level grants. Every level says so, not only the last: a
+     * buyer reads what the direction leads to before paying for the levels on the way (docs/plan/骷髅专武.md 第 5 节).
+     * The longest charge reads as the experience bar counts it, the full draw included ({@link BowProfile#chargeMillis}).
      */
-    private static List<String> armsDescription(BowArm arm, int level, dev.rushorrot.core.config.RulesConfig rules,
-                                                dev.rushorrot.core.round.MonsterWallet wallet) {
+    private static List<String> armsDescription(BowArm arm, int level, dev.rushorrot.core.config.RulesConfig rules) {
         level = Math.min(level, BowArm.MAX_LEVEL);
         var lines = new ArrayList<String>();
         lines.add("升到 **" + level + "** 级");
         lines.add(switch (arm) {
             case ASSAULT -> {
-                int draw = new BowArms(level, 1, 1, Set.of()).profile(ruleDrawTicks(rules), 0, 3, dev.rushorrot.core.round.Bounty.MAX_STARS)
+                int draw = new BowArms(level, 1, 1).profile(ruleDrawTicks(rules), 0, 3, dev.rushorrot.core.round.Bounty.MAX_STARS)
                         .fullDrawTicks();
                 yield "拉满 **" + number(draw / 20.0) + "** 秒 · 射后间隔 **−" + percent(BowArms.assaultRestCut(level))
                         + "** · 散布 **+" + number(BowArms.assaultSpread(level)) + "**";
@@ -195,17 +189,11 @@ public final class MonsterShop {
             case HEAVY -> "拉满后继续按住可**超蓄**，最长蓄力 **" + number(1 + BowArms.heavyOverdraw(level)) + "** 秒";
         });
         var skill = arm.skill();
-        var earlier = wallet.sneakSkill().filter(had -> skill.sneak() && had != skill);
-        if (earlier.isPresent()) {
-            lines.add("已有" + skillName(earlier.get()) + "，升满不会获得" + skillName(skill));
-            return lines;
-        }
         lines.add("升满获得**" + skillName(skill) + "**：" + switch (skill) {
             case QUIVER -> "潜行拉满松手后 " + BowProfile.QUIVER_TICKS / 20 + " 秒内，右键连射，共 " + BowProfile.QUIVER_ARROWS + " 支";
             case GATHER -> "射中人类额外获得怪物币";
             case BREATH -> "潜行时蓄力加倍";
         });
-        if (skill.sneak() && wallet.sneakSkill().isEmpty()) lines.add("备箭和屏息只能有一个，先升满的方向才有");
         return lines;
     }
 
@@ -408,7 +396,7 @@ public final class MonsterShop {
                 // A sold-out offer shows the price it last sold at; a shared ladder prices by all of its members' purchases.
                 int ladder = buyer.wallet().ladderBought(offer);
                 int price = MonsterCoins.price(rules, offer, bought >= limit ? Math.max(0, ladder - 1) : ladder);
-                var goods = goods(offer, rules, role, Math.min(bought, limit - 1), buyer.wallet());
+                var goods = goods(offer, rules, role, Math.min(bought, limit - 1));
                 MerchantOffer trade;
                 // The sortie shelf previews on the experience bar what the trade adds to the spending.
                 int gain = revival ? 0 : price;

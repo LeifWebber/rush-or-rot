@@ -44,8 +44,6 @@ public final class MonsterBowDisplay {
     static final String QUIVER_READY = "备箭已就绪";
     static final String QUIVER_COOLING = "备箭冷却中";
     static final String GATHER_HOW_TO = "采集：射中人类额外获得怪物币";
-    /** A bow keeps only the sneaking skill it earned first: what the description says of the other one. */
-    static final String QUIVER_ONLY = "先有了备箭，重弓升满也没有屏息", BREATH_ONLY = "先有了屏息，冲锋升满也没有备箭";
     /** The description's last line while the bow has no upgrade and the witch sells them. */
     static final String UPGRADE_HINT = "女巫那里能买专武，升级这把弓";
     /** Pixel width of the vanilla item bar; the cooldown advances one visible pixel at a time. */
@@ -83,7 +81,7 @@ public final class MonsterBowDisplay {
 
     /**
      * The bow's whole description (docs/plan/骷髅专武.md §5, §8): a line for each skill it has, the quiver's readiness,
-     * the sneaking skill a later level 5 did not bring, then the upgrades ({@link #armsLines}).
+     * then the upgrades ({@link #armsLines}).
      */
     static List<String> lore(BowArms arms, BowProfile profile, int tier, boolean armsForSale, boolean quiverReady) {
         var lines = new ArrayList<>(skillLines(profile, quiverReady));
@@ -91,19 +89,13 @@ public final class MonsterBowDisplay {
         return List.copyOf(lines);
     }
 
-    /**
-     * The skill lines: the quiver or the held breath, then gathering; the quiver's readiness; and, from the moment the
-     * bow has one sneaking skill, that the other direction will not bring its own (a bow keeps only the first, §5), so
-     * the owner reads it before paying for that direction's levels.
-     */
+    /** The skill lines: the quiver, the held breath and gathering, each the bow has, then the quiver's readiness. */
     static List<String> skillLines(BowProfile profile, boolean quiverReady) {
         var lines = new ArrayList<String>();
         if (profile.has(BowSkill.QUIVER)) lines.add(QUIVER_HOW_TO);
         if (profile.has(BowSkill.BREATH)) lines.add("屏息：潜行时蓄力速度 ×" + number(profile.chargeRate(true)));
         if (profile.has(BowSkill.GATHER)) lines.add(GATHER_HOW_TO);
         if (profile.has(BowSkill.QUIVER)) lines.add(quiverReady ? QUIVER_READY : QUIVER_COOLING);
-        if (profile.has(BowSkill.QUIVER)) lines.add(QUIVER_ONLY);
-        else if (profile.has(BowSkill.BREATH)) lines.add(BREATH_ONLY);
         return List.copyOf(lines);
     }
 
