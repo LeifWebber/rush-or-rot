@@ -1,6 +1,7 @@
 package dev.rushorrot.view;
 
 import dev.rushorrot.disguise.MonsterDisguise;
+import dev.rushorrot.lobby.CampHeads;
 import dev.rushorrot.lobby.CampHonourDisplay;
 import dev.rushorrot.lobby.LobbyInteractions;
 import dev.rushorrot.lobby.PacketBooth;
@@ -17,8 +18,8 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * What one player's client is shown of the shared world, packet by packet: monster disguises, the owner's own bow
- * presentation (its dressing and the experience bar it borrows) and the camp's honours. Every packet a game connection sends passes here
+ * What one player's client is shown of the shared world, packet by packet: monster disguises, camp monsters' role
+ * heads, the owner's own bow presentation (its dressing and the experience bar it borrows) and the camp's honours. Every packet a game connection sends passes here
  * ({@code DisguiseConnectionMixin}), and so does every packet recorded into that player's server-side replay
  * ({@code dev.rushorrot.replay.ReplayCompat}), so footage shows what the player saw, also where the recorder builds
  * packets of its own (snapshots) that never reach the connection.
@@ -33,9 +34,10 @@ public final class ObserverView {
 
     /** Any thread, as packets are sent from any thread; off the server thread each step relies only on what it publishes. */
     public static Packet<?> rewrite(ServerPlayer observer, Packet<?> packet) {
-        // Observer appearance first, then the owner's private bow presentation, then the camp's honours (which leave a
-        // disguised body's packets alone: a disguise is never outlined).
-        var disguised = MonsterBowGauge.rewrite(observer, MonsterBowDisplay.rewrite(observer, MonsterDisguise.rewrite(observer, packet)));
+        // Observer appearance first (a disguise, or a camp monster's role head), then the owner's private bow
+        // presentation, then the camp's honours (which leave a disguised body's packets alone: a disguise is never outlined).
+        var dressed = CampHeads.rewrite(observer, MonsterDisguise.rewrite(observer, packet));
+        var disguised = MonsterBowGauge.rewrite(observer, MonsterBowDisplay.rewrite(observer, dressed));
         return CampHonourDisplay.rewrite(observer, disguised);
     }
 

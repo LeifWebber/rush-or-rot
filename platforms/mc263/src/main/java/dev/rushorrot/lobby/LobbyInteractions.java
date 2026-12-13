@@ -225,6 +225,7 @@ public final class LobbyInteractions {
         for (var booth : service.booths) booth.tick(server);
         service.honours.tick(server);
         service.honourDisplay.tick(server, service.honours.current());
+        CampHeads.tick(server);
         // Quarantine skips vanilla player doTick, including container invalidation. Still close stale button menus.
         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
             if (dev.rushorrot.player.PlayerProfiles.simulationFrozen(player)
@@ -245,6 +246,7 @@ public final class LobbyInteractions {
         if (service != null) {
             service.requireThread(); service.projections.clear(); service.roleModels.clear(); service.booths.forEach(PacketBooth::close); service.honours.close();
             service.honourDisplay.close(server);
+            CampHeads.close();
             service.blocks.clear(); service.dispatches.clear(); service.hints.clear(); service.closed = true;
         }
     }
