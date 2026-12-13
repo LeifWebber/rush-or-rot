@@ -99,7 +99,7 @@ class SortieLandingTest {
 
     /** A human and a zombie in the camp before its third sortie, an adult egg bought for it. */
     private RoundEngine engine() {
-        var wallet = MonsterWallet.EMPTY.credit(40).chooseRole(RULES, MonsterRole.ZOMBIE)
+        var wallet = MonsterWallet.EMPTY.credit(40).chooseRole()
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 8);
         Map<UUID, Participant> players = new LinkedHashMap<>();
         players.put(human, Participant.of(human, "Human", d -> {

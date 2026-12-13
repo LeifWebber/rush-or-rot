@@ -4,11 +4,12 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * Witch merchant offers. Prices and limits come from the round's immutable rules, which price every offer.
- * Declaration order is the witch's sortie shelf order below the revival totem, and the camp
- * backpack's: the native trading screen shows seven offers before it scrolls. Each form's permanent upgrades lead, then
- * its carried goods and keys. The revival shelf runs by base price
- * instead, declaration order breaking ties ({@link MonsterCoins#revivalShelf}). Stored rounds name offers by id, never by ordinal.
+ * The camp merchants' offers: the witch's sortie goods, paid in monster coins, and the wandering trader's revival
+ * supplies, paid in emeralds ({@link #currency}). Prices and limits come from the round's immutable rules, which price
+ * every offer. Declaration order is the witch's shelf order, and the camp backpack's: the native trading screen shows
+ * seven offers before it scrolls. Each form's permanent upgrades lead, then its carried goods and keys. The wandering
+ * trader's shelf runs by base price instead, declaration order breaking ties ({@link Emeralds#revivalShelf}). Stored
+ * rounds name offers by id, never by ordinal.
  */
 public enum ShopOffer {
     // Each purchase raises the soulcatcher one rarity, in order; the limit is the number of steps.
@@ -41,8 +42,9 @@ public enum ShopOffer {
     POISON_ARROWS("poisonArrows", "剧毒药箭", Kind.CARRIED, MonsterRole.SKELETON::equals),
     TRIAL_KEY("trialKey", "试炼钥匙", Kind.KEY, MonsterRole::handed),
     OMINOUS_KEY("ominousKey", "不祥试炼钥匙", Kind.KEY, MonsterRole::handed),
-    // Revival supplies (docs/plan/复生补给与女巫说明.md): only a monster holding a revival totem is offered them. Their
-    // shelf runs by base price (MonsterCoins.revivalShelf); declared here in that order at the default prices.
+    // Revival supplies (docs/plan/复生补给与女巫说明.md, docs/plan/流浪商人与绿宝石.md): the wandering trader sells them
+    // for emeralds, only to a monster holding a revival totem. His shelf runs by base price (Emeralds.revivalShelf);
+    // declared here in that order at the default prices.
     OAK_LOGS("oakLogs", "橡木原木 ×5", Kind.REVIVAL, MonsterRole.ANY),
     IRON_BUCKET("ironBucket", "铁桶", Kind.REVIVAL, MonsterRole.ANY),
     // A bell rung near monster players makes them glow (docs/plan/钟声显形.md); vanilla never crafts one.
@@ -62,6 +64,9 @@ public enum ShopOffer {
      */
     public enum Kind { CARRIED, KEY, PERMANENT, REVIVAL }
 
+    /** What an offer is paid with: monster coins at the witch, camp emeralds at the wandering trader. */
+    public enum Currency { COINS, EMERALDS }
+
     private final String id;
     private final String title;
     private final Kind kind;
@@ -79,10 +84,17 @@ public enum ShopOffer {
     public String title() { return title; }
     /** Keys are opened at a camp vault; every other offer is carried into the next sortie. */
     public boolean key() { return kind == Kind.KEY; }
-    /** Never queued for a sortie: owned until revival or the next round, and never refunded. */
+    /** Never queued for a sortie: owned until revival or the next round. */
     public boolean permanent() { return kind == Kind.PERMANENT; }
     /** Bought with a revival totem in hand and delivered to the revived human, never to a sortie. */
     public boolean revival() { return kind == Kind.REVIVAL; }
+    /**
+     * Whether the camp locker takes it ({@link MonsterWallet#moveGoods}): goods a sortie carries and vault keys, which
+     * wait in the camp until used. Round-long upgrades are never items and revival supplies belong to the life to come.
+     */
+    public boolean storable() { return kind == Kind.CARRIED || kind == Kind.KEY; }
+    /** Revival supplies are the wandering trader's and cost emeralds; every other offer is the witch's and costs coins. */
+    public Currency currency() { return revival() ? Currency.EMERALDS : Currency.COINS; }
     /** Revival supplies that take effect where the revived body lands rather than in its backpack. */
     public boolean landing() { return this == BONUS_CHEST || this == LONGER_BLESSING; }
     public Set<MonsterRole> roles() { return roles; }
@@ -135,8 +147,11 @@ public enum ShopOffer {
             default -> java.util.Optional.empty();
         };
     }
-    public String priceKey() { return "coin.price." + id; }
-    public String limitKey() { return "coin.limit." + id; }
+    public String priceKey() { return prefix() + ".price." + id; }
+    public String limitKey() { return prefix() + ".limit." + id; }
+
+    /** The rules key family of the offer's currency: {@code coin.*} for the witch, {@code emerald.*} for the trader. */
+    private String prefix() { return currency() == Currency.EMERALDS ? "emerald" : "coin"; }
     /** Only for a {@linkplain #capped capped} offer: the doubling ladder stops climbing at this price. */
     public String capKey() { return "coin.cap." + id; }
 

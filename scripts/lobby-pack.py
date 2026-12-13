@@ -362,6 +362,8 @@ def sample_manifest():
     markers += [{'function': 'display_slot', 'as': 'point', 'at': at(x, 1, z)} for z in (12, 14) for x in range(6, 15, 2)]
     markers += [{'function': f, 'as': 'model', 'at': at(x, 1, 8), 'yaw': 180}
                 for f, x in (('role_zombie', 4), ('role_skeleton', 6), ('role_creeper', 13), ('merchant', 15))]
+    # The wandering trader just east of the altar's wool, facing it.
+    markers += [{'function': 'trader', 'as': 'model', 'at': at(6, 1, 16), 'yaw': 90}]
     markers += [{'function': f, 'as': 'click', 'at': at(x, 1, 18)}
                 for f, x in (('rules', 6), ('history', 8), ('page_prev', 12), ('page_next', 14))]
     markers += [

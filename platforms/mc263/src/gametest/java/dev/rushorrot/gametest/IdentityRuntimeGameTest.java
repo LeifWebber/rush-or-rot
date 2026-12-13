@@ -235,10 +235,17 @@ public final class IdentityRuntimeGameTest {
             int starter = MonsterCoins.starter(round().rules(), 1); // a one-star human: only mine_stone scored
             test.assertValueEqual(participant().wallet().coins(), starter, "Becoming a monster pays the starter coins exactly once (" + stage + ")");
             test.assertValueEqual(coins(), starter, "The backpack shows the committed wallet's coins (" + stage + "): " + inventory(player));
-            test.assertTrue(occupied(player).values().stream().allMatch(CampKit::isCoin),
+            int emeralds = dev.rushorrot.core.round.Emeralds.starter(round().rules(), 1);
+            test.assertValueEqual(participant().wallet().emeralds(), emeralds, "Becoming a monster grants the camp emeralds exactly once (" + stage + ")");
+            test.assertValueEqual(occupied(player).values().stream().filter(CampKit::isEmerald).mapToInt(ItemStack::getCount).sum(), emeralds,
+                    "The backpack shows the committed wallet's emeralds (" + stage + "): " + inventory(player));
+            test.assertTrue(occupied(player).values().stream().allMatch(stack -> CampKit.isCoin(stack) || CampKit.isEmerald(stack)),
                     "Native respawn and reconnect cannot duplicate the dropped human inventory (" + stage + "): " + inventory(player));
             var ender = player.getEnderChestInventory().getItem(0);
-            test.assertTrue(ender.is(Items.EMERALD) && !CampKit.isCoin(ender), "The ender storage keeps the human's plain emeralds, not coins");
+            test.assertTrue(ender.is(Items.EMERALD) && !CampKit.isCoin(ender) && !CampKit.isEmerald(ender),
+                    "The ender storage keeps the human's plain emeralds, neither coins nor camp emeralds");
+            test.assertFalse(CampKit.isCoin(new ItemStack(Items.AMETHYST_SHARD, 6)) || CampKit.isCoinBag(new ItemStack(Items.AMETHYST_SHARD, 6)),
+                    "Plain amethyst shards are not coins");
             test.assertValueEqual(ender.getCount(), 6, "This round's ender storage survives death and native reconnect");
             var advancement = server.getAdvancements().get(Identifier.parse("minecraft:story/mine_stone"));
             test.assertTrue(player.getAdvancements().getOrStartProgress(advancement).isDone(), "This round's native completed advancement survives");

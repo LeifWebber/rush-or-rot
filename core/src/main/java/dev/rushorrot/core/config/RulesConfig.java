@@ -76,17 +76,20 @@ public record RulesConfig(
             if (offer.capped() && (offer.flatPrice() || copy.get(offer.capKey()) < price)) {
                 throw new IllegalArgumentException("封顶价只用于会翻倍的商品，且不能低于底价: " + offer.capKey());
             }
-            // The highest price must still fit the trade's two payment slots, one native emerald stack each; a shared
+            // The highest price must still fit the trade's two payment slots, one native stack of coins (64) each; a shared
             // ladder climbs through every member's purchases.
             double limit = offer.ladder().stream().mapToDouble(member -> copy.get(member.limitKey())).sum();
             double top = price * (offer.flatPrice() ? 1 : Math.pow(2, limit - 1));
             if (offer.capped()) top = Math.min(top, copy.get(offer.capKey()));
             int max = dev.rushorrot.core.round.MonsterCoins.MAX_PRICE;
-            if (top > max) throw new IllegalArgumentException("怪物币最高价不能超过 " + max + ": " + offer.priceKey());
+            if (top > max) throw new IllegalArgumentException("最高价不能超过 " + max + ": " + offer.priceKey());
         }
         for (int star = 2; star <= 5; star++) {
             if (copy.get("coin.starter.star" + (star - 1)) > copy.get("coin.starter.star" + star)) {
                 throw new IllegalArgumentException("启动资金必须逐级不减");
+            }
+            if (copy.get("emerald.starter.star" + (star - 1)) > copy.get("emerald.starter.star" + star)) {
+                throw new IllegalArgumentException("阵亡发放的绿宝石必须逐级不减");
             }
         }
         if (copy.get("worth.baseLevel") > copy.get("worth.maxLevel")) {
@@ -149,7 +152,7 @@ public record RulesConfig(
     /** The most vault keys of one kind a sortie window may buy, and their default limit: one stack in the backpack. */
     public static final int MAX_KEY_LIMIT = 64;
 
-    /** Monster coin economy; an offer's price doubles per purchase within one sortie unless it is flat-priced. */
+    /** Monster coin economy; an offer's price doubles with each one still held unused (MonsterWallet#bought) unless it is flat-priced. */
     private static final Map<String, Double> COIN_DEFAULTS = Map.ofEntries(
             // A dead human's starting fund, by the stars it died with (docs/plan/阵亡启动资金.md); five stars stay
             // just short of the creeper's unlock.
@@ -163,12 +166,6 @@ public record RulesConfig(
             Map.entry("coin.killedByHuman.star1", 12.0), Map.entry("coin.killedByHuman.star2", 15.0),
             Map.entry("coin.killedByHuman.star3", 20.0), Map.entry("coin.killedByHuman.star4", 24.0),
             Map.entry("coin.killedByHuman.star5", 30.0),
-            // A human's head, by its stars, for the monster that killed it or forced its totem. That monster
-            // holds a revival totem next, so the witch only sells it revival supplies: priced against those.
-            // 2026-12-11: doubling from 16 per star, so five stars top out at one trade's ceiling.
-            Map.entry("coin.headBounty.star1", 16.0), Map.entry("coin.headBounty.star2", 32.0),
-            Map.entry("coin.headBounty.star3", 64.0), Map.entry("coin.headBounty.star4", 96.0),
-            Map.entry("coin.headBounty.star5", 128.0),
             Map.entry("coin.damageCapPerHuman", 20.0),
             Map.entry("coin.arrowsPerBundle", 4.0),
             // Witch potions and blind boxes (docs/plan/女巫药水与药水盲盒.md); the turtle master keeps its native 20 seconds.
@@ -215,20 +212,29 @@ public record RulesConfig(
             Map.entry("coin.price.armsSteady", 16.0), Map.entry("coin.limit.armsSteady", 4.0), Map.entry("coin.cap.armsSteady", 64.0),
             Map.entry("coin.price.armsHeavy", 16.0), Map.entry("coin.limit.armsHeavy", 4.0), Map.entry("coin.cap.armsHeavy", 64.0),
             // The gathering skill's own cap: hits counted on one human per sortie, apart from coin.damageCapPerHuman.
-            Map.entry("coin.gatherCapPerHuman", 20.0),
-            // Revival supplies (docs/plan/复生补给与女巫说明.md); longer blessings, bread, coal and arrows keep one price
-            // (ShopOffer.flatPrice).
-            Map.entry("coin.price.bonusChest", 35.0), Map.entry("coin.limit.bonusChest", 1.0),
-            Map.entry("coin.price.longerBlessing", 30.0), Map.entry("coin.limit.longerBlessing", 3.0),
-            Map.entry("coin.price.ironBucket", 15.0), Map.entry("coin.limit.ironBucket", 1.0),
-            Map.entry("coin.price.oakLogs", 10.0), Map.entry("coin.limit.oakLogs", 3.0),
-            Map.entry("coin.price.ironPickaxe", 35.0), Map.entry("coin.limit.ironPickaxe", 1.0),
-            Map.entry("coin.price.shield", 35.0), Map.entry("coin.limit.shield", 1.0),
-            Map.entry("coin.price.arrows", 20.0), Map.entry("coin.limit.arrows", 3.0),
-            Map.entry("coin.price.flintAndSteel", 35.0), Map.entry("coin.limit.flintAndSteel", 1.0),
-            Map.entry("coin.price.bell", 15.0), Map.entry("coin.limit.bell", 1.0),
-            Map.entry("coin.price.bread", 20.0), Map.entry("coin.limit.bread", 3.0),
-            Map.entry("coin.price.coal", 20.0), Map.entry("coin.limit.coal", 3.0));
+            Map.entry("coin.gatherCapPerHuman", 20.0));
+
+    /** Camp emeralds (docs/plan/流浪商人与绿宝石.md 7): the humans' money in the camp, spent at the wandering trader. */
+    private static final Map<String, Double> EMERALD_DEFAULTS = Map.ofEntries(
+            // Granted when a human dies into the camp, by the stars it died with, beside the coin fund.
+            Map.entry("emerald.starter.star1", 16.0), Map.entry("emerald.starter.star2", 32.0),
+            Map.entry("emerald.starter.star3", 48.0), Map.entry("emerald.starter.star4", 64.0),
+            Map.entry("emerald.starter.star5", 80.0),
+            // Emeralds held that open the wandering trader's totem trade: four native stacks.
+            Map.entry("emerald.totemThreshold", 256.0),
+            // Revival supplies (docs/plan/复生补给与女巫说明.md), the wandering trader's for emeralds; longer blessings,
+            // bread, coal and arrows keep one price (ShopOffer.flatPrice).
+            Map.entry("emerald.price.bonusChest", 35.0), Map.entry("emerald.limit.bonusChest", 1.0),
+            Map.entry("emerald.price.longerBlessing", 30.0), Map.entry("emerald.limit.longerBlessing", 3.0),
+            Map.entry("emerald.price.ironBucket", 15.0), Map.entry("emerald.limit.ironBucket", 1.0),
+            Map.entry("emerald.price.oakLogs", 10.0), Map.entry("emerald.limit.oakLogs", 3.0),
+            Map.entry("emerald.price.ironPickaxe", 35.0), Map.entry("emerald.limit.ironPickaxe", 1.0),
+            Map.entry("emerald.price.shield", 35.0), Map.entry("emerald.limit.shield", 1.0),
+            Map.entry("emerald.price.arrows", 20.0), Map.entry("emerald.limit.arrows", 3.0),
+            Map.entry("emerald.price.flintAndSteel", 35.0), Map.entry("emerald.limit.flintAndSteel", 1.0),
+            Map.entry("emerald.price.bell", 15.0), Map.entry("emerald.limit.bell", 1.0),
+            Map.entry("emerald.price.bread", 20.0), Map.entry("emerald.limit.bread", 3.0),
+            Map.entry("emerald.price.coal", 20.0), Map.entry("emerald.limit.coal", 3.0));
 
     /**
      * Absolute bounty (docs/plan/悬赏分档与追猎强度.md): killing a monster player scores 2, milestones dominate.
@@ -276,7 +282,7 @@ public record RulesConfig(
             "entry.lateShelterMillis", 300_000.0);
 
     /**
-     * Loose totems nobody takes return to the witch (issue #110): after 15 minutes of challenge time, extended while
+     * Loose totems nobody takes return to the wandering trader (issue #110): after 15 minutes of challenge time, extended while
      * someone is within 128 blocks, but by at most 5 minutes. See {@link dev.rushorrot.core.round.TotemExpiry}.
      */
     private static final Map<String, Double> TOTEM_DEFAULTS = dev.rushorrot.core.round.TotemExpiry.DEFAULTS;
@@ -294,7 +300,7 @@ public record RulesConfig(
     private static final long FAILURE_DISPLAY_MILLIS = 15_000;
 
     /** Every rule value a round carries, and the only key set a round may carry: the groups above merged. */
-    private static final Map<String, Double> DEFAULT_COMBAT_VALUES = merged(BASE_DEFAULTS, COIN_DEFAULTS,
+    private static final Map<String, Double> DEFAULT_COMBAT_VALUES = merged(BASE_DEFAULTS, COIN_DEFAULTS, EMERALD_DEFAULTS,
             BOUNTY_DEFAULTS, WORTH_DEFAULTS, SPOILS_DEFAULTS, SORTIE_DEFAULTS, TOTEM_DEFAULTS, END_PORTAL_DEFAULTS);
 
     @SafeVarargs
@@ -407,6 +413,10 @@ public record RulesConfig(
                 && (value != Math.rint(value) || value > Integer.MAX_VALUE)) {
             throw new IllegalArgumentException("怪物币参数必须是整数: " + key);
         }
+        if (key.startsWith("emerald.")
+                && (value != Math.rint(value) || value > Integer.MAX_VALUE)) {
+            throw new IllegalArgumentException("绿宝石参数必须是整数: " + key);
+        }
         if (key.startsWith("worth.") && (value != Math.rint(value) || value > 1_000_000)) {
             throw new IllegalArgumentException("身价参数必须是不超过 1000000 的整数: " + key);
         }
@@ -420,14 +430,14 @@ public record RulesConfig(
         // The doubling ladder caps how far a price may climb; flat-priced vault keys are bounded by a stack of keys instead.
         if (offerLimitedBy(key).filter(dev.rushorrot.core.round.ShopOffer::key).isPresent()) {
             if (value > MAX_KEY_LIMIT) throw new IllegalArgumentException("钥匙限购不能超过 " + MAX_KEY_LIMIT + ": " + key);
-        } else if (key.startsWith("coin.limit.") && value > 8) throw new IllegalArgumentException("单次出场购买上限不能超过 8: " + key);
+        } else if (offerLimitedBy(key).isPresent() && value > 8) throw new IllegalArgumentException("购买上限不能超过 8: " + key);
         // A bow upgrade bought past the top level would be paid for and change nothing.
         if (offerLimitedBy(key).flatMap(dev.rushorrot.core.round.BowArm::of).isPresent() && value > dev.rushorrot.core.round.BowArm.MAX_LEVEL - 1)
             throw new IllegalArgumentException("专武每个方向最多升 " + (dev.rushorrot.core.round.BowArm.MAX_LEVEL - 1) + " 次: " + key);
         // Revival supplies delivered once per life: a second purchase would be paid for and never handed out.
-        if (java.util.Set.of("coin.limit.bonusChest", "coin.limit.ironBucket", "coin.limit.ironPickaxe", "coin.limit.shield").contains(key)
+        if (java.util.Set.of("emerald.limit.bonusChest", "emerald.limit.ironBucket", "emerald.limit.ironPickaxe", "emerald.limit.shield").contains(key)
                 && value > 1) throw new IllegalArgumentException("只交付一次的复生补给限购只能为 1: " + key);
-        if (key.equals("coin.limit.longerBlessing") && value > LONGER_BLESSING_STEPS)
+        if (key.equals("emerald.limit.longerBlessing") && value > LONGER_BLESSING_STEPS)
             throw new IllegalArgumentException("延长庇护的档数不能超过上限能容纳的 " + LONGER_BLESSING_STEPS + " 档: " + key);
         if (key.startsWith("coin.potionBox.") && key.endsWith("Permille") && value > 1000)
             throw new IllegalArgumentException("盲盒概率以千分比表示，不能超过 1000: " + key);

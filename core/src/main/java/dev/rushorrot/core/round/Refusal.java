@@ -25,6 +25,8 @@ public enum Refusal {
     /** A camp monster holding a revival totem must revive before hunting, choosing or trading. */
     REVIVAL_FIRST,
     NOT_ENOUGH_COINS,
+    /** Fewer camp emeralds than a revival supply at the wandering trader costs. */
+    NOT_ENOUGH_EMERALDS,
     /** A creeper tried to deploy without a sortie ticket. */
     CREEPER_LOCKED,
     /** No online human has enough bounty stars to unlock the creeper. */
@@ -39,9 +41,11 @@ public enum Refusal {
     HUNT_FULL,
     /** An administrator paused the race; monsters wait in the camp until it resumes. */
     PAUSED,
-    /** The witch's totem trade needs more net spending at her first ({@link TotemTrade#SPENT_THRESHOLD}). */
-    TOTEM_SPENT_SHORT,
-    /** The witch has no revival totem in stock to trade. */
+    /** Every vault key of the kind waits in the camp locker: only one taken out of it opens a vault. */
+    KEYS_STORED,
+    /** The wandering trader's totem trade needs the emeralds held to reach {@link Emeralds#totemThreshold} first. */
+    TOTEM_EMERALDS_SHORT,
+    /** The wandering trader has no revival totem in stock to trade. */
     TOTEM_OUT_OF_STOCK,
     /** Any other rule rejection; the caller supplies the wording for its own context. */
     REJECTED;

@@ -10,7 +10,7 @@ import java.util.UUID;
 /**
  * A revival totem lying in the world (docs/plan/复生图腾守恒.md 1.1 to 1.4): released by a human life that ended, or by
  * a revival totem that saved one, and not paid to a monster. The snapshot's registry, keyed by the platform's drop
- * token, is the only proof the entity may be picked up. A totem nobody takes returns to the witch once it expires
+ * token, is the only proof the entity may be picked up. A totem nobody takes returns to the wandering trader once it expires
  * ({@link TotemExpiry}), and the round's end clears it.
  *
  * @param victim whose death, or used revival totem, released it: its owner

@@ -33,7 +33,8 @@ final class PackFixtures {
                 new Trigger(LobbyFunction.HISTORY, null, null, new Point(-3.25, 64, 7.75, -90.5f)),
                 new Trigger(LobbyFunction.VAULT, new Cell(5, 64, 5), "minecraft:vault", new Point(5.5, 65, 5.5, 180)),
                 new Trigger(LobbyFunction.LOCKER, new Cell(7, 64, 5), "minecraft:ender_chest", new Point(7.5, 65, 5.5, 180)));
-        var models = List.of(new Model(LobbyFunction.ROLE_ZOMBIE, new Point(10.5, 64, -3.5, 45)));
+        var models = List.of(new Model(LobbyFunction.ROLE_ZOMBIE, new Point(10.5, 64, -3.5, 45)),
+                new Model(LobbyFunction.TRADER, new Point(-2.5, 64, 4.5, 90)));
         var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
         points.put(LobbyFunction.LANDING_CENTRAL, List.of(new Point(0.5, 64, 0.5, 0), new Point(2.5, 64, 0.5, 90)));
         points.put(LobbyFunction.DISPLAY_SLOT, List.of(new Point(3, 66, 3, 0), new Point(1, 65, 3, 0)));

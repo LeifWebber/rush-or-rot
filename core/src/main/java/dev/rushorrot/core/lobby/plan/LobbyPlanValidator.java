@@ -33,6 +33,7 @@ public final class LobbyPlanValidator {
         courtyard(plan, problems);
         altar(plan, problems);
         lockers(plan, problems);
+        traders(plan, problems);
         bounds(plan, maxHorizontalSize, problems);
         seatsOnly(plan, problems);
         seatsApart(plan, problems);
@@ -259,6 +260,49 @@ public final class LobbyPlanValidator {
                 problems.add(Problem.warning(FAR_FROM_LOCKER, vault, c, LOCKER.displayName() + "距离" + vault.displayName() + "（"
                         + c.x() + " " + c.y() + " " + c.z() + "）太远，玩家存东西可能不方便"));
             }
+    }
+    /**
+     * How far, from where a model stands to where a player stands on the altar, the nearest trader may be: a monster
+     * holding a totem walks altar, trader, altar, so the trader should be in sight of it (design 流浪商人与绿宝石 6).
+     */
+    public static final double TRADER_REACH = 16.0;
+
+    /**
+     * An altar (each pad zone and each altar seat) no trader comes within {@link #TRADER_REACH} of works, but leaves a
+     * walk between buying supplies and reviving: a reminder at each such altar. Measured to the nearest spot a player
+     * stands on the altar, like {@link #altar}. A plan without traders is already missing them, so it gets none.
+     */
+    private static void traders(LobbyPlan plan, List<Problem> problems) {
+        // A trader bound by a click (a tagged entity or block) stands at its anchor.
+        var traders = new ArrayList<Point>();
+        plan.models(TRADER).forEach(m -> traders.add(m.point()));
+        plan.triggers(TRADER).forEach(t -> traders.add(t.anchor()));
+        if (traders.isEmpty()) return;
+        for (var zone : nonEmpty(plan, ALTAR_PAD))
+            if (traders.stream().noneMatch(t -> withinTraderReach(nearestStanding(zone, t), t))) farFromTrader(zone.anchor().cell(), problems);
+        for (var seat : plan.seats(ALTAR_PAD))
+            if (traders.stream().noneMatch(t -> withinTraderReach(seat.anchor(), t))) farFromTrader(seat.cell(), problems);
+    }
+    private static void farFromTrader(Cell altar, List<Problem> problems) {
+        problems.add(Problem.warning(FAR_FROM_TRADER, TRADER, altar, TRADER.displayName() + "距离" + ALTAR_PAD.displayName() + "（"
+                + altar.x() + " " + altar.y() + " " + altar.z() + "）太远，玩家复生前买补给可能不方便"));
+    }
+    private static boolean withinTraderReach(Point a, Point b) {
+        double dx = a.x() - b.x(), dy = a.y() - b.y(), dz = a.z() - b.z();
+        return dx * dx + dy * dy + dz * dz <= TRADER_REACH * TRADER_REACH;
+    }
+    /** Where a player stands on {@code zone} nearest {@code to}: a floor block's top, or the nearest spot of a box. */
+    private static Point nearestStanding(Zone zone, Point to) {
+        return switch (zone) {
+            case Zone.Floor floor -> floor.floor().stream().map(Zone.Floor::standing)
+                    .min(Comparator.comparingDouble(p -> Math.pow(p.x() - to.x(), 2) + Math.pow(p.y() - to.y(), 2) + Math.pow(p.z() - to.z(), 2)))
+                    .orElseThrow();
+            case Zone.Volume volume -> {
+                var box = volume.box();
+                yield new Point(Math.clamp(to.x(), box.min().x() + .5, box.max().x() + .5), Math.clamp(to.y(), box.min().y(), box.max().y()),
+                        Math.clamp(to.z(), box.min().z() + .5, box.max().z() + .5), 0);
+            }
+        };
     }
     /** The blocks {@code f} is bound to. */
     private static List<Cell> blocks(LobbyPlan plan, LobbyFunction f) {

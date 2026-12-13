@@ -20,7 +20,7 @@ class MonsterPauseTest {
     private final MonotonicClock clock = () -> 0;
 
     @Test void deliberateReturnPausesTheSortieWithoutCooldown() {
-        var engine = engine(RULES, MonsterWallet.EMPTY.credit(40).chooseRole(RULES, MonsterRole.ZOMBIE)
+        var engine = engine(RULES, MonsterWallet.EMPTY.credit(40).chooseRole()
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 8));
         accept(engine, engine.proposeMonsterDamageCoins(UUID.randomUUID(), round,
                 List.of(new RoundEngine.DamageCoins(monster, 1, 3, human, 1000, 20_000))));
@@ -55,7 +55,7 @@ class MonsterPauseTest {
     }
 
     @Test void choosingAnotherRoleAbandonsThePause() {
-        var engine = engine(RULES, MonsterWallet.EMPTY.chooseRole(RULES, MonsterRole.ZOMBIE));
+        var engine = engine(RULES, MonsterWallet.EMPTY.chooseRole());
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, BODY));
         accept(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, monster, 1, 3, MonsterRole.ZOMBIE));
         assertTrue(engine.view().participants().get(monster).wallet().hasParkedBody(), "The same role keeps its pause");
@@ -63,8 +63,24 @@ class MonsterPauseTest {
         assertFalse(engine.view().participants().get(monster).wallet().hasParkedBody());
     }
 
+    @Test void choosingAnotherRoleKeepsWhatThePauseBoughtWithoutARefund() {
+        var engine = engine(RULES, MonsterWallet.EMPTY.credit(40).chooseRole()
+                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 8));
+        accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, BODY));
+        accept(engine, engine.proposeShopPurchase(UUID.randomUUID(), round, monster, 1, 3, ShopOffer.ADULT_EGG, 16));
+        accept(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, monster, 1, 3, MonsterRole.SKELETON));
+        var skeleton = engine.view().participants().get(monster).wallet();
+        assertFalse(skeleton.hasParkedBody(), "The pause is abandoned with the egg it carried");
+        assertEquals(40 - 8 - 16, skeleton.coins(), "Nothing is refunded");
+        assertEquals(1, skeleton.ordered(ShopOffer.ADULT_EGG), "The egg bought during the pause waits for the zombie");
+        assertEquals(1, skeleton.bought(ShopOffer.ADULT_EGG), "Only the waiting egg still counts toward the ladder");
+        accept(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, monster, 1, 3, MonsterRole.ZOMBIE));
+        TestHunts.deploy(engine, round, monster, 1, 3, human, t -> accept(engine, t));
+        assertEquals(1, engine.view().participants().get(monster).wallet().carried(ShopOffer.ADULT_EGG));
+    }
+
     @Test void deployCancellationKeepsThePausedSortie() {
-        var engine = engine(RULES, MonsterWallet.EMPTY.chooseRole(RULES, MonsterRole.ZOMBIE));
+        var engine = engine(RULES, MonsterWallet.EMPTY.chooseRole());
         accept(engine, engine.proposeMonsterDamageCoins(UUID.randomUUID(), round,
                 List.of(new RoundEngine.DamageCoins(monster, 1, 3, human, 1000, 3_000))));
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, BODY));
@@ -81,7 +97,7 @@ class MonsterPauseTest {
         values.put("monster.deployCooldownMillis", 12_000.0);
         values.put("monster.returnCooldownMillis", 4_000.0);
         var rules = rules(values);
-        var engine = engine(rules, MonsterWallet.EMPTY.chooseRole(rules, MonsterRole.ZOMBIE));
+        var engine = engine(rules, MonsterWallet.EMPTY.chooseRole());
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3));
         var returned = engine.view().participants().get(monster);
         assertFalse(returned.wallet().hasParkedBody());
@@ -105,7 +121,7 @@ class MonsterPauseTest {
     }
 
     @Test void parkedBodySurvivesTheSnapshotCodec() {
-        var engine = engine(RULES, MonsterWallet.EMPTY.chooseRole(RULES, MonsterRole.ZOMBIE));
+        var engine = engine(RULES, MonsterWallet.EMPTY.chooseRole());
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, BODY));
         var decoded = RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(engine.committed()));
         assertEquals(BODY, decoded.participants().get(monster).wallet().parked());
@@ -114,7 +130,7 @@ class MonsterPauseTest {
     }
 
     @Test void aCancelledResumptionTakesBackOnlyTheInvestmentItFroze() {
-        var engine = engine(RULES, MonsterWallet.EMPTY.credit(40).chooseRole(RULES, MonsterRole.ZOMBIE)
+        var engine = engine(RULES, MonsterWallet.EMPTY.credit(40).chooseRole()
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 8));
         assertEquals(8_000, engine.view().participants().get(monster).wallet().sortieInvestment());
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3, BODY));

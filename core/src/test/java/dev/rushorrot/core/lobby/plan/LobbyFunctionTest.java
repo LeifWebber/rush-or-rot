@@ -12,7 +12,7 @@ class LobbyFunctionTest {
         // A pack missing one of these does not install; every required function added since declares a stand-in.
         assertEquals(withoutStandIn, EnumSet.copyOf(Arrays.stream(values())
                 .filter(f -> f.required() && f.fallback() == Fallback.NONE).toList()));
-        assertEquals(29, values().length);
+        assertEquals(30, values().length);
     }
     @Test void idsAreUniqueAndRoundTrip() {
         var ids = new HashSet<String>();
@@ -33,6 +33,13 @@ class LobbyFunctionTest {
         assertTrue(ALTAR_LIGHT.block().orElseThrow().matches("minecraft:tinted_glass", Map.of()));
         assertTrue(STATUS.block().isEmpty() && CREDITS.block().isEmpty());
         assertEquals(Set.of(Binding.MODEL, Binding.CLICK), MERCHANT.bindings());
+        assertEquals(Optional.of(TRADER), byId("trader"));
+        assertEquals("流浪商人", TRADER.displayName());
+        assertEquals(Set.of(Binding.MODEL, Binding.CLICK), TRADER.bindings());
+        assertTrue(TRADER.required() && TRADER.block().isEmpty());
+        assertEquals(Fallback.ALTAR_MODEL, TRADER.fallback());
+        assertEquals(1, TRADER.min());
+        assertEquals(Integer.MAX_VALUE, TRADER.max());
         assertTrue(LANDING_ALTAR.required() && LANDING_ALTAR.fallback() == Fallback.NONE);
         assertFalse(PODIUM.required());
         assertEquals(Set.of(Binding.POINT), PODIUM.bindings());

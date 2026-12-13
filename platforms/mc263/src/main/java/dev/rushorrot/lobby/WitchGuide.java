@@ -140,6 +140,8 @@ public final class WitchGuide {
             case TOTEM -> new ItemStackTemplate(Items.TOTEM_OF_UNDYING);
             // The coin itself, so hovering it shows the same name the camp backpack and the shop use.
             case MONSTER_COIN -> ItemStackTemplate.fromNonEmptyStack(CampKit.coin(1));
+            // The camp's own emerald, as the backpack shows it.
+            case EMERALD -> ItemStackTemplate.fromNonEmptyStack(CampKit.emerald(1));
         };
     }
 
@@ -159,6 +161,7 @@ public final class WitchGuide {
             case WitchGuideText.Words words -> dev.rushorrot.notice.Notices.styled(words.text(), switch (words.look()) {
                 case PLAIN -> net.minecraft.network.chat.Style.EMPTY;
                 case BOLD -> net.minecraft.network.chat.Style.EMPTY.applyFormat(ChatFormatting.BOLD);
+                case GILDED -> net.minecraft.network.chat.Style.EMPTY.applyFormats(ChatFormatting.GOLD, ChatFormatting.BOLD);
                 case KEY -> net.minecraft.network.chat.Style.EMPTY.applyFormats(ChatFormatting.GOLD, ChatFormatting.BOLD, ChatFormatting.UNDERLINE);
                 case ASIDE -> net.minecraft.network.chat.Style.EMPTY.applyFormats(ChatFormatting.GRAY, ChatFormatting.ITALIC);
             });

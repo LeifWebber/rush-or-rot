@@ -237,6 +237,7 @@ public final class AdminPages {
         String change = switch (audit.action()) {
             case "REVIVAL_ADJUST" -> arrow("图腾", before.get("revivalCharges"), after.get("revivalCharges"));
             case "COINS_ADJUST" -> arrow("怪物币", before.get("coins"), after.get("coins"));
+            case "EMERALDS_ADJUST" -> arrow("绿宝石", before.get("emeralds"), after.get("emeralds"));
             case "BOUNTY_LOCK" -> arrow("悬赏", stars(before.get("bountyStars")), stars(after.get("bountyStars")))
                     + ("0".equals(after.get("bountyLock")) ? " 解除锁定" : "");
             default -> "";
@@ -275,6 +276,7 @@ public final class AdminPages {
             case "RECOVER_CHECKPOINT" -> "恢复到存档";
             case "REVIVAL_ADJUST" -> "调整复生图腾";
             case "COINS_ADJUST" -> "调整怪物币";
+            case "EMERALDS_ADJUST" -> "调整绿宝石";
             case "BOUNTY_LOCK" -> "锁定悬赏";
             case "DEPLOY_COOLDOWN" -> "调整出击冷却";
             case "HUNT_UNLOCK" -> "清除击败锁定";
@@ -321,7 +323,7 @@ public final class AdminPages {
         lines.add(p.name() + " · " + role(p) + (online ? "" : " · 离线") + (p.lifeSequence() > 0 ? " · 第 " + p.lifeSequence() + " 条命" : ""));
         lines.add("复生图腾 " + live.revivalCharges() + " 个");
         if (p.role().isMonster()) {
-            lines.add("怪物币 " + live.wallet().coins() + " 枚");
+            lines.add("怪物币 " + live.wallet().coins() + " 枚 · 绿宝石 " + live.wallet().emeralds() + " 颗");
             lines.add("出击冷却 " + Notices.secondsCeil(live.monsterCooldownNanos()) + " 秒 · 击败锁定 " + live.huntLocks().size() + " 个");
         }
         var bounty = bounty(view, id);
@@ -345,6 +347,11 @@ public final class AdminPages {
             if (live.wallet().coins() > 0) {
                 buttons.add(button("扣怪物币", "do/coins-take" + at));
                 buttons.add(button("清空怪物币", "do/coins-clear" + at));
+            }
+            buttons.add(button("发绿宝石", "do/emeralds-give" + at));
+            if (live.wallet().emeralds() > 0) {
+                buttons.add(button("扣绿宝石", "do/emeralds-take" + at));
+                buttons.add(button("清空绿宝石", "do/emeralds-clear" + at));
             }
         }
         if (racing && p.role().isMonster() && live.monsterCooldownNanos() > 0) buttons.add(button("清出击冷却", "do/cooldown" + at));

@@ -295,7 +295,7 @@ class CreeperUnlockTest {
         var engine = engine();
         select(engine, MonsterRole.CREEPER);
         var paid = hunter(engine).wallet();
-        assertFalse(paid.becameMonster(6).creeperTicket().unlocked());
+        assertFalse(paid.becameMonster(6, 16).creeperTicket().unlocked());
         accept(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, hunter, 1, 0, 1));
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
         accept(engine, engine.proposeRevival(UUID.randomUUID(), round, hunter, 1, 0));

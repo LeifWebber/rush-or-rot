@@ -15,9 +15,14 @@ import java.util.UUID;
  * A monster's coins and purchases for this round. Purchased goods are durable orders, never
  * items: the camp only projects them, and a sortie receives exactly what deployment froze.
  *
- * @param bought       purchases since the last sortie ended; drives the doubling price ladder. Permanent
- *                     upgrades stay here for the whole monster life and are never queued in {@code order}
- * @param order        paid goods waiting for the next sortie, including unopened vault keys
+ * @param bought       how many of each offer the monster still holds unused: waiting in {@code order}, in the locker
+ *                     ({@code stored}), or out with the current sortie window ({@code active}, and what a parked body
+ *                     holds), until the sortie ends. Drives the doubling price ladder and the purchase limits, so hoarding
+ *                     never gets round them: opening a vault uses a key up, and a sortie's end voids what it carried
+ *                     ({@link #endSortie}). Permanent upgrades stay here for the whole monster life and are never queued
+ *                     in {@code order}; revival supplies count what waits for the life to come
+ * @param order        paid goods waiting in the camp backpack, including unopened vault keys and goods only another
+ *                     role carries: nothing bought is ever refunded, a sortie takes what its role can use
  * @param active       consumables frozen by the current deployment
  * @param gear         vault results waiting in the camp, each {@linkplain GearState worn, carried or stored}: a sortie
  *                     takes the worn and carried pieces its role can use and leaves the rest (see {@link #deploy})
@@ -35,22 +40,28 @@ import java.util.UUID;
  * @param sortieInvestment milli-coins actually paid for what the current or most recently ended deployment carries
  *                     (issue #106), so a round-long upgrade's tenth is exact; like {@code sortieDamage} it is reset
  *                     only by the next fresh deployment, so a slain body's worth can still read it
- * @param netSpent     coins this monster life has spent at the witch and the creeper booth, less what the witch
- *                     refunded (issue #110); never below zero. Coins given away or taken by an administrator never
- *                     count, nor does any income. Progress toward the witch's totem trade ({@link TotemTrade}): a
- *                     revival banks it in the player's {@link WitchRecord#spent} before emptying the wallet, so it
- *                     outlives the monster ({@link Participant#totemSpending}); buying a totem starts it over
+ * @param emeralds     the camp emeralds this player holds (docs/plan/流浪商人与绿宝石.md): granted when a human dies
+ *                     into the camp ({@link Emeralds#starter}) and one per monster coin spent at the witch or the creeper
+ *                     booth, spent only at the wandering trader, on revival supplies and his totem trade. Never given
+ *                     away; a monster's death keeps them and a revival empties them with the rest of the wallet.
+ *                     Saturates at {@link Integer#MAX_VALUE}
  * @param sortieGather per-human hits the skeleton's gathering skill ({@link BowSkill#GATHER}) counted in the current or
  *                     most recently ended deployment, under {@link MonsterCoins#GATHER_CAP}. Kept apart from
  *                     {@code sortieDamage} and reset with it, but never part of the monster's worth
+ * @param stored       {@linkplain ShopOffer#storable carried goods and keys} put in the camp locker: they stay behind on
+ *                     sorties and through a monster's death, and leave only by being taken out ({@link #moveGoods}). A
+ *                     revival empties them with the rest of the wallet
  */
 public record MonsterWallet(int coins, boolean roleChosen,
                             Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                             Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                             int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked, int parkedGear,
-                            CreeperTicket creeperTicket, long sortieInvestment, int netSpent,
-                            Map<UUID, DamageCredit> sortieGather) {
-    /** The camp locker's capacity: a native large chest. */
+                            CreeperTicket creeperTicket, long sortieInvestment, int emeralds,
+                            Map<UUID, DamageCredit> sortieGather, Map<ShopOffer, Integer> stored) {
+    /**
+     * The camp locker's capacity: a native large chest. Each stored vault piece takes a slot, and each kind of stored
+     * goods one slot however many of it there are ({@link #lockerUsed}).
+     */
     public static final int LOCKER_SLOTS = 54;
     /**
      * How many vault pieces a camp monster keeps outside the locker, worn or carried, those its parked body set out with
@@ -101,6 +112,21 @@ public record MonsterWallet(int coins, boolean roleChosen,
         public String event() { return event; }
     }
 
+    /** A camp monster's move of some of one kind of {@linkplain ShopOffer#storable storable goods} into or out of the locker. */
+    public enum GoodsMove {
+        /** From the camp backpack ({@code order}) into the locker ({@code stored}). */
+        STORE("GOODS_STORED"),
+        /** From the locker back into the camp backpack. */
+        RETRIEVE("GOODS_RETRIEVED");
+
+        private final String event;
+
+        GoodsMove(String event) { this.event = event; }
+
+        /** The round event type recording this move. */
+        public String event() { return event; }
+    }
+
     /**
      * {@code item} is the platform's encoded native stack; core never interprets it. {@code paid} is the whole coins
      * the key that opened it cost, counted as investment by the sortie that carries it. {@code serial} is unique within
@@ -138,20 +164,25 @@ public record MonsterWallet(int coins, boolean roleChosen,
     }
 
     public MonsterWallet {
-        bought = counts(bought); order = counts(order); active = counts(active);
+        bought = counts(bought); order = counts(order); active = counts(active); stored = counts(stored);
         gear = List.copyOf(gear); activeGear = List.copyOf(activeGear);
         sortieDamage = Map.copyOf(sortieDamage);
         sortieGather = Map.copyOf(sortieGather);
         Objects.requireNonNull(parked); Objects.requireNonNull(creeperTicket);
         if (coins < 0 || nextGearSerial < 0 || gear.size() + activeGear.size() > MAX_GEAR_RECORDS
                 || sortieDamage.size() > MAX_DAMAGE_VICTIMS || sortieGather.size() > MAX_DAMAGE_VICTIMS || parked.length() > MAX_PARKED_TEXT || sortieInvestment < 0
-                || netSpent < 0 || parkedGear < 0 || parkedGear > 0 && parked.isEmpty()) {
+                || emeralds < 0 || parkedGear < 0 || parkedGear > 0 && parked.isEmpty()) {
             throw new IllegalArgumentException("Invalid monster wallet");
         }
         if (active.keySet().stream().anyMatch(ShopOffer::key)) {
             throw new IllegalArgumentException("Vault keys are never carried into a sortie");
         }
-        if (gear.stream().filter(GearPiece::stored).count() > LOCKER_SLOTS) throw new IllegalArgumentException("Locker overfull");
+        if (!stored.keySet().stream().allMatch(ShopOffer::storable)) {
+            throw new IllegalArgumentException("The locker takes only carried goods and keys");
+        }
+        if (gear.stream().filter(GearPiece::stored).count() + stored.size() > LOCKER_SLOTS) {
+            throw new IllegalArgumentException("Locker overfull");
+        }
         if (activeGear.stream().anyMatch(GearPiece::stored)) throw new IllegalArgumentException("Stored gear never rides a sortie");
         requireOneWornPerSlot(gear); requireOneWornPerSlot(activeGear);
     }
@@ -164,13 +195,23 @@ public record MonsterWallet(int coins, boolean roleChosen,
         }
     }
 
+    /** A wallet with nothing but vault gear in the locker, as kept before the locker took goods. */
+    public MonsterWallet(int coins, boolean roleChosen, Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
+                         Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
+                         int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked, int parkedGear,
+                         CreeperTicket creeperTicket, long sortieInvestment, int emeralds,
+                         Map<UUID, DamageCredit> sortieGather) {
+        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, parked, parkedGear,
+                creeperTicket, sortieInvestment, emeralds, sortieGather, Map.of());
+    }
+
     /** A wallet without gathered hits, as stored before the skeleton's bow upgrades. */
     public MonsterWallet(int coins, boolean roleChosen, Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                          Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                          int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked, int parkedGear,
-                         CreeperTicket creeperTicket, long sortieInvestment, int netSpent) {
+                         CreeperTicket creeperTicket, long sortieInvestment, int emeralds) {
         this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, parked, parkedGear,
-                creeperTicket, sortieInvestment, netSpent, Map.of());
+                creeperTicket, sortieInvestment, emeralds, Map.of());
     }
 
     /** A wallet with no paused sortie, as stored before deliberate returns could pause one. */
@@ -200,16 +241,31 @@ public record MonsterWallet(int coins, boolean roleChosen,
     public int bought(ShopOffer offer) { return bought.getOrDefault(offer, 0); }
     public int ordered(ShopOffer offer) { return order.getOrDefault(offer, 0); }
     public int carried(ShopOffer offer) { return active.getOrDefault(offer, 0); }
+    /** How many of {@code offer} wait in the locker. */
+    public int stored(ShopOffer offer) { return stored.getOrDefault(offer, 0); }
     public boolean hasParkedBody() { return !parked.isEmpty(); }
+
+    /** The locker slots taken, of {@link #LOCKER_SLOTS}: one per stored vault piece, one per kind of stored goods. */
+    public int lockerUsed() {
+        return Math.toIntExact(gear.stream().filter(GearPiece::stored).count() + stored.size());
+    }
 
     /** Whether any revival supply waits for the human life the altar starts next. */
     public boolean revivalSupplied() { return order.keySet().stream().anyMatch(ShopOffer::revival); }
 
-    /** Whether the coins still buy a revival supply the witch stocks this round and has not sold out. */
+    /** Whether the emeralds still buy a revival supply the wandering trader stocks this round and has not sold out. */
     public boolean affordsRevivalSupply(RulesConfig rules) {
         for (var offer : ShopOffer.values())
-            if (offer.revival() && !soldOut(rules, offer) && nextPrice(rules, offer) <= coins) return true;
+            if (offer.revival() && !soldOut(rules, offer) && nextPrice(rules, offer) <= emeralds) return true;
         return false;
+    }
+
+    /** The balance {@code currency} is paid from: coins at the witch, emeralds at the wandering trader. */
+    public int balance(ShopOffer.Currency currency) {
+        return switch (currency) {
+            case COINS -> coins;
+            case EMERALDS -> emeralds;
+        };
     }
 
     private MonsterWallet with(int newCoins, boolean chosen, Map<ShopOffer, Integer> newBought,
@@ -217,35 +273,45 @@ public record MonsterWallet(int coins, boolean roleChosen,
                                List<GearPiece> newGear, List<GearPiece> newActiveGear, int serial,
                                Map<UUID, DamageCredit> damage) {
         return new MonsterWallet(newCoins, chosen, newBought, newOrder, newActive, newGear, newActiveGear,
-                serial, damage, parked, parkedGear, creeperTicket, sortieInvestment, netSpent, sortieGather);
+                serial, damage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, sortieGather, stored);
     }
 
-    /**
-     * This wallet with {@code delta} coins more (or, negative, fewer) net spent, never below zero. A refund only ever
-     * undoes this life's purchases, so it never reaches into spending a revival banked.
-     */
-    private MonsterWallet spent(long delta) {
-        return withNetSpent((int) Math.max(0, Math.min(Integer.MAX_VALUE, (long) netSpent + delta)));
-    }
-
-    private MonsterWallet withNetSpent(int total) {
+    private MonsterWallet withEmeralds(int total) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, total, sortieGather);
+                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, total, sortieGather, stored);
+    }
+
+    /** {@code amount} more emeralds, saturating at {@link Integer#MAX_VALUE}. */
+    public MonsterWallet creditEmeralds(int amount) {
+        if (amount < 0) throw new IllegalArgumentException("Negative emerald credit");
+        if (amount == 0) return this;
+        return withEmeralds((int) Math.min(Integer.MAX_VALUE, (long) emeralds + amount));
+    }
+
+    /** Takes only emeralds, as an administrator does; nothing else in the wallet changes. */
+    public MonsterWallet spendEmeralds(int amount) {
+        if (amount <= 0 || amount > emeralds) throw new IllegalArgumentException("绿宝石数量不足或无效。");
+        return withEmeralds(emeralds - amount);
+    }
+
+    /** The witch's gift: one emerald for every monster coin spent ({@link Emeralds#GIFT_PER_COIN}). */
+    private MonsterWallet gift(int coinsSpent) {
+        return creditEmeralds((int) Math.min(Integer.MAX_VALUE, (long) coinsSpent * Emeralds.GIFT_PER_COIN));
     }
 
     private MonsterWallet withInvestment(long investment) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, investment, netSpent, sortieGather);
+                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, investment, emeralds, sortieGather, stored);
     }
 
     private MonsterWallet withGather(Map<UUID, DamageCredit> gather) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, netSpent, gather);
+                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, gather, stored);
     }
 
     private MonsterWallet withTicket(int newCoins, CreeperTicket ticket, long investment) {
         return new MonsterWallet(newCoins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, parkedGear, ticket, investment, netSpent, sortieGather);
+                nextGearSerial, sortieDamage, parked, parkedGear, ticket, investment, emeralds, sortieGather, stored);
     }
 
     public MonsterWallet credit(int amount) {
@@ -261,9 +327,12 @@ public record MonsterWallet(int coins, boolean roleChosen,
         return with(coins - amount, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage);
     }
 
-    /** Every new monster life starts with the gift; revival already emptied the previous wallet. */
-    public MonsterWallet becameMonster(int starter) {
-        var wallet = credit(starter).useCreeperTicket();
+    /**
+     * Every new monster life starts with the coin fund, and the emeralds of the human life just lost; revival already
+     * emptied the previous wallet.
+     */
+    public MonsterWallet becameMonster(int starter, int starterEmeralds) {
+        var wallet = credit(starter).creditEmeralds(starterEmeralds).useCreeperTicket();
         return wallet.with(wallet.coins, false, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage);
     }
 
@@ -303,7 +372,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         if (creeperTicket.unlocked()) throw new IllegalStateException("已经持有苦力怕出击资格。");
         if (price < 0) throw new IllegalArgumentException("苦力怕解锁价格不能为负数。");
         if (coins < price) throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + price + "，现有 " + coins + "。");
-        return withTicket(coins - price, CreeperTicket.PLAIN, sortieInvestment).spent(price);
+        return withTicket(coins - price, CreeperTicket.PLAIN, sortieInvestment).gift(price);
     }
 
     /**
@@ -317,7 +386,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         if (coins < price) throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + price + "，现有 " + coins + "。");
         long investment = hasParkedBody()
                 ? Math.addExact(sortieInvestment, Math.multiplyExact(price, 1000L)) : sortieInvestment;
-        return withTicket(coins - price, CreeperTicket.CHARGED, investment).spent(price);
+        return withTicket(coins - price, CreeperTicket.CHARGED, investment).gift(price);
     }
 
     /** Lightning charges an unlocked creeper for free, as it powers a native one; any other ticket is unchanged. */
@@ -353,27 +422,35 @@ public record MonsterWallet(int coins, boolean roleChosen,
         // Revival supplies serve the human life to come, whichever monster bought them.
         if (!offer.revival() && !roleChosen) throw new IllegalStateException("请先在展位选择本次要化身的怪物。");
         if (!offer.revival() && !offer.sellableTo(role)) throw new IllegalStateException("女巫不向当前角色出售" + offer.title() + "。");
-        if (soldOut(rules, offer)) throw new IllegalStateException(offer.title() + (offer.permanent() ? "已升到顶。" : offer.revival() ? "已经买满。" : "本次出场已售罄。"));
+        if (soldOut(rules, offer)) throw new IllegalStateException(offer.title() + (offer.permanent() ? "已升到顶。" : offer.revival() ? "已经买满。" : "持有的已到上限。"));
         int price = nextPrice(rules, offer);
         if (price != expectedPrice) throw new IllegalStateException("价格已变化，请重新选择交易。");
+        var newBought = add(bought, offer, 1);
+        var newOrder = offer.permanent() ? order : add(order, offer, 1);
+        // Revival supplies are the wandering trader's, paid in emeralds with no gift; everything else is the witch's,
+        // paid in coins, and she gives an emerald back for each one.
+        if (offer.currency() == ShopOffer.Currency.EMERALDS) {
+            if (emeralds < price) {
+                throw new Refusal.Exception(Refusal.NOT_ENOUGH_EMERALDS, "绿宝石不足：需要 " + price + "，现有 " + emeralds + "。");
+            }
+            return new MonsterWallet(coins, roleChosen, newBought, newOrder, active, gear, activeGear, nextGearSerial,
+                    sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds - price, sortieGather, stored);
+        }
         if (coins < price) throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + price + "，现有 " + coins + "。");
-        return new MonsterWallet(coins - price, roleChosen, add(bought, offer, 1), offer.permanent() ? order : add(order, offer, 1), active,
-                gear, activeGear, nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, netSpent,
-                sortieGather).spent(price);
+        return new MonsterWallet(coins - price, roleChosen, newBought, newOrder, active, gear, activeGear, nextGearSerial,
+                sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, sortieGather, stored).gift(price);
     }
 
     /**
-     * Pays the witch {@link TotemTrade#PRICE} for a revival totem from her stock. The trade uses up the progress that
-     * opened it, so this life's spending starts over at zero, the totem's own coin included; the participant clears
-     * what earlier lives banked ({@link Participant#tradeTotem}). Whether the trade is open to this monster at all is
-     * the engine's ({@link TotemTrade#availability}).
+     * Pays the wandering trader {@link TotemTrade#PRICE} emerald for a revival totem from his stock; the emeralds that
+     * made the monster eligible stay for revival supplies. Whether the trade is open to this monster at all is the
+     * engine's ({@link TotemTrade#availability}).
      */
     public MonsterWallet tradeTotem() {
-        if (coins < TotemTrade.PRICE) {
-            throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + TotemTrade.PRICE + "，现有 " + coins + "。");
+        if (emeralds < TotemTrade.PRICE) {
+            throw new Refusal.Exception(Refusal.NOT_ENOUGH_EMERALDS, "绿宝石不足：需要 " + TotemTrade.PRICE + "，现有 " + emeralds + "。");
         }
-        return with(coins - TotemTrade.PRICE, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage)
-                .withNetSpent(0);
+        return withEmeralds(emeralds - TotemTrade.PRICE);
     }
 
     /**
@@ -392,44 +469,55 @@ public record MonsterWallet(int coins, boolean roleChosen,
     }
 
     /**
-     * A committed role choice; goods the new role cannot use are refunded at the price paid. Revival supplies count as
-     * such goods, but a totem holder cannot choose a role and a totem is only taken away when the round ends, so in
-     * play they are never refunded here: they go with the revival, or expire with the round.
+     * A committed role choice. Nothing is refunded: goods the new role cannot use stay in {@code order}, where only a
+     * sortie as a role that carries them takes them ({@link #deploy}), so choosing that role again brings them back.
      */
-    public MonsterWallet chooseRole(RulesConfig rules, MonsterRole role) {
-        var wallet = refund(rules, offer -> !offer.sellableTo(role));
-        return wallet.with(wallet.coins, true, wallet.bought, wallet.order, active, gear, activeGear,
-                nextGearSerial, sortieDamage);
+    public MonsterWallet chooseRole() {
+        return with(coins, true, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage);
     }
 
-    private MonsterWallet refund(RulesConfig rules, java.util.function.Predicate<ShopOffer> filter) {
-        long total = coins;
-        var newBought = new EnumMap<ShopOffer, Integer>(ShopOffer.class); newBought.putAll(bought);
-        var newOrder = new EnumMap<ShopOffer, Integer>(ShopOffer.class); newOrder.putAll(order);
-        for (var entry : order.entrySet()) {
-            if (!filter.test(entry.getKey())) continue;
-            int had = bought(entry.getKey());
-            int count = Math.min(entry.getValue(), had);
-            total += MonsterCoins.refund(rules, entry.getKey(), ladderBought(entry.getKey()), count);
-            newBought.put(entry.getKey(), had - count);
-            newOrder.remove(entry.getKey());
-        }
-        // A refund takes back the spending it undoes, so buying and returning goods never climbs toward the totem trade.
-        return with((int) Math.min(Integer.MAX_VALUE, total), roleChosen, newBought, newOrder, active,
-                gear, activeGear, nextGearSerial, sortieDamage).spent(-(total - coins));
-    }
-
-    /** A fresh piece always waits in the backpack: the monster decides what to put on. */
+    /**
+     * A fresh piece always waits in the backpack: the monster decides what to put on. Only a key in the camp backpack
+     * opens a vault, and it is used up: it no longer counts toward the key's purchase limit.
+     */
     public MonsterWallet openVault(RulesConfig rules, ShopOffer key, GearSlot slot, Set<MonsterRole> roles, String item) {
         if (!key.key()) throw new IllegalArgumentException("Not a vault key");
-        if (ordered(key) <= 0) throw new IllegalStateException("没有可用的" + key.title() + "。");
+        if (ordered(key) <= 0) {
+            if (stored(key) > 0) throw new Refusal.Exception(Refusal.KEYS_STORED, "钥匙在寄存柜里，先取出来。");
+            throw new IllegalStateException("没有可用的" + key.title() + "。");
+        }
         if (carriedGear() >= MAX_CARRIED_GEAR)
             throw new IllegalStateException("随身的宝库装备已满 " + MAX_CARRIED_GEAR + " 件，请先存进寄存柜。");
         var newGear = new ArrayList<>(gear);
         // Keys are always flat-priced (ShopOffer#flatPrice), so the piece's price does not depend on which key opened it.
         newGear.add(new GearPiece(nextGearSerial, slot, roles, item, MonsterCoins.price(rules, key, 0), GearState.CARRIED));
-        return with(coins, roleChosen, bought, add(order, key, -1), active, newGear, activeGear,
+        // A wallet decoded or built without the matching purchase still opens its key; the count only never goes negative.
+        var newBought = bought(key) > 0 ? add(bought, key, -1) : bought;
+        return with(coins, roleChosen, newBought, add(order, key, -1), active, newGear, activeGear,
                 Math.addExact(nextGearSerial, 1), sortieDamage);
+    }
+
+    /** Applies one camp {@link GoodsMove} to {@code count} of {@code offer}. */
+    public MonsterWallet moveGoods(ShopOffer offer, int count, GoodsMove move) {
+        Objects.requireNonNull(offer); Objects.requireNonNull(move);
+        if (!offer.storable()) throw new IllegalStateException("寄存柜只收宝库装备、出击物资和钥匙。");
+        if (count <= 0) throw new IllegalArgumentException("Invalid goods count");
+        return switch (move) {
+            case STORE -> {
+                if (ordered(offer) < count) throw new IllegalStateException("营地背包里没有这么多" + offer.title() + "。");
+                if (stored(offer) == 0 && lockerUsed() >= LOCKER_SLOTS) throw new IllegalStateException("寄存柜满了。");
+                yield withGoods(add(order, offer, -count), add(stored, offer, count));
+            }
+            case RETRIEVE -> {
+                if (stored(offer) < count) throw new IllegalStateException("寄存柜里没有这么多" + offer.title() + "。");
+                yield withGoods(add(order, offer, count), add(stored, offer, -count));
+            }
+        };
+    }
+
+    private MonsterWallet withGoods(Map<ShopOffer, Integer> newOrder, Map<ShopOffer, Integer> newStored) {
+        return new MonsterWallet(coins, roleChosen, bought, newOrder, active, gear, activeGear, nextGearSerial,
+                sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, sortieGather, newStored);
     }
 
     /** Applies one camp {@link GearMove} to the piece {@code serial}. */
@@ -463,7 +551,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
     /** The camp monster put {@code serial} in the locker, from the body or the backpack; it stays behind on sorties. */
     public MonsterWallet storeGear(int serial) {
         if (campPiece(serial).stored()) throw new IllegalStateException("这件装备已经在寄存柜里。");
-        if (gear.stream().filter(GearPiece::stored).count() >= LOCKER_SLOTS) throw new IllegalStateException("寄存柜满了。");
+        if (lockerUsed() >= LOCKER_SLOTS) throw new IllegalStateException("寄存柜满了。");
         return withGearState(serial, GearState.STORED);
     }
 
@@ -498,8 +586,9 @@ public record MonsterWallet(int coins, boolean roleChosen,
     }
 
     /**
-     * Unopened keys are refunded; the role's goods and the gear it can use, worn or carried, are frozen for this
-     * sortie, each piece keeping its state. Stored gear and gear the role cannot use stay in the camp.
+     * The role's goods and the gear it can use, worn or carried, are frozen for this sortie, each piece keeping its
+     * state. Unopened keys, goods only another role carries, everything in the locker and gear the role cannot use
+     * stay in the camp.
      * Resuming a paused sortie freezes only what was bought since it paused, since the parked body
      * already holds the rest, and keeps the sortie's damage credit and investment.
      *
@@ -509,15 +598,15 @@ public record MonsterWallet(int coins, boolean roleChosen,
      * counts.
      */
     public MonsterWallet deploy(RulesConfig rules, MonsterRole role) {
-        var wallet = refund(rules, ShopOffer::key);
         java.util.function.Predicate<GearPiece> taken = piece -> !piece.stored() && piece.wearableBy(role);
-        var carriedGear = wallet.gear.stream().filter(taken).toList();
-        var keptGear = wallet.gear.stream().filter(taken.negate()).toList();
+        var carriedGear = gear.stream().filter(taken).toList();
+        var keptGear = gear.stream().filter(taken.negate()).toList();
         var carried = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
         var kept = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
-        wallet.order.forEach((offer, count) -> (offer.sellableTo(role) ? carried : kept).put(offer, count));
+        // Keys are sold to the roles that open vaults, but never ride a sortie: they wait in the camp for the next vault.
+        order.forEach((offer, count) -> (offer.sellableTo(role) && !offer.key() ? carried : kept).put(offer, count));
         boolean fresh = !hasParkedBody();
-        var deployed = wallet.with(wallet.coins, roleChosen, wallet.bought, kept, carried, keptGear, carriedGear,
+        var deployed = with(coins, roleChosen, bought, kept, carried, keptGear, carriedGear,
                 nextGearSerial, fresh ? Map.of() : sortieDamage).withGather(fresh ? Map.of() : sortieGather);
         long investment = Math.addExact(fresh ? 0 : sortieInvestment, deployed.frozenInvestment(rules));
         if (fresh) investment = Math.addExact(investment, deployed.onceInvestment(rules, role));
@@ -525,15 +614,20 @@ public record MonsterWallet(int coins, boolean roleChosen,
     }
 
     /**
-     * Milli-coins paid for the goods and gear this deployment froze. What rides a sortie is always the last of its
-     * kind bought (deployed goods leave {@code order}, refunds unwind the latest first, and {@link #endSortie()} keeps
-     * ladder steps only for goods still waiting), so the top {@code carried} steps of the ladder are what was paid.
+     * Milli-coins counted for the goods and gear this deployment froze. Goods are counted by how many of each ride, never
+     * by the ladder step each was bought at: {@code c} of an offer count as its steps {@code start} to {@code start + c - 1}
+     * ({@link MonsterCoins#paid}), where {@code start} is how many of it this sortie window already has out, those a
+     * parked body holds. A fresh sortie starts each ladder from its base price whatever waits in the camp or the locker,
+     * and a resumption counts what was bought during the pause above what the parked body carried, as its price was.
+     * Measured on the deployed wallet, so {@link #cancelDeploy} takes back exactly what was counted.
      */
     private long frozenInvestment(RulesConfig rules) {
         long milli = 0;
         for (var entry : active.entrySet()) {
-            int had = bought(entry.getKey());
-            int paid = MonsterCoins.refund(rules, entry.getKey(), ladderBought(entry.getKey()), Math.min(entry.getValue(), had));
+            var offer = entry.getKey();
+            int count = entry.getValue();
+            int start = Math.max(0, bought(offer) - ordered(offer) - count - stored(offer));
+            int paid = MonsterCoins.paid(rules, offer, Math.addExact(start, count), count);
             milli = Math.addExact(milli, Math.multiplyExact(paid, 1000L));
         }
         for (var piece : activeGear) milli = Math.addExact(milli, Math.multiplyExact(piece.paid(), 1000L));
@@ -559,7 +653,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
             // A shared ladder is counted once, by its first member: N purchases on it cost its first N steps.
             if (!offer.permanent() || !offer.sellableTo(role) || offer != offer.ladder().getFirst()) continue;
             int steps = ladderBought(offer);
-            int paid = MonsterCoins.refund(rules, offer, steps, steps);
+            int paid = MonsterCoins.paid(rules, offer, steps, steps);
             milli = Math.addExact(milli, Math.multiplyExact((long) paid, permille));
         }
         return milli;
@@ -593,20 +687,23 @@ public record MonsterWallet(int coins, boolean roleChosen,
         if (Objects.requireNonNull(body).isEmpty()) throw new IllegalArgumentException("Empty parked body");
         return new MonsterWallet(coins, roleChosen, bought, order, Map.of(), gear, List.of(),
                 nextGearSerial, sortieDamage, body, Math.addExact(parkedGear, activeGear.size()), creeperTicket,
-                sortieInvestment, netSpent, sortieGather);
+                sortieInvestment, emeralds, sortieGather, stored);
     }
 
     /**
      * Death, disconnect, recall or an abandoned pause: the carried goods are spent, any parked body
-     * is discarded with the gear it set out with and the price ladder restarts. The
+     * is discarded with the gear it set out with and the price ladder restarts from what still waits: an offer's
+     * count becomes how many of it are left in {@code order} (unopened keys, goods only another role carries) and in
+     * the locker, so goods used up or voided no longer count toward its price or limit. Round-long upgrades stay owned. The
      * sortie's damage credit stays until the next deployment, so late buffered damage keeps its cap.
      */
     public MonsterWallet endSortie() {
-        // Goods still waiting in the camp keep their paid ladder steps for an exact refund; round-long upgrades stay owned.
         var waiting = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
-        bought.forEach((offer, count) -> { if (order.containsKey(offer) || offer.permanent()) waiting.put(offer, count); });
+        bought.forEach((offer, count) -> { if (offer.permanent()) waiting.put(offer, count); });
+        order.forEach((offer, count) -> { if (!offer.permanent()) waiting.put(offer, count); });
+        stored.forEach((offer, count) -> waiting.merge(offer, count, Integer::sum));
         return new MonsterWallet(coins, roleChosen, waiting, order, Map.of(), gear, List.of(), nextGearSerial, sortieDamage,
-                "", 0, creeperTicket, sortieInvestment, netSpent, sortieGather);
+                "", 0, creeperTicket, sortieInvestment, emeralds, sortieGather, stored);
     }
 
     /**

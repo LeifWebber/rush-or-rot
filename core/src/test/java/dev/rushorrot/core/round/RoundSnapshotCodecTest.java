@@ -147,19 +147,19 @@ class RoundSnapshotCodecTest {
         }
     }
 
-    @Test void netSpendingTheWitchsStockAndPlacedTotemsRoundTrip() {
+    @Test void emeraldsTheTradersStockAndPlacedTotemsRoundTrip() {
         var rules = RulesConfig.defaults();
-        var wallet = MonsterWallet.EMPTY.credit(80).chooseRole(rules, MonsterRole.CREEPER).unlockCreeper(35)
+        var wallet = MonsterWallet.EMPTY.credit(80).creditEmeralds(100).chooseRole().unlockCreeper(35)
                 .buy(rules, MonsterRole.CREEPER, ShopOffer.POISON, 8);
-        assertEquals(43, wallet.netSpent());
+        assertEquals(143, wallet.emeralds());
         var totems = new java.util.LinkedHashMap<UUID, LooseTotem>();
         totems.put(new UUID(1, 0), byKiller(2, 800_000));
         totems.put(new UUID(2, 0), byKiller(1, 100).attendedAt(500_000));
         var current = withStock(withTotems(totems, wallet), 3);
         var decoded = RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(current));
         assertEquals(current, decoded);
-        assertEquals(3, decoded.witchTotemStock());
-        assertEquals(43, decoded.participants().get(VICTIM).wallet().netSpent());
+        assertEquals(3, decoded.traderTotemStock());
+        assertEquals(143, decoded.participants().get(VICTIM).wallet().emeralds());
     }
 
     private static RoundSnapshot withStock(RoundSnapshot base, int stock) {
@@ -191,37 +191,26 @@ class RoundSnapshotCodecTest {
     static final int OPTIONAL_PARTS = 8;
     static final int AFTER_THREAT = 7, AFTER_HUNT_LOCKS = 6, AFTER_WITCH = 5, AFTER_SORTIE = 4;
 
-    @Test void bankedSpendingRoundTripsAndAnEmptyWitchRecordIsRejected() {
-        var guide = Participant.of(KILLER, "Killer", d -> {
+    @Test void aSeenGuideRoundTripsAndAnEmptyWitchRecordIsRejected() {
+        var guide = Participant.of(VICTIM, "Victim", d -> {
             d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
             d.lifeSequence = 2;
-        })
-                .withWitch(WitchRecord.NONE.withGuideSeen().withSpent(180));
-        var bare = Participant.of(VICTIM, "Victim", d -> {
-            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
-            d.lifeSequence = 2;
-        })
-                .withWitch(WitchRecord.NONE.withSpent(40));
+        }).withWitch(WitchRecord.NONE.withGuideSeen());
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
-                900_000, 0, Map.of(KILLER, guide, VICTIM, bare), false, false, null);
+                900_000, 0, Map.of(VICTIM, guide), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         var decoded = RoundSnapshotCodec.decode(bytes);
         assertEquals(snapshot, decoded);
-        assertEquals(180, decoded.participants().get(KILLER).witch().spent());
-        assertEquals(40, decoded.participants().get(VICTIM).witch().spent(), "Spending alone is remembered");
+        assertTrue(decoded.participants().get(VICTIM).witch().guideSeen(), "The seen guide alone is remembered");
 
-        // A witch record whose spending alone is left: nothing but its spending, last in the record.
-        var alone = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
-                900_000, 0, Map.of(VICTIM, bare), false, false, null);
-        byte[] one = RoundSnapshotCodec.encode(alone);
-        int spentAt = one.length - roundTail(alone) - AFTER_WITCH - 4;
-        assertEquals(40, ByteBuffer.wrap(one).getInt(spentAt));
-        for (int spent : new int[] {0, -1}) {
-            byte[] corrupt = one.clone();
-            ByteBuffer.wrap(corrupt).putInt(spentAt, spent);
-            assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt),
-                    spent == 0 ? "A witch record flagged present that holds nothing is corrupt" : "Negative spending");
-        }
+        // The record is the seen flag, the supply life, the landed flag and an empty supply count, last in the
+        // participant: clearing the flag leaves a record flagged present that holds nothing.
+        int seenAt = bytes.length - roundTail(snapshot) - AFTER_WITCH - (1 + 4 + 1 + 4);
+        assertEquals(1, bytes[seenAt]);
+        byte[] corrupt = bytes.clone();
+        corrupt[seenAt] = 0;
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt),
+                "A witch record flagged present that holds nothing is corrupt");
     }
 
     /** A gear piece's state byte, read from {@code in} and rewritten to {@code out}. */
@@ -242,14 +231,15 @@ class RoundSnapshotCodecTest {
             copyText(in, out); // The monster role.
             copy(in, out, 8 + 4);
             copy(in, out, 4 + 1 + 4);
-            for (int map = 0; map < 3; map++) for (int n = copyInt(in, out); n > 0; n--) { copyText(in, out); copy(in, out, 4); }
+            // Bought, order, active and stored goods.
+            for (int map = 0; map < 4; map++) for (int n = copyInt(in, out); n > 0; n--) { copyText(in, out); copy(in, out, 4); }
             for (int list = 0; list < 2; list++) for (int n = copyInt(in, out); n > 0; n--) {
                 copy(in, out, 4); copyText(in, out); copy(in, out, 4); copyText(in, out); copy(in, out, 4);
                 gearState.rewrite(in, out);
             }
             for (int n = copyInt(in, out); n > 0; n--) copy(in, out, 16 + 8 + 8 + 4); // Damage credits.
             copyText(in, out); // The parked body.
-            copy(in, out, 1 + 8 + 4 + 4); // Ticket, investment, net spending, parked gear.
+            copy(in, out, 1 + 8 + 4 + 4); // Ticket, investment, emeralds, parked gear.
             for (int n = copyInt(in, out); n > 0; n--) copy(in, out, 16 + 8 + 8 + 4); // Gathered hits.
             copy(in, out, 8); // The life's human time.
             for (int part = 0; part < OPTIONAL_PARTS; part++) {
@@ -296,6 +286,20 @@ class RoundSnapshotCodecTest {
             out.write(++count[0] == 3 ? 0 : state); // 0 is the stored code of WORN.
         })));
         assertInstanceOf(java.io.IOException.class, error.getCause());
+    }
+
+    @Test void goodsInTheLockerRoundTripApartFromTheBackpack() {
+        var stored = Map.of(ShopOffer.ADULT_EGG, 2, ShopOffer.TRIAL_KEY, 3);
+        var wallet = new MonsterWallet(15, true, Map.of(ShopOffer.ADULT_EGG, 3, ShopOffer.TRIAL_KEY, 3),
+                Map.of(ShopOffer.ADULT_EGG, 1), Map.of(), List.of(piece(0, MonsterWallet.GearSlot.HEAD,
+                MonsterWallet.GearState.STORED)), List.of(), 1, Map.of(), "", 0, CreeperTicket.NONE, 0, 4, Map.of(), stored);
+        var snapshot = withTotems(Map.of(), wallet);
+        byte[] bytes = RoundSnapshotCodec.encode(snapshot);
+        assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
+        assertArrayEquals(bytes, rewriteWallets(bytes, KEEP), "The rewrite walks the stored goods too");
+        var decoded = RoundSnapshotCodec.decode(bytes).participants().get(VICTIM).wallet();
+        assertEquals(stored, decoded.stored());
+        assertEquals(1, decoded.ordered(ShopOffer.ADULT_EGG));
     }
 
     @Test void theGearAParkedBodySetOutWithRoundTrips() {
@@ -445,8 +449,8 @@ class RoundSnapshotCodecTest {
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
         assertEquals(record, RoundSnapshotCodec.decode(bytes).participants().get(KILLER).witch());
-        // The record ends with the supply count, the supplies and the spending.
-        int countAt = bytes.length - roundTail(snapshot) - AFTER_WITCH - 4
+        // The record ends with the supply count and the supplies.
+        int countAt = bytes.length - roundTail(snapshot) - AFTER_WITCH
                 - ((4 + "bonusChest".length() + 4) + (4 + "bread".length() + 4)) - 4;
         assertEquals(2, ByteBuffer.wrap(bytes).getInt(countAt));
         for (int count : new int[] {-1, ShopOffer.values().length + 1}) {
@@ -580,7 +584,7 @@ class RoundSnapshotCodecTest {
     @Test void aParticipantWithEveryPartSetRoundTrips() {
         var rules = RulesConfig.defaults();
         UUID quarry = new UUID(0, 7), ready = new UUID(0, 8);
-        var wallet = MonsterWallet.EMPTY.credit(80).chooseRole(rules, MonsterRole.ZOMBIE);
+        var wallet = MonsterWallet.EMPTY.credit(80).chooseRole();
         var hunter = Participant.of(VICTIM, "猎手", d -> {
             d.role = ParticipantRole.MONSTER_DEPLOYED; d.online = true; d.humanNanos = 50_000;
             d.joinedAtChallengeNanos = 1_000; d.lifeSequence = 3; d.revivalCharges = 2;
@@ -588,7 +592,7 @@ class RoundSnapshotCodecTest {
             d.lifeHumanNanos = 20_000;
             d.threat = new HumanThreat(3, 1, 3, java.util.Set.of("minecraft:story/mine_diamond"), 4);
             d.huntLocks = Map.of(quarry, 45_000L, KILLER, 5_000L);
-            d.witch = WitchRecord.NONE.withGuideSeen().supplied(3, Map.of(ShopOffer.BREAD, 2)).withLanded().withSpent(30);
+            d.witch = WitchRecord.NONE.withGuideSeen().supplied(3, Map.of(ShopOffer.BREAD, 2)).withLanded();
             d.sortie = Sortie.onto(quarry); d.shelterWaived = true;
             d.trophies = new Trophies(List.of(new Trophy(new UUID(5, 1), quarry, "Quarry", 3, "nether", 400, "墓志铭", "skin")), 2, List.of(new Trophy(new UUID(5, 2), KILLER, "Camper", 1, "end", 300, "e", "skin")));
             d.skin = new PlayerSkin("dmFsdWU=", "c2lnbmF0dXJl"); d.monsterKills = new MonsterKills(2, 800);

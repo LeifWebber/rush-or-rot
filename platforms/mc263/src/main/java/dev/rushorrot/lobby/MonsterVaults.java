@@ -76,6 +76,10 @@ public final class MonsterVaults {
             dev.rushorrot.notice.Notices.hint(player, dev.rushorrot.monster.MonsterForm.labels(MonsterRole::handed, "和") + "才能开启宝库");
             fail(player, pos); return;
         }
+        // The projection shows no key the locker keeps, so a monster holding none is told where they are.
+        if (p.wallet().ordered(key) == 0 && p.wallet().stored(key) > 0) {
+            dev.rushorrot.notice.Notices.hint(player, dev.rushorrot.notice.Replies.KEYS_STORED); fail(player, pos); return;
+        }
         if (!CampKit.holdsKey(player, key)) {
             dev.rushorrot.notice.Notices.hint(player, "需要手持 " + dev.rushorrot.notice.Notices.key(key.title()) + " · 可向女巫购买"); fail(player, pos); return;
         }

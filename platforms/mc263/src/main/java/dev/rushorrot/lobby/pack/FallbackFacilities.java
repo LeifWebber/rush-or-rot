@@ -23,6 +23,7 @@ import net.minecraft.world.level.block.state.properties.RotationSegment;
  * Stand-ins for required functions a pack lacks (design 10.4), placed in a lobby that is still being installed: the
  * dimension is not the protected lobby yet, so blocks are written directly. Clicks get a lectern, paging a written oak
  * sign, roles and the merchant only a model point, vaults a vault block, all beside the first central landing; the
+ * trader a model point beside the first altar landing (design 流浪商人与绿宝石 6, {@link FallbackSites#trader}); the
  * locker gets an ender chest beside the vaults, one wherever they stand apart (design 寄存柜 6, {@link FallbackSites#lockers}).
  */
 public final class FallbackFacilities {
@@ -35,8 +36,8 @@ public final class FallbackFacilities {
     private FallbackFacilities() {}
 
     /**
-     * Places a stand-in for each of {@code missing}, in order, the locker last: its ender chests go beside the vaults,
-     * stand-ins among them. Throws when one finds no room.
+     * Places a stand-in for each of {@code missing}, in order, then the trader beside the altar landing, the locker
+     * last: its ender chests go beside the vaults, stand-ins among them. Throws when one finds no room.
      */
     public static Placed place(ServerLevel level, LobbyPlan plan, List<LobbyFunction> missing) {
         if (missing.isEmpty()) return Placed.NONE;
@@ -47,7 +48,7 @@ public final class FallbackFacilities {
         var triggers = new ArrayList<Trigger>();
         var models = new ArrayList<Model>();
         for (var f : missing) {
-            if (f.fallback() == Fallback.ENDER_CHEST) continue;
+            if (f.fallback() == Fallback.ENDER_CHEST || f.fallback() == Fallback.ALTAR_MODEL) continue;
             var cell = FallbackSites.find(plan, center, taken, c -> free(level, c))
                     .orElseThrow(() -> new IllegalStateException("中央落点旁找不到放【" + f.displayName() + "】临时设施的空地"));
             taken.add(cell);
@@ -70,8 +71,16 @@ public final class FallbackFacilities {
                     triggers.add(new Trigger(f, cell, "minecraft:vault", anchor));
                 }
                 case MODEL -> models.add(new Model(f, new Point(cell.x() + .5, cell.y(), cell.z() + .5, yaw)));
-                case ENDER_CHEST, NONE -> throw new IllegalArgumentException("【" + f.displayName() + "】没有中央落点旁的临时设施");
+                case ENDER_CHEST, ALTAR_MODEL, NONE -> throw new IllegalArgumentException("【" + f.displayName() + "】没有中央落点旁的临时设施");
             }
+        }
+        for (var f : missing) {
+            if (f.fallback() != Fallback.ALTAR_MODEL) continue;
+            var site = FallbackSites.trader(plan.withAdditions(triggers, models), center, taken, c -> free(level, c))
+                    .orElseThrow(() -> new IllegalStateException("祭坛落点和中央落点旁都找不到放【" + f.displayName() + "】临时设施的空地"));
+            var cell = site.cell();
+            taken.add(cell);
+            models.add(new Model(f, new Point(cell.x() + .5, cell.y(), cell.z() + .5, site.yaw())));
         }
         for (var f : missing) {
             if (f.fallback() != Fallback.ENDER_CHEST) continue;
@@ -88,14 +97,27 @@ public final class FallbackFacilities {
         return new Placed(triggers, models, missing);
     }
 
-    /** What the operators are told was added, and where: the locker beside the vaults, the rest beside the central landing. */
+    /**
+     * What the operators are told was added, and where: the locker beside the vaults, the trader beside the altar, the
+     * rest beside the central landing.
+     */
     public static String notice(Placed placed) {
         var names = String.join("、", placed.functions().stream().map(LobbyFunction::displayName).toList());
-        boolean locker = placed.functions().stream().anyMatch(f -> f.fallback() == Fallback.ENDER_CHEST);
-        boolean others = placed.functions().stream().anyMatch(f -> f.fallback() != Fallback.ENDER_CHEST);
-        var where = !locker ? "已在中央落点旁放置临时设施" : !others ? "已在宝库旁放置临时设施"
-                : "已放置临时设施：" + LobbyFunction.LOCKER.displayName() + "在宝库旁，其余在中央落点旁";
-        return "大厅包缺少：" + names + "，" + where;
+        var places = placed.functions().stream().map(FallbackFacilities::beside).distinct().toList();
+        if (places.size() == 1) return "大厅包缺少：" + names + "，已在" + places.getFirst() + "放置临时设施";
+        var where = new ArrayList<>(placed.functions().stream().filter(f -> !beside(f).equals(BESIDE_CENTRAL))
+                .map(f -> f.displayName() + "在" + beside(f)).distinct().toList());
+        if (places.contains(BESIDE_CENTRAL)) where.add("其余在" + BESIDE_CENTRAL);
+        return "大厅包缺少：" + names + "，已放置临时设施：" + String.join("，", where);
+    }
+    private static final String BESIDE_CENTRAL = "中央落点旁";
+    /** Where {@code f}'s stand-in goes, as the notice says it. */
+    private static String beside(LobbyFunction f) {
+        return switch (f.fallback()) {
+            case ENDER_CHEST -> "宝库旁";
+            case ALTAR_MODEL -> "复生祭坛旁";
+            default -> BESIDE_CENTRAL;
+        };
     }
 
     /** The stand-in's own block and the one above are air, and it rests on a full block. */

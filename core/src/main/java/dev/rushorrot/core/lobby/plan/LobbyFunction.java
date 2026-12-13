@@ -34,12 +34,19 @@ public enum LobbyFunction {
     ROLE_SKELETON("role_skeleton", "骷髅展位", MonsterRole.SKELETON),
     ROLE_CREEPER("role_creeper", "苦力怕展位", MonsterRole.CREEPER),
     MERCHANT("merchant", "女巫商人", Set.of(MODEL, CLICK), 1, Integer.MAX_VALUE, true, Fallback.MODEL, null),
+    /**
+     * Where a monster trades emeralds for its revival totem and supplies (design 流浪商人与绿宝石 6). Belongs beside the
+     * altar rather than in the courtyard: kept within {@link LobbyPlanValidator#TRADER_REACH} of every altar, else a
+     * reminder; a pack without one gets a stand-in beside the altar landing ({@link FallbackSites#trader}).
+     */
+    TRADER("trader", "流浪商人", Set.of(MODEL, CLICK), 1, Integer.MAX_VALUE, true, Fallback.ALTAR_MODEL, null),
     VAULT("vault", "试炼宝库", Set.of(BLOCK), 1, Integer.MAX_VALUE, true, Fallback.VAULT,
             new BlockRequirement("minecraft:vault", Map.of("ominous", "false"))),
     OMINOUS_VAULT("ominous_vault", "不祥宝库", Set.of(BLOCK), 1, Integer.MAX_VALUE, true, Fallback.VAULT,
             new BlockRequirement("minecraft:vault", Map.of("ominous", "true"))),
     /**
-     * Where a monster stores the vault gear it does not want to take on its next sortie (design 寄存柜). Kept within
+     * Where a monster stores the vault gear, sortie goods and keys it does not want to take on its next sortie (design
+     * 寄存柜, 流浪商人与绿宝石 5). Kept within
      * {@link LobbyPlanValidator#LOCKER_REACH} of every vault, else a reminder.
      */
     LOCKER("locker", "寄存柜", Set.of(BLOCK), 1, Integer.MAX_VALUE, true, Fallback.ENDER_CHEST,

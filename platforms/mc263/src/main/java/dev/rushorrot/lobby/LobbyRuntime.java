@@ -237,7 +237,7 @@ public final class LobbyRuntime {
         });
         CampTransfers.configure(server, camp);
         CampKit.configure(server, camp);
-        MonsterShop.configure(server, camp);
+        CampTrades.configure(server, camp);
         MonsterVaults.configure(server, camp);
         MonsterLocker.configure(server, camp);
         MonsterCombatRuntime.configure(server, new MonsterCombatRuntime.Access() {
@@ -251,7 +251,7 @@ public final class LobbyRuntime {
         dev.rushorrot.revival.TotemDrops.unconfigure(server); dev.rushorrot.revival.TotemSave.unconfigure(server);
         dev.rushorrot.revival.TotemTab.unconfigure(server); dev.rushorrot.locator.TotemWaypoints.unconfigure(server);
         CampArrivals.unconfigure(server); CampTransfers.unconfigure(server);
-        CampKit.unconfigure(server); MonsterShop.unconfigure(server); MonsterVaults.unconfigure(server); MonsterLocker.unconfigure(server);
+        CampKit.unconfigure(server); CampTrades.unconfigure(server); MonsterVaults.unconfigure(server); MonsterLocker.unconfigure(server);
         MonsterRoundRuntime.unconfigure(server); MonsterCombatRuntime.unconfigure(server);
     }
     public static void prepareStop(MinecraftServer server) {
@@ -1062,7 +1062,7 @@ public final class LobbyRuntime {
             case ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX -> LobbyContext.HISTORY;
             case VAULT, OMINOUS_VAULT, LOCKER -> LobbyContext.DISPLAY;
             // The courtyard facilities explain their own refusal when used, so their click always gets through.
-            case PAGE_PREV, PAGE_NEXT, MERCHANT -> LobbyContext.RULES;
+            case PAGE_PREV, PAGE_NEXT, MERCHANT, TRADER -> LobbyContext.RULES;
             // Every role booth, whichever role it picks.
             default -> {
                 if (function.monsterRole().isEmpty()) throw new IllegalArgumentException("Not a clickable lobby function: " + function.id());
@@ -1092,7 +1092,7 @@ public final class LobbyRuntime {
             case ARCHIVE_INDEX -> LobbyInteractions.get(player.level().getServer()).ifPresent(router -> router.archive().openIndex(player));
             case VAULT, OMINOUS_VAULT -> MonsterVaults.use(player, function == LobbyFunction.OMINOUS_VAULT
                     ? ShopOffer.OMINOUS_KEY : ShopOffer.TRIAL_KEY, java.util.Objects.requireNonNull(clicked, "vault position"));
-            case PAGE_PREV, PAGE_NEXT, MERCHANT -> courtyard(player, function, priced ? Entry.PRICED : Entry.UNPRICED, null);
+            case PAGE_PREV, PAGE_NEXT, MERCHANT, TRADER -> courtyard(player, function, priced ? Entry.PRICED : Entry.UNPRICED, null);
             // Never the player's real ender chest: the router consumed the click before vanilla saw it.
             case LOCKER -> MonsterLocker.use(player, java.util.Objects.requireNonNull(clicked, "locker position"));
             // Every role booth, whichever role it picks.
@@ -1119,6 +1119,7 @@ public final class LobbyRuntime {
             Notices.refuse(player, "庭院只在极限挑战或救场期间开放"); return;
         }
         if (function == LobbyFunction.MERCHANT) { MonsterShop.open(player); return; }
+        if (function == LobbyFunction.TRADER) { TraderShop.open(player); return; }
         if (function == LobbyFunction.PAGE_PREV || function == LobbyFunction.PAGE_NEXT) {
             var projections = LobbyInteractions.get(player.level().getServer()).orElseThrow().projections();
             projections.turn(player, function == LobbyFunction.PAGE_NEXT ? 1 : -1);
@@ -1159,7 +1160,10 @@ public final class LobbyRuntime {
                 if (!current(player, b)) return;
                 var after = b.session.snapshot().filter(round -> round.roundId().equals(r.roundId()))
                         .map(round -> round.participants().get(p.id())).orElse(p);
-                if (reply.success()) Notices.hint(player, "苦力怕已带电 · 爆炸威力翻倍");
+                if (reply.success()) {
+                    Notices.hint(player, "苦力怕已带电 · 爆炸威力翻倍");
+                    Notices.hintNext(player, MonsterShop.gifted(price));
+                }
                 else Replies.refuse(player, reply, "现在不能引雷", chargePrice(price, after));
             });
             return;
@@ -1201,10 +1205,11 @@ public final class LobbyRuntime {
             var after = b.session.snapshot().filter(round -> round.roundId().equals(r.roundId()))
                     .map(round -> round.participants().get(p.id())).orElse(p);
             if (reply.success()) {
-                if (unlocking && after.wallet().sortieUnlocked(role))
+                if (unlocking && after.wallet().sortieUnlocked(role)) {
                     Notices.hint(player, kindName(role) + "已解锁 · 右键" + (role.minQuarryStars() > 0
                             ? Replies.stars(role.minQuarryStars()) + "以上的人类出击" : "目标模型追猎"));
-                else sound(player, true);
+                    if (price > 0) Notices.hintNext(player, MonsterShop.gifted(price));
+                } else sound(player, true);
             } else if (unlocking) Replies.refuse(player, reply, "现在不能选择角色", creeperPrice(price, after));
             else Replies.refuse(player, reply, "现在不能选择角色");
         });

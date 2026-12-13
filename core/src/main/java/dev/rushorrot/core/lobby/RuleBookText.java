@@ -4,6 +4,7 @@ import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.hunt.BellAlarm;
 import dev.rushorrot.core.hunt.LateShelter;
 import dev.rushorrot.core.lobby.plan.Stay;
+import dev.rushorrot.core.round.Emeralds;
 import dev.rushorrot.core.round.HuntPressure;
 import dev.rushorrot.core.round.MonsterCoins;
 import dev.rushorrot.core.round.MonsterWorth;
@@ -63,12 +64,14 @@ public final class RuleBookText {
         pages.add("挖掘\n\n僵尸和骷髅按住左键挖掘，一次挖开 1×2，跟人类空手挖一样快，拿着什么都一样；石头、泥土、下界岩这类天然方块最长 "
                 + decimalSeconds(RoundEngine.digMillis(rules)) + " 秒。不掉落。门、装着东西的方块、矿石和黑曜石这类太硬的方块挖不动。苦力怕挖不动，但爆炸能炸开方块。");
         pages.add("破壁出击\n\n找不到能走到人类身边的落点时，怪物会出现在墙后、屋顶上，或者藏进旁边的石头里，挖开一格就到人类身边。");
-        pages.add("怪物币\n\n伤害人类、被人类击杀都能获得怪物币；击杀人类，或逼他用掉图腾，还有一笔赏金，星级越高越多。\n\n"
+        pages.add("怪物币\n\n伤害人类、被人类击杀都能获得怪物币。\n\n"
                 + "怪物币可以在女巫处购买出击增强。药水出击时自己喝，药水盲盒喝下才揭晓；亡灵喝伤害药水会回血。"
-                + "试炼钥匙可以在宝库开出一次性装备。拿到复生图腾后，女巫改卖复生补给。");
+                + "试炼钥匙可以在宝库开出一次性装备。花掉的怪物币，女巫会等额回赠绿宝石。");
+        pages.add("绿宝石\n\n人类阵亡回到营地时，按死前的悬赏星级得到一笔绿宝石；在女巫处每花 1 枚怪物币，再得 1 颗。\n\n"
+                + "绿宝石只在流浪商人处用：换复生图腾、买复生补给。不能丢弃或转赠，复生时清空。");
         pages.add("悬赏\n\n速通推进得越远，悬赏星级越高；击杀怪物玩家加一点，击杀其他人类按对方星级加分；每条命重新计算。\n"
                 + "星级越高，能同时追他的怪物越多，怪物出击带得越好、骷髅备箭攒得越多越快，打他也越赚：★★★★★ 是 ★☆☆☆☆ 的 " + multiplier(rules)
-                + " 倍；阵亡时，女巫给的启动资金也越多。头戴不祥旗帜的是头号悬赏。");
+                + " 倍；阵亡时拿到的启动资金和绿宝石也越多。头戴不祥旗帜的是头号悬赏。");
         pages.add("身价\n\n出击时的经验等级就是身价：从 " + rules.intValue(MonsterWorth.BASE_LEVEL)
                 + " 级起，出击带上的怪物币开销和伤害人类都会让它上涨，最高 " + rules.intValue(MonsterWorth.MAX_LEVEL) + " 级。\n\n"
                 + "被玩家击杀时掉出经验和铁锭；满 " + rules.intValue(MonsterWorth.BOOK_MIN_LEVEL)
@@ -78,19 +81,19 @@ public final class RuleBookText {
                 + "没有被人击杀或逼出时，掉落会公布坐标。图腾不能丢弃，阵亡时自己的图腾不会掉落。");
         pages.add("复生\n\n把复生图腾拿在手上阵亡时原地复生，消耗 1 个。\n\n"
                 + "没拿在手上就阵亡，可" + altar.within("营地祭坛", "4 秒") + "复生，"
-                + "可先用怪物币在女巫处买复生补给。"
+                + "可先用绿宝石在流浪商人处买复生补给。"
                 + "落地获得图腾之力庇护：生命恢复 II、伤害吸收 IV、抗火，持续 "
                 + seconds(dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS) + " 秒。");
         pages.add("图腾去向与幸运\n\n定位栏上的金色蝴蝶结是地上的图腾，其他蝴蝶结是带着图腾的人类。\n\n"
                 + "人类带着图腾时获得幸运，击杀掉落如同抢夺。"
                 + "\n\n地上的图腾 " + minutesOrSeconds(
-                dev.rushorrot.core.round.TotemExpiry.expireNanos(rules)) + "没人捡就回到营地，附近有人时多等一会儿。累计消费满 "
-                + dev.rushorrot.core.round.TotemTrade.SPENT_THRESHOLD + " 币的怪物可以找女巫换。");
+                dev.rushorrot.core.round.TotemExpiry.expireNanos(rules)) + "没人捡就回到营地，附近有人时多等一会儿。身上绿宝石满 "
+                + Emeralds.totemThreshold(rules) + " 颗的怪物可找流浪商人换。");
         pages.add("受害者头颅\n\n怪物猎杀人类会得到他的头颅，刻着他的死因，复生时自动带走。在营地丢出，可以送给其他怪物。\n\n"
                 + "人类戴上玩家头颅，别人的定位栏上就看不到他。");
         pages.add("救场\n\n所有人类阵亡后进入 " + seconds(RoundEngine.rescueMillis(rules))
                 + " 秒救场：有图腾的怪物可以复生"
-                + "（女巫有货时也能找她换）"
+                + "（流浪商人有货时也能找他换）"
                 + "，出击中的怪物可以去捡地上的图腾，也可以从集结区加入。");
         pages.add("结局\n\n通关后所有人到末地为胜者庆祝，最长 " + seconds(rules.successCelebrationMillis())
                 + " 秒，胜者跳进末地传送门即结束。\n\n历届战绩在战绩台查看。");

@@ -184,15 +184,16 @@ class HuntLockTest {
         assertEquals(Refusal.HUNT_FULL, full.refusal());
     }
 
-    @Test void aHumansHeadPaysItsStarsToTheMonsterThatTookIt() {
-        for (var entry : Map.of(HumanThreat.NONE, 16, NETHER, 64).entrySet()) {
-            var engine = deployed(entry.getKey(), HumanThreat.NONE);
+    @Test void aHumansHeadPaysNoCoinsOnlyItsTotem() {
+        for (var threat : List.of(HumanThreat.NONE, NETHER)) {
+            var engine = deployed(threat, HumanThreat.NONE);
+            int coins = engine.committed().participants().get(monster).wallet().coins();
             var claw = new CombatOrigin(round, UUID.randomUUID(), new CombatActor(monster, ParticipantRole.MONSTER_DEPLOYED, 1, 3),
                     AttackKind.MELEE, Optional.empty(), List.of());
             accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
                     List.of(new RoundDeath(quarry, 1, 0, Optional.empty(), Optional.of(claw), false)), null));
             var p = engine.committed().participants().get(monster);
-            assertEquals(entry.getValue(), p.wallet().coins());
+            assertEquals(coins, p.wallet().coins(), "No head bounty, whatever the stars");
             assertEquals(1, p.revivalCharges(), "The kill still pays its totem");
         }
     }

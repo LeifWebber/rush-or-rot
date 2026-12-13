@@ -73,11 +73,11 @@ public abstract class PlayerIsolationNetworkMixin {
                 && (PlayerProfiles.sealed(player) || CombatRuntime.competitionFrozen(player.level()))) ci.cancel();
     }
 
-    // A camp monster's isolated body may still pick an offer in the witch's guarded menu.
+    // A camp monster's isolated body may still pick an offer in a camp merchant's guarded menu.
     @Inject(method = "handleSelectTrade", at = @At("HEAD"), cancellable = true)
     private void ror$holdTrade(CallbackInfo ci) {
         if (player.level().getServer().isSameThread() && PlayerProfiles.sealed(player)
-                && !dev.rushorrot.lobby.MonsterShop.isShop(player)) ci.cancel();
+                && !dev.rushorrot.lobby.CampTrades.isOpen(player)) ci.cancel();
     }
 
     // A camp/excluded observer only ever rides a camera; its clicks and menu heads choose the next camera.

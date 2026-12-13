@@ -3,9 +3,11 @@ package dev.rushorrot.lobby;
 import dev.rushorrot.core.round.MonsterWallet;
 import dev.rushorrot.core.round.MonsterWallet.GearMove;
 import dev.rushorrot.core.round.MonsterWallet.GearPiece;
+import dev.rushorrot.core.round.MonsterWallet.GoodsMove;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.Refusal;
 import dev.rushorrot.core.round.RoundSnapshot;
+import dev.rushorrot.core.round.ShopOffer;
 import dev.rushorrot.notice.Notices;
 import dev.rushorrot.notice.Replies;
 import dev.rushorrot.world.LobbyWorld;
@@ -30,11 +32,13 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The camp's locker (design 寄存柜): an ender chest that opens a native six-row chest of the clicking monster's own
- * stored vault gear. Neither side of the screen holds anything real: the chest shows the wallet's stored pieces and the
- * backpack its other ones ({@link CampKit}), both converging to the record. A piece the player drags or shift-clicks
- * across is committed as a store or a retrieval one at a time ({@link #holds}), and only then do both sides converge
- * again; a refused move is undone. The player's real ender chest inventory is never opened, read or written.
+ * The camp's locker (design 寄存柜, 流浪商人与绿宝石 5): an ender chest that opens a native six-row chest of the clicking
+ * monster's own stored vault gear, sortie goods and keys. Neither side of the screen holds anything real: the chest shows
+ * the wallet's stored pieces and goods and the backpack the rest ({@link CampKit}), both converging to the record. What
+ * the player drags or shift-clicks across is committed as a store or a retrieval one move at a time ({@link #holds}),
+ * and only then do both sides converge again; a refused move is undone. A vault piece moves by its key; goods move by
+ * how many items of a kind changed sides ({@link LockerStacks}). The player's real ender chest inventory is never
+ * opened, read or written.
  */
 public final class MonsterLocker {
     private static final Map<MinecraftServer, MonsterLocker> INSTANCES = new IdentityHashMap<>();
@@ -42,21 +46,21 @@ public final class MonsterLocker {
     private static final double REACH = 8;
     private static final int SLOTS = MonsterWallet.LOCKER_SLOTS;
     static final String ONLY_MONSTERS = "寄存柜只对营地里待命的怪物开放";
-    static final String ONLY_GEAR = "寄存柜只收宝库开出的装备";
+    static final String ONLY_STORABLE = "寄存柜只收宝库装备、出击物资和钥匙";
     static final String FULL = "寄存柜满了";
     static final String BACKPACK_FULL = "背包满了";
     static final String CARRIED_FULL = "随身的宝库装备已满 " + MonsterWallet.MAX_CARRIED_GEAR + " 件";
 
     private final CampAccess access;
     /** Players whose move between the locker and the body is being committed. */
-    private final Set<UUID> committing = new HashSet<>();
+    /** The move each player has committing now: asked of the session, not yet in the record. */
+    private final Map<UUID, Move> committing = new HashMap<>();
     /**
      * The moves a player made in a locker closed before they were committed, retrievals first: still committed one at
      * a time, so closing the screen never quietly undoes a store. Dropped when the player leaves the camp's projection.
      */
-    private final Map<UUID, ArrayDeque<Queued>> queued = new HashMap<>();
+    private final Map<UUID, ArrayDeque<Move>> queued = new HashMap<>();
 
-    private record Queued(int serial, GearMove move) {}
     /** How many players each locker shows open, as its lid was last told. */
     private final Map<Lid, Integer> lids = new HashMap<>();
 
@@ -87,7 +91,7 @@ public final class MonsterLocker {
         var at = pos.immutable();
         player.openMenu(new SimpleMenuProvider((id, inventory, ignored) -> new Menu(id, inventory, level, at), Component.literal("寄存柜")));
         if (!(player.containerMenu instanceof Menu menu)) return;
-        menu.converge(CampKit.stored(player, p));
+        menu.converge(CampKit.stored(player, r.rules(), p));
         self.lid(level, at);
     }
 
@@ -128,16 +132,36 @@ public final class MonsterLocker {
         level.blockEvent(pos, Blocks.ENDER_CHEST, 1, viewers);
     }
 
-    /** The next move the open locker asks for; null when the locker and the body agree with the record. */
-    private record Move(GearPiece piece, GearMove move, boolean roomless) {}
+    /**
+     * One move the open locker asks for. {@code roomless}: taken out onto the cursor with no room left in the backpack,
+     * so it waits there unrecorded.
+     */
+    private sealed interface Move {
+        boolean store();
+        boolean roomless();
+    }
 
-    private static Move plan(ServerPlayer player, Participant p, Menu menu) {
-        var moves = moves(player, p, menu);
+    private record GearShift(GearPiece piece, GearMove move, boolean roomless) implements Move {
+        public boolean store() { return move == GearMove.STORE; }
+    }
+
+    /** {@code count} of {@code offer} moved; or, with a {@code refusal}, items that are no whole number of pieces. */
+    private record GoodsShift(ShopOffer offer, int count, GoodsMove move, boolean roomless, String refusal) implements Move {
+        public boolean store() { return move == GoodsMove.STORE; }
+    }
+
+    /** The next move the open locker asks for; null when the locker and the body agree with the record. */
+    private static Move plan(ServerPlayer player, RoundSnapshot r, Participant p, Menu menu) {
+        var moves = moves(player, r, p, p.wallet(), menu);
         return moves.isEmpty() ? null : moves.getFirst();
     }
 
-    /** Every move the open locker asks for, retrievals first, each by the order of the pieces' serials. */
-    private static List<Move> moves(ServerPlayer player, Participant p, Menu menu) {
+    /**
+     * Every move the open locker asks for beyond {@code wallet}, retrievals first: the vault pieces by the order of their
+     * serials, then the goods by the order of the shelf. {@code wallet} is {@code p}'s record, or what it becomes once a
+     * move still committing lands ({@link #landed}).
+     */
+    private static List<Move> moves(ServerPlayer player, RoundSnapshot r, Participant p, MonsterWallet wallet, Menu menu) {
         var inLocker = new HashSet<String>();
         for (int i = 0; i < SLOTS; i++) inLocker.add(CampKit.gearKey(menu.locker.getItem(i)));
         var held = new HashSet<String>();
@@ -147,7 +171,7 @@ public final class MonsterLocker {
         held.add(carried);
         var retrievals = new ArrayList<Move>();
         var stores = new ArrayList<Move>();
-        var gear = new ArrayList<>(p.wallet().gear());
+        var gear = new ArrayList<>(wallet.gear());
         gear.sort(Comparator.comparingInt(GearPiece::serial));
         for (var piece : gear) {
             String key = CampKit.gearKey(piece.serial());
@@ -157,13 +181,68 @@ public final class MonsterLocker {
             if (mine && piece.stored()) {
                 boolean onCursorOnly = key.equals(carried);
                 for (int i = 0; i < inventory.getContainerSize() && onCursorOnly; i++) if (key.equals(CampKit.gearKey(inventory.getItem(i)))) onCursorOnly = false;
-                retrievals.add(new Move(piece, GearMove.RETRIEVE, onCursorOnly && CampKit.backpackRoom(player) == 0));
+                retrievals.add(new GearShift(piece, GearMove.RETRIEVE, onCursorOnly && CampKit.backpackRoom(player) == 0));
             }
-            if (locked && !piece.stored()) stores.add(new Move(piece, GearMove.STORE, false));
+            if (locked && !piece.stored()) stores.add(new GearShift(piece, GearMove.STORE, false));
         }
+        goodsMoves(player, r, p, wallet, menu, retrievals, stores);
         // Retrievals first, so swapping a piece into a full locker frees its slot before the other one takes it.
         retrievals.addAll(stores);
         return retrievals;
+    }
+
+    /**
+     * The goods moves: for each kind, how many items the locker holds beyond or short of what the record shows there.
+     * Counted only where the items add up to what the record shows in both places, so nothing that merely has not
+     * converged yet (a bottle standing for more after a move) is taken for a move.
+     */
+    private static void goodsMoves(ServerPlayer player, RoundSnapshot r, Participant p, MonsterWallet wallet, Menu menu,
+                                   List<Move> retrievals, List<Move> stores) {
+        var inLocker = new HashMap<ShopOffer, Integer>();
+        for (int i = 0; i < SLOTS; i++) countGoods(inLocker, menu.locker.getItem(i));
+        var inBackpack = new HashMap<ShopOffer, Integer>();
+        var inventory = player.getInventory();
+        for (int i = 0; i < inventory.getContainerSize(); i++) countGoods(inBackpack, inventory.getItem(i));
+        var onCursor = new HashMap<ShopOffer, Integer>();
+        countGoods(onCursor, menu.getCarried());
+        for (var offer : ShopOffer.values()) {
+            if (!offer.storable()) continue;
+            int stored = wallet.stored(offer), ordered = wallet.ordered(offer);
+            int locker = inLocker.getOrDefault(offer, 0), backpack = inBackpack.getOrDefault(offer, 0);
+            int cursor = onCursor.getOrDefault(offer, 0);
+            if (stored == 0 && ordered == 0 && locker + backpack + cursor == 0) continue;
+            var shown = CampKit.stacks(offer, r.rules(), p.monsterRole());
+            int lockerShown = shown.items(stored), backpackShown = shown.items(ordered);
+            if (locker + backpack + cursor != lockerShown + backpackShown || locker == lockerShown) continue;
+            if (locker > lockerShown) {
+                var moved = shown.moved(ordered, locker - lockerShown);
+                stores.add(new GoodsShift(offer, moved.pieces(), GoodsMove.STORE, false, moved.refusal()));
+            } else {
+                var moved = shown.moved(stored, lockerShown - locker);
+                // None of it reached the backpack: it waits on the cursor, as a vault piece does.
+                boolean roomless = backpack <= backpackShown && CampKit.backpackRoom(player) == 0;
+                retrievals.add(new GoodsShift(offer, moved.pieces(), GoodsMove.RETRIEVE, roomless, moved.refusal()));
+            }
+        }
+    }
+
+    /**
+     * {@code wallet} once {@code move} has landed in the record. A move the wallet would refuse leaves it as it is: its
+     * refusal drops whatever was queued behind it and shows everything as recorded.
+     */
+    private static MonsterWallet landed(MonsterWallet wallet, Move move) {
+        try {
+            return switch (move) {
+                case GearShift gear -> wallet.moveGear(gear.piece().serial(), gear.move());
+                case GoodsShift goods -> wallet.moveGoods(goods.offer(), goods.count(), goods.move());
+            };
+        } catch (RuntimeException refused) {
+            return wallet;
+        }
+    }
+
+    private static void countGoods(Map<ShopOffer, Integer> counts, ItemStack stack) {
+        CampKit.lockerGoods(stack).ifPresent(offer -> counts.merge(offer, stack.getCount(), Integer::sum));
     }
 
     /**
@@ -175,30 +254,52 @@ public final class MonsterLocker {
     static boolean holds(ServerPlayer player, RoundSnapshot r, Participant p) {
         var self = INSTANCES.get(player.level().getServer());
         if (self == null) return false;
-        if (self.committing.contains(player.getUUID())) return true;
+        if (self.committing.containsKey(player.getUUID())) return true;
         if (self.drainQueue(player, r, p)) return true;
         if (!(player.containerMenu instanceof Menu menu) || !menu.stillValid(player)) return false;
-        var move = plan(player, p, menu);
+        var move = plan(player, r, p, menu);
         if (move == null) { menu.toldFull = null; return false; }
-        if (move.roomless) {
-            String key = CampKit.gearKey(move.piece.serial());
+        // Part of a bundle, or of a stack that moves only whole: undone at once.
+        if (move instanceof GoodsShift goods && goods.refusal() != null) {
+            Notices.refuse(player, goods.refusal());
+            CampKit.resync(player);
+            return true;
+        }
+        if (move.roomless()) {
+            String key = switch (move) {
+                case GearShift gear -> CampKit.gearKey(gear.piece().serial());
+                case GoodsShift goods -> CampKit.goodsKey(goods.offer());
+            };
             if (!key.equals(menu.toldFull)) { menu.toldFull = key; Notices.refuse(player, BACKPACK_FULL); }
             return true;
         }
         if (self.access.busy(p.id()) || self.access.session().mutationPending()) return true;
-        self.committing.add(player.getUUID());
-        self.access.session().requestGearMove(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(),
-                move.piece.serial(), move.move, reply -> {
-                    self.committing.remove(player.getUUID());
-                    // Another write got in first: the arrangement stays and the next tick asks again.
-                    if (!reply.success() && reply.refusal() == Refusal.BUSY) return;
-                    if (reply.success()) return;
-                    // The screen may have closed meanwhile and queued this same move: it is refused with the rest.
-                    self.queued.remove(player.getUUID());
-                    Notices.refuse(player, self.refusal(player, reply, move.move));
-                    CampKit.resync(player);
-                });
+        self.committing.put(player.getUUID(), move);
+        self.request(r, p, move, reply -> {
+            self.committing.remove(player.getUUID());
+            // Another write got in first: the arrangement stays and the next tick asks again. A screen closed meanwhile
+            // queued only what the player asked beyond this move (Menu#queue), so the move itself goes first.
+            if (!reply.success() && reply.refusal() == Refusal.BUSY) {
+                if (player.containerMenu != menu) self.queued.computeIfAbsent(player.getUUID(), id -> new ArrayDeque<>()).addFirst(move);
+                return;
+            }
+            if (reply.success()) return;
+            // The screen may have closed meanwhile and queued this same move: it is refused with the rest.
+            self.queued.remove(player.getUUID());
+            Notices.refuse(player, self.refusal(player, reply, move));
+            CampKit.resync(player);
+        });
         return true;
+    }
+
+    private void request(RoundSnapshot r, Participant p, Move move,
+                         java.util.function.Consumer<dev.rushorrot.round.RoundSession.Reply> reply) {
+        switch (move) {
+            case GearShift gear -> access.session().requestGearMove(r.roundId(), p.id(), p.lifeSequence(),
+                    p.monsterDeploymentSequence(), gear.piece().serial(), gear.move(), reply);
+            case GoodsShift goods -> access.session().requestGoodsMove(r.roundId(), p.id(), p.lifeSequence(),
+                    p.monsterDeploymentSequence(), goods.offer(), goods.count(), goods.move(), reply);
+        }
     }
 
     /**
@@ -208,26 +309,29 @@ public final class MonsterLocker {
     private boolean drainQueue(ServerPlayer player, RoundSnapshot r, Participant p) {
         var queue = queued.get(player.getUUID());
         if (queue == null) return false;
-        // Whatever the record already agrees with, or no longer has, is done.
-        while (!queue.isEmpty()) {
-            var head = queue.peekFirst();
-            var piece = p.wallet().gear().stream().filter(g -> g.serial() == head.serial()).findFirst().orElse(null);
-            if (piece != null && piece.stored() != (head.move() == GearMove.STORE)) break;
+        // A vault piece the record already agrees with, or no longer has, is done.
+        while (!queue.isEmpty() && queue.peekFirst() instanceof GearShift head) {
+            var piece = p.wallet().gear().stream().filter(g -> g.serial() == head.piece().serial()).findFirst().orElse(null);
+            if (piece != null && piece.stored() != head.store()) break;
             queue.pollFirst();
         }
         if (queue.isEmpty()) { queued.remove(player.getUUID()); return false; }
         if (access.busy(p.id()) || access.session().mutationPending()) return true;
         var head = queue.peekFirst();
-        committing.add(player.getUUID());
-        access.session().requestGearMove(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(),
-                head.serial(), head.move(), reply -> {
-                    committing.remove(player.getUUID());
-                    // Success: the record now agrees and the head is dropped next tick. Busy: asked again next tick.
-                    if (reply.success() || reply.refusal() == Refusal.BUSY) return;
-                    queued.remove(player.getUUID());
-                    Notices.refuse(player, refusal(player, reply, head.move()));
-                    CampKit.resync(player);
-                });
+        committing.put(player.getUUID(), head);
+        request(r, p, head, reply -> {
+            committing.remove(player.getUUID());
+            // Busy: asked again next tick. A vault piece's success is seen in the record next tick; goods, counted by
+            // how many, are done as soon as they commit.
+            if (!reply.success() && reply.refusal() == Refusal.BUSY) return;
+            if (reply.success()) {
+                if (head instanceof GoodsShift && queue.peekFirst() == head) queue.pollFirst();
+                return;
+            }
+            queued.remove(player.getUUID());
+            Notices.refuse(player, refusal(player, reply, head));
+            CampKit.resync(player);
+        });
         return true;
     }
 
@@ -235,13 +339,15 @@ public final class MonsterLocker {
      * Why a locker move was refused. The wallet's own limits are told as what they are, judged from the record itself
      * rather than from the engine's wording, which is never shown.
      */
-    private String refusal(ServerPlayer player, dev.rushorrot.round.RoundSession.Reply reply, GearMove move) {
+    private String refusal(ServerPlayer player, dev.rushorrot.round.RoundSession.Reply reply, Move move) {
         var p = access.committed().map(r -> r.participants().get(player.getUUID())).orElse(null);
         if (reply.refusal() == Refusal.REJECTED && p != null) {
-            if (move == GearMove.RETRIEVE && p.wallet().carriedGear() >= MonsterWallet.MAX_CARRIED_GEAR) return carriedFull(p.wallet());
-            if (move == GearMove.STORE && p.wallet().gear().stream().filter(GearPiece::stored).count() >= SLOTS) return FULL;
+            if (move instanceof GearShift && !move.store() && p.wallet().carriedGear() >= MonsterWallet.MAX_CARRIED_GEAR) {
+                return carriedFull(p.wallet());
+            }
+            if (move.store() && p.wallet().lockerUsed() >= SLOTS) return FULL;
         }
-        return Replies.text(reply, move == GearMove.STORE ? "没能存进寄存柜" : "没能从寄存柜取出");
+        return Replies.text(reply, move.store() ? "没能存进寄存柜" : "没能从寄存柜取出");
     }
 
     /** {@link #CARRIED_FULL}, telling apart the share a parked body set out with, which the locker cannot take. */
@@ -254,22 +360,25 @@ public final class MonsterLocker {
     static boolean pending(ServerPlayer player, Participant p) {
         var self = INSTANCES.get(player.level().getServer());
         if (self == null) return false;
-        if (self.committing.contains(player.getUUID()) || self.queued.containsKey(player.getUUID())) return true;
-        return player.containerMenu instanceof Menu menu && menu.stillValid(player) && plan(player, p, menu) != null;
+        if (self.committing.containsKey(player.getUUID()) || self.queued.containsKey(player.getUUID())) return true;
+        if (!(player.containerMenu instanceof Menu menu) || !menu.stillValid(player)) return false;
+        var r = self.access.committed().orElse(null);
+        return r != null && plan(player, r, p, menu) != null;
     }
 
     /**
-     * The open locker shows the stored pieces again, after the body has converged; the backpack below it is sent too,
-     * since the body's own inventory screen is not the one open.
+     * The open locker shows the stored pieces and goods again, after the body has converged; the backpack below it is
+     * sent too, since the body's own inventory screen is not the one open.
      */
-    static void converge(ServerPlayer player, Participant p) {
+    static void converge(ServerPlayer player, dev.rushorrot.core.config.RulesConfig rules, Participant p) {
         if (!(player.containerMenu instanceof Menu menu) || menu.closed) return;
-        menu.converge(CampKit.stored(player, p));
+        menu.converge(CampKit.stored(player, rules, p));
         menu.broadcastChanges();
     }
 
     /**
-     * The native six-row chest of the locker: its 54 slots take only projected vault pieces; the player's backpack and
+     * The native six-row chest of the locker: its 54 slots take only projected vault pieces, sortie goods and keys
+     * ({@link CampKit#lockerTakes}); the player's backpack and
      * hotbar below behave natively for the camp's projections and revival totems, while anything real there (a history
      * book, an honour rocket) stays put, so only those ever reach the cursor. Nothing is thrown from it, and nothing on
      * its cursor ever falls to the ground.
@@ -279,7 +388,7 @@ public final class MonsterLocker {
         private final ServerLevel level;
         private final BlockPos pos;
         private boolean closed;
-        /** The stored piece last told that the backpack has no room for it, so it is told once. */
+        /** The stored piece or goods last told that the backpack has no room for them, so it is told once. */
         private String toldFull;
 
         Menu(int containerId, Inventory inventory, ServerLevel level, BlockPos pos) {
@@ -287,7 +396,7 @@ public final class MonsterLocker {
             this.level = level; this.pos = pos;
             for (int row = 0; row < 6; row++) for (int column = 0; column < 9; column++) {
                 addSlot(new Slot(locker, column + row * 9, 8 + column * 18, 18 + row * 18) {
-                    @Override public boolean mayPlace(ItemStack stack) { return CampKit.isGear(stack); }
+                    @Override public boolean mayPlace(ItemStack stack) { return CampKit.lockerTakes(stack); }
                 });
             }
             // AbstractContainerMenu#addStandardInventorySlots' layout: the backpack rows, then the hotbar.
@@ -312,21 +421,24 @@ public final class MonsterLocker {
             }
         }
 
-        /** The piece in locker slot {@code slot}, for tests and the projection. */
+        /** The piece or goods in locker slot {@code slot}, for tests and the projection. */
         public ItemStack lockerItem(int slot) { return locker.getItem(slot); }
 
-        /** Keeps each wanted piece where the player put it, removes any other, and adds the missing ones in order. */
+        /**
+         * Keeps each wanted piece or kind of goods where the player put it, removes any other (a kind split over several
+         * slots comes back together in the first), and adds the missing ones in order.
+         */
         void converge(Map<String, ItemStack> wanted) {
             var seen = new HashSet<String>();
             boolean changed = false;
             for (int i = 0; i < SLOTS; i++) {
                 var stack = locker.getItem(i);
                 if (stack.isEmpty()) continue;
-                String key = CampKit.gearKey(stack);
+                String key = CampKit.lockerKey(stack);
                 var want = wanted.get(key);
                 if (want == null || !seen.add(key)) { locker.setItem(i, ItemStack.EMPTY); changed = true; }
-                // The same piece, described for the current role.
-                else if (!ItemStack.isSameItemSameComponents(stack, want)) { locker.setItem(i, want.copy()); changed = true; }
+                // The same piece or goods, described for the current role and counted as recorded.
+                else if (!ItemStack.matches(stack, want)) { locker.setItem(i, want.copy()); changed = true; }
             }
             for (var entry : wanted.entrySet()) {
                 if (seen.contains(entry.getKey())) continue;
@@ -368,16 +480,16 @@ public final class MonsterLocker {
             var carried = getCarried();
             var clicked = slots.get(slot).getItem();
             String reason = switch (input) {
-                case PICKUP, QUICK_CRAFT -> inLocker && !carried.isEmpty() && !CampKit.isGear(carried) ? ONLY_GEAR : null;
+                case PICKUP, QUICK_CRAFT -> inLocker && !carried.isEmpty() && !CampKit.lockerTakes(carried) ? ONLY_STORABLE : null;
                 case SWAP -> {
                     var source = button == 40 ? player.getInventory().getItem(Inventory.SLOT_OFFHAND)
                             : button >= 0 && button < 9 ? player.getInventory().getItem(button) : ItemStack.EMPTY;
-                    yield inLocker && !source.isEmpty() && !CampKit.isGear(source) ? ONLY_GEAR : null;
+                    yield inLocker && !source.isEmpty() && !CampKit.lockerTakes(source) ? ONLY_STORABLE : null;
                 }
                 case QUICK_MOVE -> {
                     if (clicked.isEmpty()) yield null;
-                    if (!inLocker) yield !CampKit.isGear(clicked) ? ONLY_GEAR : free(0, SLOTS) ? null : FULL;
-                    yield free(SLOTS, slots.size()) ? null : BACKPACK_FULL;
+                    if (!inLocker) yield !CampKit.lockerTakes(clicked) ? ONLY_STORABLE : fits(clicked, 0, SLOTS) ? null : FULL;
+                    yield fits(clicked, SLOTS, slots.size()) ? null : BACKPACK_FULL;
                 }
                 default -> null;
             };
@@ -395,13 +507,24 @@ public final class MonsterLocker {
             var r = self.access.committed().orElse(null);
             var p = r == null ? null : r.participants().get(player.getUUID());
             if (!may(self.access, player, r, p)) return;
-            var moves = new ArrayDeque<Queued>();
-            for (var move : moves(player, p, this)) if (!move.roomless()) moves.add(new Queued(move.piece().serial(), move.move()));
+            var moves = new ArrayDeque<Move>();
+            // A move still committing is not in the record yet. Queued is only what the player asked beyond it, or closing
+            // the screen in that moment would ask the session for the same goods twice.
+            var flying = self.committing.get(player.getUUID());
+            var wallet = flying == null ? p.wallet() : landed(p.wallet(), flying);
+            // Part of a bundle was already undone while the screen was open; if not, the record stands.
+            for (var move : moves(player, r, p, wallet, this))
+                if (!move.roomless() && !(move instanceof GoodsShift goods && goods.refusal() != null)) moves.add(move);
             if (!moves.isEmpty()) self.queued.put(player.getUUID(), moves);
         }
 
-        private boolean free(int from, int to) {
-            for (int i = from; i < to; i++) if (!slots.get(i).hasItem()) return true;
+        /** Whether slots {@code from} to {@code to} have room for some of {@code stack}: an empty one, or its kind not full. */
+        private boolean fits(ItemStack stack, int from, int to) {
+            for (int i = from; i < to; i++) {
+                var there = slots.get(i).getItem();
+                if (there.isEmpty() || ItemStack.isSameItemSameComponents(there, stack)
+                        && there.getCount() < slots.get(i).getMaxStackSize(there)) return true;
+            }
             return false;
         }
 

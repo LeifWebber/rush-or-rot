@@ -175,12 +175,12 @@ class PotionBoxTest {
     }
 
     @Test void instantHealthIsFlat() {
-        var wallet = MonsterWallet.EMPTY.credit(20).chooseRole(RULES, MonsterRole.ZOMBIE)
+        var wallet = MonsterWallet.EMPTY.credit(20).chooseRole()
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.INSTANT_HEALTH, 4)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.INSTANT_HEALTH, 4);
         assertEquals(12, wallet.coins());
         assertTrue(wallet.soldOut(RULES, ShopOffer.INSTANT_HEALTH));
-        assertEquals(4, MonsterCoins.refund(RULES, ShopOffer.INSTANT_HEALTH, 2, 1));
+        assertEquals(4, MonsterCoins.paid(RULES, ShopOffer.INSTANT_HEALTH, 2, 1));
         assertEquals(24, MonsterCoins.price(RULES, ShopOffer.RARE_POTION_BOX, 1));
     }
 

@@ -34,7 +34,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 37;
+    static final int SCHEMA = 39;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -71,7 +71,7 @@ public final class RoundSnapshotCodec {
             // The round's own state; what names participants follows them.
             writeResult(out, snapshot.result());
             out.writeBoolean(snapshot.adminPaused());
-            out.writeInt(snapshot.commons().witchTotemStock());
+            out.writeInt(snapshot.commons().traderTotemStock());
             writeLooseTotems(out, snapshot.commons().looseTotems());
             // The order participants entered play, which the locator bar's colours follow.
             out.writeInt(snapshot.joinOrder().size());
@@ -120,8 +120,8 @@ public final class RoundSnapshotCodec {
             }
             RoundResult result = readResult(in);
             boolean adminPaused = in.readBoolean();
-            int witchTotemStock = in.readInt();
-            if (witchTotemStock < 0) throw new IOException("Invalid witch totem stock");
+            int traderTotemStock = in.readInt();
+            if (traderTotemStock < 0) throw new IOException("Invalid trader totem stock");
             var looseTotems = readLooseTotems(in);
             int entered = in.readInt();
             if (entered < 0 || entered > players.size()) throw new IOException("Invalid join order count");
@@ -135,7 +135,7 @@ public final class RoundSnapshotCodec {
             if (in.available() != 0) throw new IOException("Trailing snapshot data");
             if (remaining < 0) throw new IOException("Invalid remaining phase time");
             return new RoundSnapshot(id, sequence, seed, version, rules, phase, pause, challenge, remaining,
-                    players, clean, uncertain, result, new RoundCommons(looseTotems, witchTotemStock, endPortals), adminPaused, joinOrder);
+                    players, clean, uncertain, result, new RoundCommons(looseTotems, traderTotemStock, endPortals), adminPaused, joinOrder);
         } catch (IOException | IllegalArgumentException invalid) {
             throw new IllegalArgumentException("Invalid round snapshot", invalid);
         }
@@ -255,7 +255,6 @@ public final class RoundSnapshotCodec {
             Integer count = witch.supply().get(offer);
             if (count != null) { writeText(out, offer.id()); out.writeInt(count); }
         }
-        out.writeInt(witch.spent());
     }
 
     private static WitchRecord readWitch(DataInputStream in) throws IOException {
@@ -267,8 +266,7 @@ public final class RoundSnapshotCodec {
             String id = readText(in, 128); int value = in.readInt();
             if (supply.put(ShopOffer.fromId(id), value) != null) throw new IOException("Duplicate revival supply");
         }
-        int spent = in.readInt();
-        try { return new WitchRecord(seen, life, supply, landed, spent); }
+        try { return new WitchRecord(seen, life, supply, landed); }
         catch (IllegalArgumentException invalid) { throw new IOException("Invalid witch record", invalid); }
     }
 
@@ -504,7 +502,7 @@ public final class RoundSnapshotCodec {
     private static void writeWallet(DataOutputStream out, MonsterWallet wallet) throws IOException {
         out.writeInt(wallet.coins()); out.writeBoolean(wallet.roleChosen());
         out.writeInt(wallet.nextGearSerial());
-        for (var counts : java.util.List.of(wallet.bought(), wallet.order(), wallet.active())) {
+        for (var counts : java.util.List.of(wallet.bought(), wallet.order(), wallet.active(), wallet.stored())) {
             out.writeInt(counts.size());
             for (var offer : ShopOffer.values()) {
                 Integer count = counts.get(offer);
@@ -526,7 +524,7 @@ public final class RoundSnapshotCodec {
         writeText(out, wallet.parked());
         out.writeByte(ticketCode(wallet.creeperTicket()));
         out.writeLong(wallet.sortieInvestment());
-        out.writeInt(wallet.netSpent());
+        out.writeInt(wallet.emeralds());
         out.writeInt(wallet.parkedGear());
         writeCredits(out, wallet.sortieGather());
     }
@@ -572,7 +570,7 @@ public final class RoundSnapshotCodec {
         boolean chosen = in.readBoolean();
         int serial = in.readInt();
         var counts = new java.util.ArrayList<java.util.Map<ShopOffer, Integer>>();
-        for (int map = 0; map < 3; map++) {
+        for (int map = 0; map < 4; map++) {
             int size = in.readInt();
             if (size < 0 || size > ShopOffer.values().length) throw new IOException("Invalid offer count");
             var values = new java.util.EnumMap<ShopOffer, Integer>(ShopOffer.class);
@@ -607,11 +605,11 @@ public final class RoundSnapshotCodec {
         String parked = readText(in, MonsterWallet.MAX_PARKED_TEXT * 4);
         CreeperTicket ticket = ticket(in.readByte());
         long investment = in.readLong();
-        int netSpent = in.readInt();
+        int emeralds = in.readInt();
         int parkedGear = in.readInt();
         var gathered = readCredits(in);
         return new MonsterWallet(coins, chosen, counts.get(0), counts.get(1), counts.get(2),
-                gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, netSpent, gathered);
+                gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, emeralds, gathered, counts.get(3));
     }
 
     /** A creeper ticket's stable stored code, independent of the enum's declaration order. */

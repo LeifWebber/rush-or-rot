@@ -761,7 +761,7 @@ public final class RoundRuntime {
         // A result settles the round into the records in the same commit, and may crown a new champion or winner.
         if (!before.roundId().equals(after.roundId()) || !java.util.Objects.equals(before.result(), after.result()))
             dev.rushorrot.lobby.LobbyInteractions.recordsChanged(server);
-        dev.rushorrot.lobby.MonsterShop.onCommitted(server, before, after);
+        dev.rushorrot.lobby.CampTrades.onCommitted(server, before, after);
         if (!before.roundId().equals(after.roundId())) {
             CelebrationRuntime.nextRound(server);
             WORLDS.remove(server);

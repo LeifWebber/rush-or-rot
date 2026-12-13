@@ -250,6 +250,9 @@ public final class AdminPanel {
             case "coins-take" -> commands.adjust(source, target, AdminCommands.Item.COINS, -count, reason, refresh);
             case "totem-clear" -> commands.takeAll(source, target, AdminCommands.Item.TOTEM, reason, refresh);
             case "coins-clear" -> commands.takeAll(source, target, AdminCommands.Item.COINS, reason, refresh);
+            case "emeralds-give" -> commands.adjust(source, target, AdminCommands.Item.EMERALDS, count, reason, refresh);
+            case "emeralds-take" -> commands.adjust(source, target, AdminCommands.Item.EMERALDS, -count, reason, refresh);
+            case "emeralds-clear" -> commands.takeAll(source, target, AdminCommands.Item.EMERALDS, reason, refresh);
             case "bounty-lock" -> commands.bounty(source, target, (int) number(values, "stars", 1, Bounty.MAX_STARS), reason, refresh);
             case "bounty-unlock" -> commands.bounty(source, target, HumanThreat.UNLOCKED, reason, refresh);
             case "cooldown" -> commands.cooldown(source, target, 0, reason, refresh);

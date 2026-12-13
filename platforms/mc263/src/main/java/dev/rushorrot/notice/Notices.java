@@ -24,9 +24,9 @@ import net.minecraft.sounds.SoundSource;
  *
  * <p>Text is written in a small markup so the core rule layer can produce hints without Minecraft types:
  * {@code **key**} is white, {@code [[name]]} is a bold white player name, {@code ·} is dark gray and everything else
- * is gray, and {@code {{…}}} wears the coin item's green (see {@link #COINS}). The one token {@link #END_PORTAL} wears the
- * End's purple, in the two lines that tell of a revealed End portal on the locator bar; any other {@code <<} or
- * {@code >>} is plain text. A line that starts with {@link #WARNING}
+ * is gray, and {@code {{…}}} wears the coin item's light purple (see {@link #COINS}). Two exact tokens wear a colour of
+ * their own: {@link #END_PORTAL} the End's purple, in the two lines that tell of a revealed End portal on the locator
+ * bar, and {@link #EMERALDS} the emerald's green; any other {@code <<} or {@code >>} is plain text. A line that starts with {@link #WARNING}
  * is a warning ({@link #warn}): all of it bold gold but its {@code ·} separators, other markers dropped. The other colour the rules allow needs
  * no markup: every {@link #TOTEM} in player-facing text wears the totem item's gold wherever it is said, applied here at
  * the outlets ({@link #format}, {@link #bar}, {@link #title}, and {@link #styled} for text that never passes them).
@@ -40,7 +40,7 @@ public final class Notices {
     public static final Style KEY = Style.EMPTY.withColor(ChatFormatting.WHITE).withItalic(false);
     public static final Style NAME = KEY.withBold(true);
     private static final Style SEPARATOR = Style.EMPTY.withColor(ChatFormatting.DARK_GRAY).withItalic(false);
-    private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.GREEN).withItalic(false);
+    private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.LIGHT_PURPLE).withItalic(false);
     /** The End's purple of the revealed End portals' bowtie ({@link dev.rushorrot.locator.MarkerColors#END_PURPLE}). */
     private static final Style END = Style.EMPTY.withColor(TextColor.fromRgb(dev.rushorrot.locator.MarkerColors.END_PURPLE))
             .withItalic(false);
@@ -62,6 +62,25 @@ public final class Notices {
     public static final String END_PORTAL = "<<末地传送门>>";
     /** The words {@link #END_PORTAL} stands for. */
     private static final String END_PORTAL_TEXT = "末地传送门";
+    /**
+     * "绿宝石", the camp's emeralds, in the green of the native emerald's name and of {@link #COINS}' counterpart
+     * (docs/plan/流浪商人与绿宝石.md). Marked explicitly, like {@link #END_PORTAL}: new wording about the camp's emeralds
+     * uses it, and the word stays plain anywhere else.
+     */
+    public static final String EMERALDS = "<<绿宝石>>";
+    private static final String EMERALDS_TEXT = "绿宝石";
+    private static final Style EMERALD = Style.EMPTY.withColor(ChatFormatting.GREEN).withItalic(false);
+    /** Every exact token, the words it stands for and how {@link #format} draws them. */
+    private static final java.util.List<Term> TERMS = java.util.List.of(
+            new Term(END_PORTAL, END_PORTAL_TEXT, END), new Term(EMERALDS, EMERALDS_TEXT, EMERALD));
+
+    private record Term(String token, String text, Style style) {}
+
+    /** {@code markup} with every exact token spelled out in plain words. */
+    private static String untokened(String markup) {
+        for (var term : TERMS) markup = markup.replace(term.token(), term.text());
+        return markup;
+    }
     /** Server → player → tip → round in which it was last taught. Memory only, so every round teaches again. */
     private static final java.util.Map<MinecraftServer, java.util.Map<java.util.UUID, java.util.Map<String, java.util.UUID>>> TAUGHT =
             new java.util.WeakHashMap<>();
@@ -76,7 +95,7 @@ public final class Notices {
         var text = String.valueOf(value).replace("*", "").replace("[[", "").replace("]]", "")
                 .replace("{{", "").replace("}}", "").replace("·", "");
         // Last, and until none is left: dropping a token can join "<<" and ">>" around the words into another.
-        while (text.contains(END_PORTAL)) text = text.replace(END_PORTAL, END_PORTAL_TEXT);
+        for (String once = untokened(text); !once.equals(text); once = untokened(text)) text = once;
         return text;
     }
 
@@ -98,8 +117,8 @@ public final class Notices {
      * Highlight markers in shared wording are dropped rather than coloured; only {@link #TOTEM} keeps its gold.
      */
     public static Component bar(String markup) {
-        return styled(unwarned(markup).replace("**", "").replace("[[", "").replace("]]", "")
-                .replace("{{", "").replace("}}", "").replace(END_PORTAL, END_PORTAL_TEXT), KEY);
+        return styled(untokened(unwarned(markup)).replace("**", "").replace("[[", "").replace("]]", "")
+                .replace("{{", "").replace("}}", ""), KEY);
     }
 
     /**
@@ -145,10 +164,11 @@ public final class Notices {
                 flush(out, text, style); style = COIN; i++;
             } else if (pair.equals("}}") && style == COIN) {
                 flush(out, text, style); style = BODY; i++;
-            } else if (style == BODY && markup.startsWith(END_PORTAL, i)) {
+            } else if (style == BODY && term(markup, i) != null) {
+                var term = term(markup, i);
                 flush(out, text, style);
-                out.append(Component.literal(END_PORTAL_TEXT).setStyle(END));
-                i += END_PORTAL.length() - 1;
+                out.append(Component.literal(term.text()).setStyle(term.style()));
+                i += term.token().length() - 1;
             } else if (c == '·' && style == BODY) {
                 flush(out, text, style); out.append(Component.literal("·").setStyle(SEPARATOR));
             } else text.append(c);
@@ -157,11 +177,17 @@ public final class Notices {
         return out;
     }
 
+    /** The exact token at {@code index} of {@code markup}, or null. */
+    private static Term term(String markup, int index) {
+        for (var term : TERMS) if (markup.startsWith(term.token(), index)) return term;
+        return null;
+    }
+
     /** A warning line: bold gold throughout, the separators still dark gray; highlights would not show on it. */
     private static Component warning(String markup) {
         MutableComponent out = Component.empty();
         var runs = markup.replace("**", "").replace("[[", "").replace("]]", "").replace("{{", "").replace("}}", "")
-                .replace(END_PORTAL, END_PORTAL_TEXT).split("·", -1);
+                .transform(Notices::untokened).split("·", -1);
         for (int i = 0; i < runs.length; i++) {
             if (i > 0) out.append(Component.literal("·").setStyle(SEPARATOR.withBold(true)));
             // Already gold, so the term needs no colour of its own here.

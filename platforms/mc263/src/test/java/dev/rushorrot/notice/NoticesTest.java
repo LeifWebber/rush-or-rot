@@ -16,7 +16,7 @@ class NoticesTest {
     private static final Style KEY = Style.EMPTY.withColor(ChatFormatting.WHITE).withItalic(false);
     private static final Style NAME = KEY.withBold(true);
     private static final Style SEPARATOR = Style.EMPTY.withColor(ChatFormatting.DARK_GRAY).withItalic(false);
-    private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.GREEN).withItalic(false);
+    private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.LIGHT_PURPLE).withItalic(false);
     private static final TextColor GOLD = TextColor.fromLegacyFormat(ChatFormatting.GOLD);
 
     private static MutableComponent run(String text, Style style) { return Component.literal(text).setStyle(style); }
@@ -81,6 +81,15 @@ class NoticesTest {
                 Notices.format("定位栏上出现了更近的" + Notices.END_PORTAL));
         assertEquals(joined(run("这扇末地传送门", BODY)), Notices.format("这扇末地传送门"));
         assertEquals(run("末地传送门", KEY), Notices.bar(Notices.END_PORTAL));
+    }
+
+    @Test void theMarkedEmeraldsAreGreenAndOnlyWhereMarked() {
+        var green = Style.EMPTY.withColor(ChatFormatting.GREEN).withItalic(false);
+        assertEquals(joined(run("+", BODY), run("3", KEY), run(" ", BODY), run("绿宝石", green), run("（管理员发放）", BODY)),
+                Notices.format("+" + Notices.key(3) + " " + Notices.EMERALDS + "（管理员发放）"));
+        assertEquals(joined(run("一颗绿宝石", BODY)), Notices.format("一颗绿宝石"));
+        assertEquals("剩下的 3 颗绿宝石", Notices.plain("剩下的 *3* 颗" + Notices.EMERALDS));
+        assertFalse(Notices.plain("<<<<绿宝石>>>>").contains(Notices.EMERALDS), "No token survives plain");
     }
 
     @Test void anyOtherDoubleAngleTextStaysAsItIs() {

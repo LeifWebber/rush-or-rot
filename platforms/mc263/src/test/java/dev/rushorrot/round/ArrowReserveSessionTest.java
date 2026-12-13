@@ -217,7 +217,7 @@ class ArrowReserveSessionTest {
         var path = temporary.toRealPath().resolve("arrow-reserve.sqlite");
         var base = RulesConfig.defaults();
         // The reserve arrows are earned: assault at its top level (docs/plan/骷髅专武.md §5.1).
-        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole(base, MonsterRole.SKELETON);
+        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole();
         for (int level = 1; level < BowArm.MAX_LEVEL; level++)
             wallet = wallet.buy(base, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, wallet.nextPrice(base, ShopOffer.ARMS_ASSAULT));
         var armed = wallet;

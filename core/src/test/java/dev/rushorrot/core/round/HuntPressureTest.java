@@ -157,7 +157,7 @@ class HuntPressureTest {
     }
 
     @Test void aSkeletonWithoutTheSkillStocksNoArrowsAndCannotSpendAny() {
-        var engine = engine(MonsterWallet.EMPTY.chooseRole(RULES, MonsterRole.SKELETON));
+        var engine = engine(MonsterWallet.EMPTY.chooseRole());
         hunt(engine, strong, 2);
         land(engine, 3, 1_000);
         assertTrue(reserve(engine).isEmpty());
@@ -243,7 +243,7 @@ class HuntPressureTest {
 
     /** A skeleton's wallet with the assault upgrade at its top level, which earns the quiver, and nothing left to spend. */
     private static MonsterWallet quiverWallet(RulesConfig rules) {
-        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole(rules, MonsterRole.SKELETON);
+        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole();
         for (int level = 1; level < BowArm.MAX_LEVEL; level++)
             wallet = wallet.buy(rules, MonsterRole.SKELETON, ShopOffer.ARMS_ASSAULT, wallet.nextPrice(rules, ShopOffer.ARMS_ASSAULT));
         assertTrue(wallet.bowArms().has(BowSkill.QUIVER));

@@ -147,6 +147,35 @@ class RulesConfigTest {
         }
     }
 
+    @Test void emeraldDefaultsAndTheirChecks() {
+        var rules = RulesConfig.defaults();
+        assertEquals(java.util.List.of(16, 32, 48, 64, 80), java.util.stream.IntStream.rangeClosed(1, 5)
+                .mapToObj(star -> dev.rushorrot.core.round.Emeralds.starter(rules, star)).toList());
+        assertEquals(256, dev.rushorrot.core.round.Emeralds.totemThreshold(rules));
+        for (var offer : dev.rushorrot.core.round.ShopOffer.values()) {
+            String family = offer.revival() ? "emerald." : "coin.";
+            assertTrue(offer.priceKey().startsWith(family + "price.") && offer.limitKey().startsWith(family + "limit."), offer.priceKey());
+            assertTrue(rules.combatValues().containsKey(offer.priceKey()) && rules.combatValues().containsKey(offer.limitKey()));
+        }
+        assertEquals(35, rules.intValue("emerald.price.bonusChest"), "Revival supplies keep their former prices");
+        assertFalse(rules.combatValues().containsKey("coin.price.bonusChest"), "The coin keys of revival supplies are gone");
+        assertTrue(rules.combatValues().keySet().stream().noneMatch(key -> key.startsWith("coin.head")));
+
+        var missing = new TreeMap<>(rules.combatValues());
+        missing.remove("emerald.totemThreshold");
+        assertThrows(IllegalArgumentException.class, () -> withCombat(missing), "Every emerald key must be present");
+        for (var key : java.util.List.of("emerald.totemThreshold", "emerald.starter.star1", "emerald.price.bread", "emerald.limit.bread")) {
+            assertThrows(IllegalArgumentException.class, () -> rules.with(key, 0.0), key + " must be positive");
+            assertThrows(IllegalArgumentException.class, () -> rules.with(key, 1.5), key + " must be whole");
+        }
+        assertThrows(IllegalArgumentException.class, () -> rules.with("emerald.starter.star3", 70.0),
+                "Emeralds granted at death never fall with more stars");
+        assertDoesNotThrow(() -> rules.with("emerald.starter.star3", 64.0));
+        assertThrows(IllegalArgumentException.class, () -> rules.with("emerald.price.shield", 129.0),
+                "A trade's two payment slots hold at most two stacks of emeralds");
+        assertEquals(1, rules.with("emerald.totemThreshold", 1.0).intValue("emerald.totemThreshold"));
+    }
+
     private static RulesConfig withCombat(Map<String, Double> combat) {
         return rules("26.3", "normal", combat, 30_000, 90_000, 30_000);
     }

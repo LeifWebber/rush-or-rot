@@ -79,13 +79,13 @@ public final class PlayerFeedback {
 
     /**
      * What a rescue asks of its players, by what keeps it open (RoundEngine.lastHumanGone): a held totem first, then the
-     * witch's stock, then a totem on the ground only a monster already out there can fetch.
+     * wandering trader's stock, then a totem on the ground only a monster already out there can fetch.
      */
     private static String rescueText(RoundSnapshot round) {
         var players = round.participants().values();
         if (players.stream().anyMatch(p -> p.role().isMonster() && p.revivalEntitled())) return "救场 · 祭坛复生或集结区加入";
-        if (dev.rushorrot.core.round.TotemTrade.rescueInStock(round.rules(), round.witchTotemStock(), players)) {
-            return "救场 · 找女巫换图腾到祭坛复生，或集结区加入";
+        if (dev.rushorrot.core.round.TotemTrade.rescueInStock(round.rules(), round.traderTotemStock(), players)) {
+            return "救场 · 找流浪商人换图腾到祭坛复生，或集结区加入";
         }
         return dev.rushorrot.core.round.LooseTotem.rescueInReach(round.looseTotems(), players)
                 ? "救场 · 出击中的怪物捡起地上的复生图腾复生，或集结区加入" : "救场 · 祭坛复生或集结区加入";
@@ -192,9 +192,10 @@ public final class PlayerFeedback {
             case ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER -> "右键展位选择角色，再右键目标模型追猎";
             case PAGE_PREV, PAGE_NEXT -> "右键翻页 · 只对你自己生效";
             case MERCHANT -> "选好角色后右键女巫，用怪物币买出击增强";
+            case TRADER -> "右键流浪商人，用绿宝石换复生图腾和复生补给";
             case VAULT -> "手持 " + Notices.key("试炼钥匙") + " 右键，开出一件一次性装备";
             case OMINOUS_VAULT -> "手持 " + Notices.key("不祥试炼钥匙") + " 右键，开出一件一次性装备";
-            case LOCKER -> Notices.key("寄存柜") + " · 右键存取宝库装备，存着的不随出击带走，阵亡也不丢";
+            case LOCKER -> Notices.key("寄存柜") + " · 右键存取宝库装备、出击物资和钥匙，存着的不随出击带走，阵亡也不丢";
             // Taught the same way whether the champion or the egg stands there.
             case PODIUM -> Notices.key("颁奖台") + " · 现任冠军的位置，右键冠军查看他夺冠那一轮的成绩";
             case ARCHIVE_SLOT -> Notices.key("档案区") + " · 默认是最快通关榜，右键模型查看他的生涯";

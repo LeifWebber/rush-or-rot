@@ -9,18 +9,19 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-/** The witch's totem trade as her shelf shows it (issue #110). */
+/** The wandering trader's totem trade as his shelf shows it (docs/plan/流浪商人与绿宝石.md 2.1, 2.2). */
 class TotemShelfTest {
     private static final String AFTERWARDS = "换到后站上营地祭坛复生";
+    private static final int THRESHOLD = 256;
 
-    private static TotemShelf shelf(Set<Obstacle> obstacles, int spentShort, int stock) {
-        return TotemShelf.of(new TotemTrade.Availability(obstacles, spentShort), stock, Stay.STAND);
+    private static TotemShelf shelf(Set<Obstacle> obstacles, int emeraldsShort, int stock) {
+        return TotemShelf.of(new TotemTrade.Availability(obstacles, emeraldsShort), stock, THRESHOLD, Stay.STAND);
     }
 
-    @Test void tooLittleSpendingStrikesTheTradeOutAndNamesTheCoinsStillToSpend() {
-        var shelf = shelf(Set.of(Obstacle.SPENT_SHORT), 42, 1);
+    @Test void tooFewEmeraldsStrikeTheTradeOutAndNameTheShortfall() {
+        var shelf = shelf(Set.of(Obstacle.EMERALDS_SHORT), 42, 1);
         assertTrue(shelf.soldOut());
-        assertEquals(List.of(TotemShelf.spentShort(42), AFTERWARDS), shelf.lore());
+        assertEquals(List.of(TotemShelf.emeraldsShort(THRESHOLD, 42), AFTERWARDS), shelf.lore());
     }
 
     @Test void anEmptyStockStrikesTheTradeOut() {
@@ -30,21 +31,22 @@ class TotemShelfTest {
     }
 
     @Test void bothReasonsAreTold() {
-        var shelf = shelf(Set.of(Obstacle.SPENT_SHORT, Obstacle.OUT_OF_STOCK), 250, 0);
+        var shelf = shelf(Set.of(Obstacle.EMERALDS_SHORT, Obstacle.OUT_OF_STOCK), 240, 0);
         assertTrue(shelf.soldOut());
-        assertEquals(List.of(TotemShelf.spentShort(250), TotemShelf.NO_STOCK, AFTERWARDS), shelf.lore());
+        assertEquals(List.of(TotemShelf.emeraldsShort(THRESHOLD, 240), TotemShelf.NO_STOCK, AFTERWARDS), shelf.lore());
     }
 
-    @Test void anOpenTradeSaysHowManyTheWitchHolds() {
+    @Test void anOpenTradeSaysHowManyTheTraderHolds() {
         var shelf = shelf(Set.of(), 0, 3);
         assertFalse(shelf.soldOut());
         assertEquals(List.of(TotemShelf.open(3), AFTERWARDS), shelf.lore());
+        assertEquals("流浪商人手上有 **3** 个", TotemShelf.open(3));
     }
 
-    @Test void tooFewCoinsIsLeftToTheNativePaymentSlots() {
-        var shelf = shelf(Set.of(Obstacle.NOT_ENOUGH_COINS), 0, 1);
-        assertFalse(shelf.soldOut(), "Vanilla cannot take a trade it cannot pay for");
-        assertEquals(List.of(TotemShelf.open(1), AFTERWARDS), shelf.lore());
+    @Test void aHolderIsSentToTheAltarWhateverElseHolds() {
+        var shelf = shelf(Set.of(Obstacle.HOLDS_TOTEM, Obstacle.EMERALDS_SHORT, Obstacle.OUT_OF_STOCK), 10, 0);
+        assertTrue(shelf.soldOut());
+        assertEquals(List.of("你已经有复生图腾了，去祭坛复生吧"), shelf.lore());
     }
 
     @Test void anythingElseTheEngineWouldRefuseIsNeverOffered() {
@@ -52,8 +54,9 @@ class TotemShelfTest {
             assertTrue(shelf(Set.of(obstacle), 0, 1).soldOut(), obstacle.name());
     }
 
-    @Test void theCoinsStillToSpendAreAKeyValue() {
-        assertEquals("还需要在商店消费 **7** 币", TotemShelf.spentShort(7));
+    @Test void theShortfallAndTheThresholdAreKeyValues() {
+        assertEquals("身上的绿宝石达到 **256** 个才可以兑换这个哦 ~（还差 **7** 个）", TotemShelf.emeraldsShort(256, 7));
+        assertEquals("流浪商人手上还没有复生图腾", TotemShelf.NO_STOCK);
     }
 
     @Test void theLastLineIsWordedForHowTheCampReachesItsAltar() {
@@ -61,7 +64,7 @@ class TotemShelfTest {
         assertEquals("换到后躺上营地祭坛的床复生", TotemShelf.afterwards(Stay.LIE));
         assertEquals("换到后坐上营地祭坛的席位复生", TotemShelf.afterwards(Stay.SIT));
         assertEquals("换到后到营地祭坛待够时间复生", TotemShelf.afterwards(Stay.ANY));
-        var shelf = TotemShelf.of(new TotemTrade.Availability(Set.of(), 0), 2, Stay.LIE);
+        var shelf = TotemShelf.of(new TotemTrade.Availability(Set.of(), 0), 2, THRESHOLD, Stay.LIE);
         assertEquals(List.of(TotemShelf.open(2), TotemShelf.afterwards(Stay.LIE)), shelf.lore());
     }
 }

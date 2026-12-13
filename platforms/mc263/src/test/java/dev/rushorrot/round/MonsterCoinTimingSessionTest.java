@@ -81,9 +81,8 @@ class MonsterCoinTimingSessionTest {
             assertEquals(ParticipantRole.MONSTER_LOBBY, hunter.role());
             assertEquals(3, hunter.monsterDeploymentSequence(), "The recalled sortie is not ended twice");
             assertEquals(1, hunter.revivalCharges());
-            // Only the one-star head it took in the first batch: the already-ended sortie earns nothing from its later death.
-            assertEquals(MonsterCoins.headBounty(session.snapshot().orElseThrow().rules(), 1), hunter.wallet().coins(),
-                    "The already-ended sortie earns nothing from its later death");
+            // A kill pays no head bounty, and the already-ended sortie earns nothing from its later death.
+            assertEquals(0, hunter.wallet().coins(), "The already-ended sortie earns nothing from its later death");
             var victim = session.snapshot().orElseThrow().participants().get(human);
             assertEquals(ParticipantRole.MONSTER_LOBBY, victim.role());
             assertEquals(6, victim.wallet().coins(), "The slain human becomes a monster with the gift");
@@ -327,7 +326,7 @@ class MonsterCoinTimingSessionTest {
     /** A skeleton's wallet with the steady upgrade at its top level, which earns the gathering skill, and nothing left to spend. */
     private static MonsterWallet gatherer() {
         var rules = RulesConfig.defaults();
-        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole(rules, MonsterRole.SKELETON);
+        var wallet = MonsterWallet.EMPTY.credit(176).chooseRole();
         for (int level = 1; level < BowArm.MAX_LEVEL; level++)
             wallet = wallet.buy(rules, MonsterRole.SKELETON, ShopOffer.ARMS_STEADY, wallet.nextPrice(rules, ShopOffer.ARMS_STEADY));
         assertTrue(wallet.bowArms().has(BowSkill.GATHER));

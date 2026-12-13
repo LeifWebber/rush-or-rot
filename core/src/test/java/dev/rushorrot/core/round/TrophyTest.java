@@ -110,8 +110,7 @@ class TrophyTest {
     @Test void aMonsterKillByAnyDirectAttackGivesTheHeadWithTheTotemInOneCommit() {
         for (var kind : List.of(AttackKind.MELEE, AttackKind.ARROW, AttackKind.CREEPER, AttackKind.SUMMON)) {
             var engine = fixture(human(ALICE).withThreat(new HumanThreat(1, 9, 0, java.util.Set.of())), human(BOB), camp(MONSTER, 0));
-            int bounty = MonsterCoins.headBounty(RULES, Bounty.standing(RULES, engine.view().participants(), ALICE).stars());
-            assertTrue(bounty > 0);
+            int coins = player(engine, MONSTER).wallet().coins();
             var head = head(ALICE);
             var event = engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(
                     death(engine, ALICE, origin(MONSTER, ParticipantRole.MONSTER_DEPLOYED, 1, 3, kind)).withTrophy(head)), null);
@@ -119,7 +118,7 @@ class TrophyTest {
             apply(engine, event);
             assertEquals(List.of(head), held(engine, MONSTER), kind.toString());
             assertEquals(1, player(engine, MONSTER).revivalCharges());
-            assertEquals(bounty, player(engine, MONSTER).wallet().coins(), "The head's bounty is still paid");
+            assertEquals(coins, player(engine, MONSTER).wallet().coins(), "A head pays no bounty: the totem is the reward");
         }
     }
 

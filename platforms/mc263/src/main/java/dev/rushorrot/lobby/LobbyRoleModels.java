@@ -37,6 +37,7 @@ import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Witch;
+import net.minecraft.world.entity.npc.wanderingtrader.WanderingTrader;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -165,11 +166,11 @@ public final class LobbyRoleModels {
 
     /**
      * The plain models: every role booth, in declaration order, but the creeper's, which stands shackled apart; then the
-     * witch merchant.
+     * witch merchant and the wandering trader.
      */
     private static final List<LobbyFunction> NATIVE_MODELS = Stream.concat(Arrays.stream(LobbyFunction.values())
             .filter(function -> function.monsterRole().isPresent() && function != LobbyFunction.ROLE_CREEPER),
-            Stream.of(LobbyFunction.MERCHANT)).toList();
+            Stream.of(LobbyFunction.MERCHANT, LobbyFunction.TRADER)).toList();
     static final String CREEPER_TEAM_PREFIX = "ror_creeper_booth_";
     private static final int BUNDLE_LIMIT = 4000;
     /**
@@ -496,6 +497,7 @@ public final class LobbyRoleModels {
         var form = function.monsterRole().map(MonsterForm::base).orElse(null);
         Mob entity = form != null ? form.type.create(observer.level(), new EntitySpawnRequest(EntitySpawnReason.COMMAND, true))
                 : function == LobbyFunction.MERCHANT ? new Witch(EntityTypes.WITCH, observer.level())
+                : function == LobbyFunction.TRADER ? new WanderingTrader(EntityTypes.WANDERING_TRADER, observer.level())
                 : null;
         if (entity == null) throw new IllegalStateException("Not a model function");
         place(entity, point, 0);
@@ -606,13 +608,14 @@ public final class LobbyRoleModels {
     /** Outside a personal hunt the name tag says when the model works, instead of a sign beside it. */
     private static void name(Model model, boolean open, CreeperBooth booth) {
         String who = model.function.monsterRole().map(MonsterForm::label)
-                .orElseGet(() -> {
-                    if (model.function != LobbyFunction.MERCHANT) throw new IllegalStateException("Not a model function");
-                    return "女巫商人";
+                .orElseGet(() -> switch (model.function) {
+                    case MERCHANT -> "女巫商人";
+                    case TRADER -> "流浪商人";
+                    default -> throw new IllegalStateException("Not a model function");
                 });
         String what = "右键选择角色";
         if (!open) what = "极限挑战时开放";
-        else if (model.function == LobbyFunction.MERCHANT) what = "右键交易";
+        else if (model.function == LobbyFunction.MERCHANT || model.function == LobbyFunction.TRADER) what = "右键交易";
         else if (model.function == LobbyFunction.ROLE_CREEPER) what = switch (booth.state) {
             case NATIVE -> what;
             case LOCKED -> booth.price + " 怪物币解锁";
