@@ -86,7 +86,7 @@ class MonsterRoundTest {
         var entitled = new Participant(player, "Entitled", current.role(), true, false, current.humanNanos(),
                 0, 1, true, current.monsterRole(), current.monsterCooldownNanos(), 2);
         assertTrue(entitled.withSession("Renamed", false).revivalEntitled());
-        assertEquals(MonsterRole.SKELETON, entitled.withRole(ParticipantRole.MONSTER_DEPLOYED).monsterRole());
+        assertEquals(MonsterRole.SKELETON, TestHunts.deployed(entitled).monsterRole());
         assertEquals(2, entitled.start(0).monsterDeploymentSequence());
     }
 
@@ -176,6 +176,6 @@ class MonsterRoundTest {
         assertEquals(chosen.monsterRole(), chosen.withReady(false).monsterRole());
         assertEquals(chosen.monsterRole(), chosen.withSession("Other", false).monsterRole());
         assertTrue(chosen.monsterLobby(30).revivalEntitled());
-        assertTrue(chosen.deployMonster().revivalEntitled());
+        assertTrue(chosen.deployMonster(Sortie.onto(UUID.randomUUID())).revivalEntitled());
     }
 }

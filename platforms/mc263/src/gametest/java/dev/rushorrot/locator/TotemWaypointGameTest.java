@@ -5,6 +5,7 @@ import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.gametest.TestClient;
 import dev.rushorrot.gametest.TestTeardown;
+import dev.rushorrot.gametest.TestParticipants;
 import dev.rushorrot.monster.MonsterRoles;
 import io.netty.buffer.Unpooled;
 import java.util.*;
@@ -366,9 +367,9 @@ public final class TotemWaypointGameTest {
         boolean live = true;
 
         void put(TestClient client, ParticipantRole role, int life) {
-            players.put(client.id(), new Participant(client.id(), client.name(), role, true, false, 0, 0, life, 0,
+            players.put(client.id(), TestParticipants.inRole(role, r -> new Participant(client.id(), client.name(), r, true, false, 0, 0, life, 0,
                     MonsterRole.ZOMBIE, 0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0,
-                    Map.of(), MonsterWallet.EMPTY, 0, false));
+                    MonsterWallet.EMPTY, 0, false)));
             if (!order.contains(client.id())) order.add(client.id());
         }
 

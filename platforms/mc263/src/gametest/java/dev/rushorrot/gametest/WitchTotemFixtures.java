@@ -108,8 +108,7 @@ final class WitchTotemFixtures {
                     f.test.assertFalse(totem.isOutOfStock(), "A qualified buyer finds the totem trade open");
                     f.test.assertTrue(lore(totem).contains("女巫手上有 " + stock.get() + " 个"),
                             "The open trade says how many the witch holds: " + lore(totem));
-                    int index = menu.getOffers().size() - 1;
-                    t.player.connection.handleSelectTrade(new ServerboundSelectTradePacket(index));
+                    t.player.connection.handleSelectTrade(new ServerboundSelectTradePacket(0));
                     f.test.assertTrue(dev.rushorrot.lobby.CampKit.isCoin(menu.getSlot(0).getItem()),
                             "Selecting the totem trade pays with a projected coin");
                     f.test.assertFalse(menu.getSlot(2).getItem().isEmpty(), "The native result slot shows the totem");
@@ -175,7 +174,7 @@ final class WitchTotemFixtures {
                         && CampTransferFixtures.actionsReady(f.session), who + " chooses the zombie for the witch's shelf"))
                 .thenExecute(() -> {
                     var p = peer.participant();
-                    f.session.adminCoins(f.round().roundId(), p.id(), p.lifeSequence(), p.wallet().coins(), GRANT, "gametest",
+                    f.session.admin().adminCoins(f.round().roundId(), p.id(), p.lifeSequence(), p.wallet().coins(), GRANT, "gametest",
                             "女巫图腾交易测试", answer -> f.test.assertTrue(answer.success(), "The admin grant is accepted: " + answer.message()));
                 })
                 .thenWaitUntil(() -> f.await(peer.participant().wallet().coins() >= GRANT && CampTransferFixtures.actionsReady(f.session),
@@ -239,15 +238,15 @@ final class WitchTotemFixtures {
                         + "/" + sent.getVillagerXp() + "/" + sent.showProgress() + "/" + sent.canRestock()));
     }
 
-    /** The totem trade: always the last on the sortie shelf. */
+    /** The totem trade: always the first on the sortie shelf. */
     private static MerchantOffer totem(LobbyRuntimeGameTest.Fixture f, MerchantMenu menu) {
         var offers = menu.getOffers();
         f.test.assertFalse(offers.isEmpty(), "The shelf has trades");
-        var last = offers.getLast();
-        f.test.assertTrue(last.getResult().is(Items.TOTEM_OF_UNDYING) && RevivalTotems.is(last.getResult()),
-                "The revival totem is the last trade on the sortie shelf");
-        f.test.assertValueEqual(last.getCostA().getCount(), TotemTrade.PRICE, "The totem costs one coin");
-        return last;
+        var first = offers.getFirst();
+        f.test.assertTrue(first.getResult().is(Items.TOTEM_OF_UNDYING) && RevivalTotems.is(first.getResult()),
+                "The revival totem is the first trade on the sortie shelf");
+        f.test.assertValueEqual(first.getCostA().getCount(), TotemTrade.PRICE, "The totem costs one coin");
+        return first;
     }
 
     private static String lore(MerchantOffer offer) {

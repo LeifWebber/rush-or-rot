@@ -81,7 +81,7 @@ class DragonDeathArbiterTest {
         return new RoundSnapshot(round, 1, 123, 1, RulesConfig.defaults(),
                 result == null ? RoundPhase.RUNNING : RoundPhase.SETTLING,
                 result == null ? PauseReason.NONE : PauseReason.SETTLED, 100, 0,
-                Map.of(player, new Participant(player, "Alice", role, online, false, 100, 0, life, false)),
+                Map.of(player, TestHunts.inRole(role, r -> new Participant(player, "Alice", r, online, false, 100, 0, life, false))),
                 false, false, result);
     }
 

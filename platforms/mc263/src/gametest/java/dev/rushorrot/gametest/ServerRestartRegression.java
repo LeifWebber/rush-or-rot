@@ -432,7 +432,7 @@ public final class ServerRestartRegression implements ModInitializer {
                 if (((dev.rushorrot.core.record.BookClaim) query.join()).delivered()) return true;
                 query = session.ensureBook(b.profile.id(), oldRound, 1).thenApply(java.util.Optional::orElseThrow); return false;
             });
-            act("check unique history", () -> query = session.history(10, 0).thenAccept(history -> require(history.size() == 1 && history.getFirst().roundId().equals(oldRound), "exactly one original terminal")));
+            act("check unique history", () -> query = session.records().history(10, 0).thenAccept(history -> require(history.size() == 1 && history.getFirst().roundId().equals(oldRound), "exactly one original terminal")));
             waitFor("history read", () -> query.isDone());
             act("finish actual restarted rotation", () -> { query.join(); stop(); });
         }

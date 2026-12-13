@@ -121,7 +121,7 @@ public final class AdminCommandGameTest {
             test.assertValueEqual(session.snapshot().orElseThrow().phase(), RoundPhase.ROTATING, "Decision awaits the separate world release gate");
             test.assertValueEqual(session.snapshot().orElseThrow().sequence(), 2L, "Decision alone does not create another round");
             execute(dispatcher, owner, "ror admin close-recovery 重复请求");
-            test.assertValueEqual(query(test, callbacks, session.audits(null, 20, 0)).size(), 2, "Exactly repair and close are audited");
+            test.assertValueEqual(query(test, callbacks, session.records().audits(null, 20, 0)).size(), 2, "Exactly repair and close are audited");
             test.assertFalse(output.hasTicketAfter(0), "Recovery commands never request confirmation");
         }
         test.succeed();
@@ -140,7 +140,7 @@ public final class AdminCommandGameTest {
             dispatcher.register(commands.attach(Commands.literal("ror")));
             var source = server.createCommandSourceStack().withSource(output);
             var reader = permission(source, 2); var admin = permission(source, 3); var owner = permission(source, 4);
-            var original = query(test, callbacks, session.history(historyId)).orElseThrow();
+            var original = query(test, callbacks, session.records().history(historyId)).orElseThrow();
             // The round's details name the mod version that settled it: the fixture's store was opened as version "test".
             var history = new CommandDispatcher<CommandSourceStack>();
             history.register(HistoryCommands.attach(Commands.literal("ror"), ignored -> session, (ignored, round) -> {}));
@@ -161,7 +161,7 @@ public final class AdminCommandGameTest {
             execute(dispatcher, owner, "ror admin correct " + historyId + " 5000 none 直接修订成绩");
             pumpUntil(test, callbacks, () -> output.messages.size() > beforeCorrection
                     && output.last().contains("已持久化") && !session.mutationPending() && recordsChanged.get() >= 1);
-            var struck = query(test, callbacks, session.history(historyId)).orElseThrow();
+            var struck = query(test, callbacks, session.records().history(historyId)).orElseThrow();
             test.assertValueEqual(struck.edition(), oldEdition + 1, "One correction directly persists a new book edition");
             test.assertValueEqual(struck.challengeMillis(), 5000L, "Correction commits its exact requested duration");
             test.assertFalse(struck.timingUncertain(), "An owner's correction states its time outright");
@@ -170,17 +170,17 @@ public final class AdminCommandGameTest {
             int beforeStranger = output.messages.size();
             execute(dispatcher, owner, "ror admin correct " + historyId + " 4000 " + UUID.randomUUID() + " 指定局外人");
             pumpUntil(test, callbacks, () -> output.messages.size() > beforeStranger && !session.mutationPending());
-            test.assertValueEqual(query(test, callbacks, session.history(historyId)).orElseThrow().edition(), oldEdition + 1,
+            test.assertValueEqual(query(test, callbacks, session.records().history(historyId)).orElseThrow().edition(), oldEdition + 1,
                     "A non-participant winner is refused");
             int beforeNamed = output.messages.size();
             execute(dispatcher, owner, "ror admin correct " + historyId + " 4000 " + historicalPlayer + " 人工核对录像");
             pumpUntil(test, callbacks, () -> output.messages.size() > beforeNamed
                     && output.last().contains("已持久化") && !session.mutationPending());
-            var crowned = query(test, callbacks, session.history(historyId)).orElseThrow();
+            var crowned = query(test, callbacks, session.records().history(historyId)).orElseThrow();
             test.assertValueEqual(crowned.edition(), oldEdition + 2, "The named correction persists the next edition");
             test.assertValueEqual(crowned.effectiveWinner(), Optional.of(historicalPlayer), "A named correction establishes its winner");
             test.assertTrue(!crowned.timingUncertain() && crowned.leaderboardEligible(), "An established, certain clear ranks");
-            var board = query(test, callbacks, session.leaderboard(10, 0));
+            var board = query(test, callbacks, session.records().leaderboard(10, 0));
             test.assertTrue(board.size() == 1 && board.getFirst().round().roundId().equals(historyId)
                     && board.getFirst().challengeMillis() == 4000L, "The corrected clear is on the server-wide board");
             parses(test, dispatcher, admin, "ror admin validate " + historyId + " 越权", false);
@@ -188,20 +188,20 @@ public final class AdminCommandGameTest {
             execute(dispatcher, owner, "ror admin validate " + historyId + " 无可信首龙证据");
             pumpUntil(test, callbacks, () -> output.messages.size() > beforeValidation && !session.mutationPending());
             test.assertTrue(output.last().contains("不符合原始证据"), "Validation still refuses an original without first-dragon evidence");
-            test.assertValueEqual(query(test, callbacks, session.history(historyId)).orElseThrow().edition(), oldEdition + 2,
+            test.assertValueEqual(query(test, callbacks, session.records().history(historyId)).orElseThrow().edition(), oldEdition + 2,
                     "Rejected validation leaves the book edition unchanged");
-            test.assertValueEqual(query(test, callbacks, session.audits(null, 20, 0)).size(), 2,
+            test.assertValueEqual(query(test, callbacks, session.records().audits(null, 20, 0)).size(), 2,
                     "Only the successful correction writes are audited");
             // A void sets the clear aside: nobody's title, nothing on the board, the round itself kept.
             parses(test, dispatcher, admin, "ror admin void " + historyId + " 越权", false);
             int beforeVoid = output.messages.size();
             execute(dispatcher, owner, "ror admin void " + historyId);
             pumpUntil(test, callbacks, () -> output.messages.size() > beforeVoid && output.last().contains("已作废") && !session.mutationPending());
-            var voided = query(test, callbacks, session.history(historyId)).orElseThrow();
+            var voided = query(test, callbacks, session.records().history(historyId)).orElseThrow();
             test.assertTrue(voided.voided() && voided.edition() == oldEdition + 3 && voided.effectiveWinner().isEmpty(),
                     "The void is the next edition and crowns nobody");
-            test.assertTrue(query(test, callbacks, session.leaderboard(10, 0)).isEmpty(), "A voided clear leaves the board");
-            test.assertTrue(query(test, callbacks, session.history(10, 0)).stream().anyMatch(r -> r.roundId().equals(historyId)),
+            test.assertTrue(query(test, callbacks, session.records().leaderboard(10, 0)).isEmpty(), "A voided clear leaves the board");
+            test.assertTrue(query(test, callbacks, session.records().history(10, 0)).stream().anyMatch(r -> r.roundId().equals(historyId)),
                     "A voided round stays among the rounds");
             int beforeTwice = output.messages.size();
             execute(dispatcher, owner, "ror admin void " + historyId + " 再作废一次");
@@ -210,11 +210,11 @@ public final class AdminCommandGameTest {
             int beforeUnvoid = output.messages.size();
             execute(dispatcher, owner, "ror admin unvoid " + historyId + " 误操作");
             pumpUntil(test, callbacks, () -> output.messages.size() > beforeUnvoid && output.last().contains("已恢复") && !session.mutationPending());
-            var restored = query(test, callbacks, session.history(historyId)).orElseThrow();
+            var restored = query(test, callbacks, session.records().history(historyId)).orElseThrow();
             test.assertTrue(!restored.voided() && restored.effectiveWinner().equals(Optional.of(historicalPlayer))
                     && restored.challengeMillis() == 4000L, "Restoring lands on the edition the void set aside");
-            test.assertValueEqual(query(test, callbacks, session.leaderboard(10, 0)).size(), 1, "The restored clear ranks again");
-            var voidAudits = query(test, callbacks, session.audits(historyId, 20, 0)).stream().map(a -> a.action()).toList();
+            test.assertValueEqual(query(test, callbacks, session.records().leaderboard(10, 0)).size(), 1, "The restored clear ranks again");
+            var voidAudits = query(test, callbacks, session.records().audits(historyId, 20, 0)).stream().map(a -> a.action()).toList();
             test.assertTrue(voidAudits.contains("VOID_RECORD") && voidAudits.contains("UNVOID_RECORD"), "Void and restore are audited");
             // A new season starts boards and titles afresh without losing a round.
             long first = dev.rushorrot.core.record.Season.firstRoundStartedDuring(session.snapshot().orElseThrow());
@@ -222,10 +222,10 @@ public final class AdminCommandGameTest {
             int beforeSeason = output.messages.size();
             execute(dispatcher, owner, "ror admin season new 测试赛季");
             pumpUntil(test, callbacks, () -> output.messages.size() > beforeSeason && output.last().contains("赛季已开始") && !session.mutationPending());
-            var seasons = query(test, callbacks, session.seasons());
+            var seasons = query(test, callbacks, session.records().seasons());
             test.assertTrue(seasons.size() == 2 && seasons.getLast().firstSequence() == first, "The second season starts at the chosen round");
-            test.assertTrue(query(test, callbacks, session.leaderboard(2, 10, 0)).isEmpty(), "The new season's board starts empty");
-            test.assertValueEqual(query(test, callbacks, session.leaderboard(1, 10, 0)).size(), 1, "The old season's board is kept");
+            test.assertTrue(query(test, callbacks, session.records().leaderboard(2, 10, 0)).isEmpty(), "The new season's board starts empty");
+            test.assertValueEqual(query(test, callbacks, session.records().leaderboard(1, 10, 0)).size(), 1, "The old season's board is kept");
             test.assertFalse(output.hasTicketAfter(0), "Rule, correction and validation commands never request confirmation");
         }
         test.succeed();
@@ -261,7 +261,7 @@ public final class AdminCommandGameTest {
             test.assertTrue(session.competitionLocked(), "Abort locks competition at command acceptance");
             pumpUntil(test, callbacks, () -> !session.mutationPending());
             test.assertValueEqual(session.snapshot().orElseThrow().phase(), RoundPhase.ROTATING, "One abort command starts safe rotation");
-            var audits = query(test, callbacks, session.audits(initial.roundId(), 20, 0));
+            var audits = query(test, callbacks, session.records().audits(initial.roundId(), 20, 0));
             test.assertValueEqual(audits.size(), 2, "Start and abort each commit one audit");
             test.assertFalse(output.hasTicketAfter(0), "Start and abort never request confirmation");
         }
@@ -291,7 +291,7 @@ public final class AdminCommandGameTest {
             test.assertValueEqual(retries.get(), 1, "One retry command directly invokes the adapter once");
             test.assertValueEqual(session.snapshot().orElseThrow().roundId(), round.roundId(), "Retry preserves round identity");
             test.assertValueEqual(session.snapshot().orElseThrow().seed(), round.seed(), "Retry preserves seed");
-            test.assertValueEqual(query(test, callbacks, session.audits(round.roundId(), 20, 0)).getFirst().action(), "RETRY_WORLD",
+            test.assertValueEqual(query(test, callbacks, session.records().audits(round.roundId(), 20, 0)).getFirst().action(), "RETRY_WORLD",
                     "Retry records its durable intent");
             test.assertFalse(output.hasTicketAfter(0), "Retry never requests confirmation");
         }
@@ -363,7 +363,7 @@ public final class AdminCommandGameTest {
             execute(dispatcher, admin, "ror admin take all-players totem all");
             test.assertTrue(output.last().contains("分组里没有人持有复生图腾"), "A group holding nothing is refused as a whole");
             test.assertFalse(output.hasTicketAfter(firstMessage), "No adjustment requires confirm");
-            var audits = query(test, callbacks, session.audits(roundId, 20, 0));
+            var audits = query(test, callbacks, session.records().audits(roundId, 20, 0));
             test.assertValueEqual(audits.size(), 4, "Only the four successful adjustments are audited");
             test.assertTrue(audits.stream().allMatch(a -> a.action().equals("REVIVAL_ADJUST") && a.afterValue().contains("player=" + target)),
                     "Audit records the target and resulting balance");
@@ -445,7 +445,7 @@ public final class AdminCommandGameTest {
             try {
                 pumpUntil(test, callbacks, () -> now.apply(second).wallet().coins() == 12 && !session.mutationPending());
                 test.assertValueEqual(now.apply(first).wallet().coins(), 17, "The group reached the first monster");
-                var audits = query(test, callbacks, session.audits(roundId, 50, 0));
+                var audits = query(test, callbacks, session.records().audits(roundId, 50, 0));
                 test.assertValueEqual(audits.stream().filter(a -> a.action().equals("COINS_ADJUST")).count(), 3L,
                         "One audit per committed coin adjustment");
                 test.assertTrue(audits.stream().anyMatch(a -> a.action().equals("PAUSE"))
@@ -469,7 +469,7 @@ public final class AdminCommandGameTest {
                     pumpUntil(test, callbacks, () -> now.apply(second).wallet().coins() == 0 && !session.mutationPending());
                     test.assertTrue(output.messages.stream().anyMatch(m -> m.equals("First：身上已经没有怪物币，已跳过。")),
                             "The group skips the empty wallet and says so");
-                    var audits = query(test, callbacks, session.audits(roundId, 50, 0));
+                    var audits = query(test, callbacks, session.records().audits(roundId, 50, 0));
                     test.assertValueEqual(audits.stream().filter(a -> a.action().equals("COINS_ADJUST")).count(), 5L,
                             "Only the wallets actually emptied are audited");
                     session.close();
@@ -508,7 +508,7 @@ public final class AdminCommandGameTest {
         test.assertFalse(labels(dev.rushorrot.admin.AdminPages.bounty(live, players.get(human))).contains("解除锁定"), "Nothing to lift yet");
         var lockedPlayers = new java.util.LinkedHashMap<>(players);
         lockedPlayers.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, 0,
-                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 0, 0, Map.of(),
+                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 0, 0,
                 dev.rushorrot.core.round.MonsterWallet.EMPTY, 0, false, new dev.rushorrot.core.round.HumanThreat(1, 0, 0, java.util.Set.of(), 5)));
         var locked = new RoundSnapshot(roundId, 1, 123, 0, rules, RoundPhase.RUNNING, PauseReason.NONE, 5, 0, lockedPlayers, false, true, null);
         var lockedPage = dev.rushorrot.admin.AdminPages.bounty(locked, lockedPlayers.get(human));
@@ -665,7 +665,7 @@ public final class AdminCommandGameTest {
 
     private static Participant monster(UUID id, String name, Map<UUID, Long> locks) {
         return new Participant(id, name, ParticipantRole.MONSTER_LOBBY, false, false, 0, 0, 1, 0,
-                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 45_000_000_000L, 0, Map.of(), dev.rushorrot.core.round.MonsterWallet.EMPTY.credit(10), 0, false,
+                dev.rushorrot.core.round.MonsterRole.ZOMBIE, 45_000_000_000L, 0, dev.rushorrot.core.round.MonsterWallet.EMPTY.credit(10), 0, false,
                 dev.rushorrot.core.round.HumanThreat.NONE, locks);
     }
 

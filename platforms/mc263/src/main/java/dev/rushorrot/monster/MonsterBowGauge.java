@@ -12,8 +12,8 @@ import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * The experience bar a skeleton's bow borrows for a reading of its own (docs/plan/骷髅专武.md §8): the overdraw's
- * milliseconds now, the quiver's arrows later. The bar normally shows the monster's worth; while borrowed, every
+ * The experience bar a skeleton's bow borrows for the overdraw's milliseconds (docs/plan/骷髅专武.md §8), its one
+ * reading. The bar normally shows the monster's worth; while borrowed, every
  * experience packet the owner receives shows the reading instead, whatever sent it (the worth's update, a skin
  * refresh, vanilla's own resend), and the real experience never changes. Showing the reading again only needs a packet
  * of the real values, which the rewrite turns into the reading; {@link #clear} sends one that is left as it is.

@@ -6,7 +6,11 @@ package dev.rushorrot.core.round;
  * administrators, never player copy. Player wording lives in the platform layer.
  */
 public enum Refusal {
-    /** The server is still committing an earlier change or saving a checkpoint; retrying shortly will work. */
+    /**
+     * Transient and rare: a full checkpoint is being saved, or too many player requests are already queued. (A write in
+     * flight is not a reason: player requests wait for it.) Retrying shortly will work; an administrator's request still
+     * gets it while an earlier change is committing.
+     */
     BUSY,
     /** World or profile adapters are not attached yet. */
     NOT_READY,
@@ -27,7 +31,8 @@ public enum Refusal {
     CREEPER_NO_QUARRY,
     /** The creeper's chosen human has fewer than three bounty stars. */
     CREEPER_LOW_STARS,
-    SKILL_COOLDOWN,
+    /** A skeleton's reserve arrows (备箭) ran out; the next one is still coming. */
+    NO_ARROWS,
     /** The chosen human defeated this monster a moment ago; others may be hunted at once. */
     HUNT_LOCKED,
     /** As many monsters as the human's stars allow are already out on it; a slot frees when one of them ends. */

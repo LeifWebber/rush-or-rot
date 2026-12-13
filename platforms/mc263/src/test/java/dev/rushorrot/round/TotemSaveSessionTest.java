@@ -14,7 +14,7 @@ import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** {@link RoundSession#captureTotemSave}: the synchronous booking of an in-place revival (docs/plan/复生图腾掉落.md 2.5). */
+/** {@link TotemSaves#captureTotemSave}: the synchronous booking of an in-place revival (docs/plan/复生图腾掉落.md 2.5). */
 class TotemSaveSessionTest {
     private static final dev.rushorrot.core.round.TotemPlace PLACE = new dev.rushorrot.core.round.TotemPlace("minecraft:overworld", 0, 64, 0);
 
@@ -26,32 +26,32 @@ class TotemSaveSessionTest {
 
     @Test void aSaveIsBookedAtOnceCountsInFlightUntilItsCommitAndSpendsOneCharge() throws Exception {
         try (var session = open(seed(2))) {
-            assertTrue(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()));
-            assertEquals(1, session.pendingTotemSaves(human), "In flight from the moment the totem pops");
+            assertTrue(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()));
+            assertEquals(1, session.totemSaves().pendingTotemSaves(human), "In flight from the moment the totem pops");
             assertEquals(2, charges(session), "Nothing is committed yet");
-            assertTrue(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "A second charge can save again before the first commits");
-            assertEquals(2, session.pendingTotemSaves(human));
-            assertFalse(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "Every committed charge is already in flight");
-            assertEquals(2, session.pendingTotemSaves(human), "A refused save books nothing");
-            pump(() -> !session.mutationPending() && session.pendingTotemSaves(human) == 0);
+            assertTrue(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "A second charge can save again before the first commits");
+            assertEquals(2, session.totemSaves().pendingTotemSaves(human));
+            assertFalse(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "Every committed charge is already in flight");
+            assertEquals(2, session.totemSaves().pendingTotemSaves(human), "A refused save books nothing");
+            pump(() -> !session.mutationPending() && session.totemSaves().pendingTotemSaves(human) == 0);
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             assertEquals(0, charges(session));
             assertEquals(List.of("TOTEM_SAVE", "TOTEM_SAVE"), saves());
             var player = session.snapshot().orElseThrow().participants().get(human);
             assertEquals(ParticipantRole.HUMAN_ACTIVE, player.role(), "Saved in place: still the same human life");
             assertEquals(1, player.lifeSequence());
-            assertFalse(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "No charge left");
+            assertFalse(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "No charge left");
         }
     }
 
     @Test void anAdministratorsTakeStillBeingWrittenAlreadyBindsTheSave() throws Exception {
         try (var session = open(seed(2))) {
             var reply = new java.util.concurrent.atomic.AtomicReference<RoundSession.Reply>();
-            session.adminRevival(round, human, 1, 2, -2, "operator", "清空", reply::set);
+            session.admin().adminRevival(round, human, 1, 2, -2, "operator", "清空", reply::set);
             assertNull(reply.get(), "The take is still being written");
             assertEquals(2, charges(session), "Nothing is committed yet");
-            assertEquals(0, session.totemChargesLeft(human), "The inventory already shows none left");
-            assertFalse(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()),
+            assertEquals(0, session.totemSaves().totemChargesLeft(human), "The inventory already shows none left");
+            assertFalse(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()),
                     "A totem being taken back cannot pop and then void for free");
             pump(() -> reply.get() != null && !session.mutationPending());
             assertTrue(reply.get().success(), reply.get().message());
@@ -61,38 +61,38 @@ class TotemSaveSessionTest {
 
     @Test void onlyTheCommittedActiveHumanOfThisRoundAndLifeWithAChargeCanBeSaved() throws Exception {
         try (var session = open(seed(1))) {
-            assertFalse(session.captureTotemSave(UUID.randomUUID(), human, 1, Optional.empty(), Optional.empty()), "Another round");
-            assertFalse(session.captureTotemSave(round, human, 2, Optional.empty(), Optional.empty()), "Another life");
-            assertFalse(session.captureTotemSave(round, hunter, 1, Optional.empty(), Optional.empty()), "A monster player");
-            assertFalse(session.captureTotemSave(round, UUID.randomUUID(), 1, Optional.empty(), Optional.empty()), "Not a participant");
-            assertEquals(0, session.pendingTotemSaves(human));
-            assertEquals(0, session.pendingTotemSaves(hunter));
+            assertFalse(session.totemSaves().captureTotemSave(UUID.randomUUID(), human, 1, Optional.empty(), Optional.empty()), "Another round");
+            assertFalse(session.totemSaves().captureTotemSave(round, human, 2, Optional.empty(), Optional.empty()), "Another life");
+            assertFalse(session.totemSaves().captureTotemSave(round, hunter, 1, Optional.empty(), Optional.empty()), "A monster player");
+            assertFalse(session.totemSaves().captureTotemSave(round, UUID.randomUUID(), 1, Optional.empty(), Optional.empty()), "Not a participant");
+            assertEquals(0, session.totemSaves().pendingTotemSaves(human));
+            assertEquals(0, session.totemSaves().pendingTotemSaves(hunter));
             assertTrue(saves().isEmpty(), "Nothing was queued");
         }
         try (var session = open(seed(0))) {
-            assertFalse(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "No committed charge");
+            assertFalse(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "No committed charge");
         }
     }
 
     @Test void aLockedStoppingOrNotYetReadySessionSavesNobody() throws Exception {
         try (var session = TestSessions.open(seed(3), clock::get, callbacks::add)) {
             pump(() -> session.state() == RoundSession.State.OPEN);
-            assertFalse(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "Adapters not ready");
-            assertEquals(0, session.pendingTotemSaves(human));
+            assertFalse(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "Adapters not ready");
+            assertEquals(0, session.totemSaves().pendingTotemSaves(human));
         }
         try (var session = open(seed(3))) {
             assertTrue(session.beginFullCheckpoint(), "A full checkpoint can start");
             assertTrue(session.competitionLocked());
-            assertFalse(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "Locked while a full checkpoint saves");
+            assertFalse(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "Locked while a full checkpoint saves");
             session.endFullCheckpoint();
             pump(() -> !session.mutationPending());
             session.prepareStop();
-            assertFalse(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "Past the shutdown boundary");
-            assertEquals(0, session.pendingTotemSaves(human));
+            assertFalse(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "Past the shutdown boundary");
+            assertEquals(0, session.totemSaves().pendingTotemSaves(human));
         }
         try (var session = open(seed(3))) {
             session.close();
-            assertFalse(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "A closed session");
+            assertFalse(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "A closed session");
         }
     }
 
@@ -100,11 +100,11 @@ class TotemSaveSessionTest {
         try (var session = open(seed(400))) {
             int booked = 0;
             // Callbacks are not pumped: the first save is the write in flight, the rest wait in the queue.
-            while (session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty())) booked++;
+            while (session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty())) booked++;
             assertEquals(1 + 256, booked, "The write in flight plus a full queue");
-            assertEquals(booked, session.pendingTotemSaves(human), "Exactly the queued saves are in flight");
+            assertEquals(booked, session.totemSaves().pendingTotemSaves(human), "Exactly the queued saves are in flight");
             assertEquals(RoundSession.State.OPEN, session.state(), "A refused save does not fail the session");
-            pump(() -> !session.mutationPending() && session.pendingTotemSaves(human) == 0);
+            pump(() -> !session.mutationPending() && session.totemSaves().pendingTotemSaves(human) == 0);
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             assertEquals(400 - booked, charges(session));
         }
@@ -112,13 +112,13 @@ class TotemSaveSessionTest {
 
     @Test void aLethalHitInTheSameTickAfterThePopSpendsTheChargeOnceAndTheDeathFollowsIt() throws Exception {
         try (var session = open(seed(1))) {
-            assertTrue(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()));
+            assertTrue(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()));
             // The stack in hand is gone; the next lethal hit of the same tick kills, and its batch queues behind the save.
-            assertFalse(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "The only charge is in flight");
+            assertFalse(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()), "The only charge is in flight");
             UUID batch = UUID.randomUUID();
             assertTrue(session.captureDeath(round, human, 1, 0, batch, Optional.empty(), false, Optional.empty()));
             session.finishDamageBatch(round, batch);
-            pump(() -> !session.mutationPending() && session.pendingTotemSaves(human) == 0);
+            pump(() -> !session.mutationPending() && session.totemSaves().pendingTotemSaves(human) == 0);
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
             assertEquals(List.of("TOTEM_SAVE"), saves(), "Never voided");
             assertTrue(committed.indexOf("TOTEM_SAVE") < committed.indexOf("DEATH_BATCH"), "The save commits before the death: " + committed);
@@ -135,11 +135,11 @@ class TotemSaveSessionTest {
             session.finishDamageBatch(round, batch);
             assertTrue(session.mutationPending(), "The death is being written");
             // The committed snapshot still shows the life: the session books, the engine voids it behind the death.
-            assertTrue(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()));
-            assertEquals(1, session.pendingTotemSaves(human));
+            assertTrue(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()));
+            assertEquals(1, session.totemSaves().pendingTotemSaves(human));
             pump(() -> !session.mutationPending() && saves().contains("TOTEM_SAVE_VOID"));
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
-            assertEquals(0, session.pendingTotemSaves(human), "Released on the void commit");
+            assertEquals(0, session.totemSaves().pendingTotemSaves(human), "Released on the void commit");
             var player = session.snapshot().orElseThrow().participants().get(human);
             assertEquals(ParticipantRole.MONSTER_LOBBY, player.role());
             assertEquals(1, player.revivalCharges(), "A void spends nothing");
@@ -150,8 +150,8 @@ class TotemSaveSessionTest {
         try (var session = open(seed(2))) {
             var monster = new CombatOrigin(round, UUID.randomUUID(), new CombatActor(hunter, ParticipantRole.MONSTER_DEPLOYED, 1, 1),
                     AttackKind.MELEE, Optional.empty(), List.of());
-            assertTrue(session.captureTotemSave(round, human, 1, Optional.of(monster), Optional.empty()));
-            pump(() -> !session.mutationPending() && session.pendingTotemSaves(human) == 0);
+            assertTrue(session.totemSaves().captureTotemSave(round, human, 1, Optional.of(monster), Optional.empty()));
+            pump(() -> !session.mutationPending() && session.totemSaves().pendingTotemSaves(human) == 0);
             var after = session.snapshot().orElseThrow();
             assertEquals(1, after.participants().get(human).revivalCharges());
             assertEquals(1, after.participants().get(hunter).revivalCharges(), "Forcing the totem counts as the monster's kill");
@@ -166,15 +166,15 @@ class TotemSaveSessionTest {
             var seen = new ArrayList<Boolean>();
             // The committed listener runs after the save is released: it sees the registration, no longer the flight.
             session.onCommitted((before, after) -> {
-                if (session.committedEventType().startsWith("TOTEM_SAVE")) seen.add(session.totemSaveDropInFlight(token));
+                if (session.committedEventType().startsWith("TOTEM_SAVE")) seen.add(session.totemSaves().totemSaveDropInFlight(token));
                 committed.add(session.committedEventType());
             });
-            assertTrue(session.captureTotemSave(round, human, 1, Optional.of(hit), Optional.of(new dev.rushorrot.core.round.TotemDropSpot(token, PLACE))));
-            assertTrue(session.totemSaveDropInFlight(token), "In flight until its save commits");
-            assertFalse(session.totemSaveDropInFlight(unknown));
-            pump(() -> !session.mutationPending() && session.pendingTotemSaves(human) == 0);
+            assertTrue(session.totemSaves().captureTotemSave(round, human, 1, Optional.of(hit), Optional.of(new dev.rushorrot.core.round.TotemDropSpot(token, PLACE))));
+            assertTrue(session.totemSaves().totemSaveDropInFlight(token), "In flight until its save commits");
+            assertFalse(session.totemSaves().totemSaveDropInFlight(unknown));
+            pump(() -> !session.mutationPending() && session.totemSaves().pendingTotemSaves(human) == 0);
             assertEquals(List.of(false), seen);
-            assertFalse(session.totemSaveDropInFlight(token));
+            assertFalse(session.totemSaves().totemSaveDropInFlight(token));
             var after = session.snapshot().orElseThrow();
             assertEquals(1, after.participants().get(human).revivalCharges());
             assertEquals(0, after.participants().get(rival).revivalCharges(), "The attacker earns nothing by itself");
@@ -190,9 +190,9 @@ class TotemSaveSessionTest {
             UUID batch = UUID.randomUUID(), token = UUID.randomUUID();
             assertTrue(session.captureDeath(round, human, 1, 0, batch, Optional.empty(), false, Optional.empty()));
             session.finishDamageBatch(round, batch);
-            assertTrue(session.captureTotemSave(round, human, 1, Optional.of(hit), Optional.of(new dev.rushorrot.core.round.TotemDropSpot(token, PLACE))));
+            assertTrue(session.totemSaves().captureTotemSave(round, human, 1, Optional.of(hit), Optional.of(new dev.rushorrot.core.round.TotemDropSpot(token, PLACE))));
             pump(() -> !session.mutationPending() && saves().contains("TOTEM_SAVE_VOID"));
-            assertFalse(session.totemSaveDropInFlight(token));
+            assertFalse(session.totemSaves().totemSaveDropInFlight(token));
             assertTrue(session.snapshot().orElseThrow().looseTotems().isEmpty());
         }
     }
@@ -200,10 +200,10 @@ class TotemSaveSessionTest {
     @Test void closingTheSessionDrainsAndReleasesEveryQueuedSave() throws Exception {
         Path path = seed(2);
         var session = open(path);
-        assertTrue(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()));
-        assertTrue(session.captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()));
+        assertTrue(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()));
+        assertTrue(session.totemSaves().captureTotemSave(round, human, 1, Optional.empty(), Optional.empty()));
         session.close();
-        assertEquals(0, session.pendingTotemSaves(human));
+        assertEquals(0, session.totemSaves().pendingTotemSaves(human));
         try (var store = new SqliteRoundStore(path, "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertEquals(0, saved.participants().get(human).revivalCharges(), "Both saves were written before the stop");
@@ -222,10 +222,10 @@ class TotemSaveSessionTest {
         var monster = new Participant(hunter, "Hunter", ParticipantRole.MONSTER_LOBBY, false, false, 100, 0, 1, false,
                 MonsterRole.ZOMBIE, 0, 0);
         var player = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, charges,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false);
         var players = new LinkedHashMap<UUID, Participant>(Map.of(hunter, monster, human, player));
         if (withRival) players.put(rival, new Participant(rival, "Rival", ParticipantRole.HUMAN_ACTIVE, false, false, 100, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false));
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false));
         var rules = RulesConfig.defaults();
         var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null);

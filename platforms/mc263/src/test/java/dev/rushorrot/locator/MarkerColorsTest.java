@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
+import dev.rushorrot.round.TestParticipants;
 import java.util.*;
 import net.minecraft.util.ARGB;
 import org.junit.jupiter.api.Test;
@@ -104,7 +105,7 @@ class MarkerColorsTest {
 
     static Participant participant(UUID id, ParticipantRole role) {
         boolean lobby = role == ParticipantRole.LOBBY;
-        return new Participant(id, "P", role, true, false, 0, lobby ? -1 : 0, lobby ? 0 : 1, 0, MonsterRole.ZOMBIE,
-                0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+        return TestParticipants.inRole(role, r -> new Participant(id, "P", r, true, false, 0, lobby ? -1 : 0, lobby ? 0 : 1, 0,
+                MonsterRole.ZOMBIE, 0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, MonsterWallet.EMPTY, 0, false));
     }
 }

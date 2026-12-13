@@ -172,7 +172,7 @@ final class RoundSessionTest {
             assertEquals(RoundSession.State.FAILED, session.state());
             assertTrue(session.snapshot().isEmpty());
             var answer = new AtomicReference<RoundSession.Reply>();
-            session.adminAbort("operator-test", "打开失败后不能管理", answer::set);
+            session.admin().adminAbort("operator-test", "打开失败后不能管理", answer::set);
             assertFalse(answer.get().success());
         }
         assertEquals("do not replace", Files.readString(parentFile));

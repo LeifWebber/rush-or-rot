@@ -274,7 +274,7 @@ public final class CampHonourGameTest {
         // A vault chestplate drawn in the courtyard: the elytra keeps the chest slot, the piece waits in the backpack.
         f.step(sequence, "Choose the zombie", reply -> f.session.requestMonsterRole(f.round().roundId(), f.a.id(),
                 f.participant(f.a).lifeSequence(), f.participant(f.a).monsterDeploymentSequence(), MonsterRole.ZOMBIE, reply));
-        f.step(sequence, "Grant coins for a trial key", reply -> f.session.adminCoins(f.round().roundId(), f.a.id(),
+        f.step(sequence, "Grant coins for a trial key", reply -> f.session.admin().adminCoins(f.round().roundId(), f.a.id(),
                 f.participant(f.a).lifeSequence(), f.participant(f.a).wallet().coins(),
                 f.participant(f.a).wallet().nextPrice(f.round().rules(), ShopOffer.TRIAL_KEY), "gametest", "试炼钥匙", reply));
         f.step(sequence, "Buy a trial key", reply -> f.session.requestShopPurchase(f.round().roundId(), f.a.id(),

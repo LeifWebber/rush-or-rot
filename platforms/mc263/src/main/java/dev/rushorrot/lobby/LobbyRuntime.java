@@ -84,6 +84,8 @@ public final class LobbyRuntime {
         final Map<UUID, Deployment> resumptions = new HashMap<>();
         final Map<UUID, Deployment> pending = new HashMap<>();
         final Map<UUID, Refund> refunds = new HashMap<>();
+        /** Refunds whose cancellation is requested and not answered yet; compensate asks again only after the reply. */
+        final Map<UUID, Refund> refunding = new HashMap<>();
         /** Courtyard seats in display-slot order; see {@link #seat}. */
         final ArrayList<GameProfile> slots = new ArrayList<>();
         final Map<UUID, Integer> deadAt = new HashMap<>();
@@ -127,30 +129,30 @@ public final class LobbyRuntime {
                 return contextAvailable(player, binding, context);
             }
             public java.util.concurrent.CompletionStage<Optional<dev.rushorrot.core.record.ChampionStand>> championStand() {
-                return session.championStand();
+                return session.records().championStand();
             }
             public java.util.concurrent.CompletionStage<dev.rushorrot.core.record.HonourRoll> honourRoll() {
-                return session.honourRoll();
+                return session.records().honourRoll();
             }
             public LobbyArchive.Source archive() {
                 return new LobbyArchive.Source() {
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.LeaderboardEntry>> fastest(int limit) {
-                        return session.leaderboard(limit, 0);
+                        return session.records().leaderboard(limit, 0);
                     }
                     public java.util.concurrent.CompletionStage<Optional<dev.rushorrot.core.record.ArchiveRound>> round(dev.rushorrot.core.lobby.ArchivePages.Seek seek) {
-                        return session.archiveRound(seek);
+                        return session.records().archiveRound(seek);
                     }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.RoundListing>> rounds(int limit, int offset) {
-                        return session.roundListings(limit, offset);
+                        return session.records().roundListings(limit, offset);
                     }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.Season>> pastSeasons() {
-                        return session.pastSeasons();
+                        return session.records().pastSeasons();
                     }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.LeaderboardEntry>> fastest(int season, int limit) {
-                        return session.leaderboard(season, limit, 0);
+                        return session.records().leaderboard(season, limit, 0);
                     }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.RoundListing>> rounds(int season, int limit, int offset) {
-                        return session.roundListings(season, limit, offset);
+                        return session.records().roundListings(season, limit, offset);
                     }
                 };
             }
@@ -187,13 +189,13 @@ public final class LobbyRuntime {
             }
         });
         // A save in flight already left the hand: the projection shows the balance it will commit to.
-        dev.rushorrot.revival.RevivalTotems.pendingSaves(server, session::pendingTotemSaves);
+        dev.rushorrot.revival.RevivalTotems.pendingSaves(server, session.totemSaves()::pendingTotemSaves);
         dev.rushorrot.revival.TotemSave.configure(server, (player, round, life, killCredit, drop) -> {
             // The body whose death AFTER_DEATH would capture, inside its lethal hit; the session decides the rest.
             if (!current(player, binding) || !PlayerProfiles.verifiedDyingRoundBody(player)
                     || ((dev.rushorrot.player.ProfileTagged) player).ror$lifeSequence() != life
-                    || !session.captureTotemSave(round, player.getUUID(), life, killCredit, drop)) return OptionalInt.empty();
-            return OptionalInt.of(session.totemChargesLeft(player.getUUID()));
+                    || !session.totemSaves().captureTotemSave(round, player.getUUID(), life, killCredit, drop)) return OptionalInt.empty();
+            return OptionalInt.of(session.totemSaves().totemChargesLeft(player.getUUID()));
         });
         dev.rushorrot.locator.TotemWaypoints.configure(server, new dev.rushorrot.locator.TotemWaypoints.Access() {
             @Override public Optional<RoundSnapshot> committed() { return session.snapshot(); }
@@ -201,7 +203,7 @@ public final class LobbyRuntime {
         });
         dev.rushorrot.revival.TotemTab.configure(server, new dev.rushorrot.revival.TotemTab.Access() {
             @Override public Optional<RoundSnapshot> committed() { return session.snapshot(); }
-            @Override public int chargesLeft(UUID player) { return session.totemChargesLeft(player); }
+            @Override public int chargesLeft(UUID player) { return session.totemSaves().totemChargesLeft(player); }
         });
         dev.rushorrot.revival.TotemDrops.configure(server, new dev.rushorrot.revival.TotemDrops.Access() {
             @Override public Optional<RoundSnapshot> view() { return session.view(); }
@@ -215,7 +217,7 @@ public final class LobbyRuntime {
                     java.util.function.Consumer<RoundSession.Reply> reply) {
                 session.requestLooseTotemPickup(round, token, player, life, sortie, reply);
             }
-            @Override public boolean saveInFlight(UUID token) { return session.totemSaveDropInFlight(token); }
+            @Override public boolean saveInFlight(UUID token) { return session.totemSaves().totemSaveDropInFlight(token); }
             @Override public void relocate(UUID round, UUID token, dev.rushorrot.core.round.TotemPlace place) {
                 session.looseTotemMoved(round, token, place);
             }
@@ -586,7 +588,7 @@ public final class LobbyRuntime {
     }
     private static void compensate(Binding b, Refund refund) {
         var d = refund.deployment; var id = d.identity.hunter();
-        if (b.session.mutationPending()) return;
+        if (b.refunding.get(id) == refund) return;
         var r = b.session.snapshot().orElse(null);
         var p = r == null ? null : r.participants().get(id);
         if (r == null || !d.identity.round().equals(r.roundId()) || p == null || p.lifeSequence() != d.identity.hunterLife()
@@ -594,13 +596,15 @@ public final class LobbyRuntime {
             b.refunds.remove(id, refund); b.pending.remove(id, d); b.committing.remove(id);
             searchFailed(b, d, "情况有变，追猎取消"); return;
         }
+        b.refunding.put(id, refund);
         b.session.requestMonsterDeployCancelled(d.identity.round(), id, d.identity.hunterLife(), d.sortie + 1, refunded -> {
+            b.refunding.remove(id, refund);
             if (!refunded.success()) {
                 if (b.session.state() == RoundSession.State.FAILED || b.session.competitionLocked()) {
                     Notices.refuse(d.player, "出击出错，请联系管理员");
                     Notices.operators(d.player.level().getServer(), d.player.getScoreboardName() + " 出击退回失败：" + refunded.message());
                 }
-                return; // Transient queued death/connection write: retain the exact refund and retry after it drains.
+                return; // Refused against the round as it stood (a death or disconnect queued ahead): keep the refund; the next tick checks it again.
             }
             b.refunds.remove(id, refund); b.pending.remove(id, d); b.committing.remove(id);
             d.sortie++;
@@ -942,7 +946,7 @@ public final class LobbyRuntime {
         if (!before.roundId().equals(after.roundId())) {
             for (var player : server.getPlayerList().getPlayers()) if (MonsterRoles.isMonster(player)) MonsterRoles.clear(player);
             b.pending.values().forEach(d -> d.cancelled = true);
-            b.searches.clear(); b.resumptions.clear(); b.pending.clear(); b.refunds.clear(); b.channels.clear(); b.returning.clear(); b.retracks.clear(); b.committing.clear(); b.retryAt.clear(); b.displays.clear(); return;
+            b.searches.clear(); b.resumptions.clear(); b.pending.clear(); b.refunds.clear(); b.refunding.clear(); b.channels.clear(); b.returning.clear(); b.retracks.clear(); b.committing.clear(); b.retryAt.clear(); b.displays.clear(); return;
         }
         if (dev.rushorrot.celebration.CelebrationRuntime.successful(after)) {
             b.searches.clear(); b.resumptions.clear(); b.channels.clear(); b.retracks.clear(); return;
@@ -1618,7 +1622,10 @@ public final class LobbyRuntime {
         if (r.phase() != RoundPhase.RUNNING && r.phase() != RoundPhase.RESCUE) return "祭坛只在挑战进行中开放";
         if (p == null || !p.role().isMonster()) return "阵亡后才能在祭坛复生 · 参赛去集结区";
         if (p.role() != ParticipantRole.MONSTER_LOBBY || !p.online()) return HumanEntry.STEP_PENDING;
-        if (b.session.competitionLocked() || !lobbyAvailable(player, b)) return "服务器正忙，稍后再试";
+        if (b.session.competitionEnding()) return "本轮即将结束，祭坛关闭";
+        // What is left is brief: a full save or a restored checkpoint resuming, or this body being handed over.
+        if (b.session.competitionLocked()) return "服务器正忙，稍后再试";
+        if (!lobbyAvailable(player, b)) return HumanEntry.STEP_PENDING;
         if (!p.revivalEntitled()) return "你没有复生图腾 · 击杀人类可获得";
         var worlds = b.worlds.get();
         if (worlds == null || !worlds.ready() || !RoundWorldBundle.safeStanding(worlds.level(Level.OVERWORLD), worlds.spawn())) {

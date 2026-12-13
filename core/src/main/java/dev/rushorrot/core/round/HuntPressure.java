@@ -1,7 +1,9 @@
 package dev.rushorrot.core.round;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * How hard a human is pressed, by its bounty stars (docs/plan/悬赏分档与追猎强度.md). Monster strength itself stays
@@ -9,13 +11,18 @@ import java.util.Optional;
  * hunting it again, and what a sortie onto it carries. Every display, gate and kit reads these tables, so tuning
  * the balance happens here alone.
  *
- * <p>A sortie's <em>tier</em> is the stars of the human it was sent onto when it landed; a resumed pause takes the
- * lower of the paused tier and the new quarry's stars ({@link #resumedTier}).
+ * <p>Every table is indexed by stars, 1 to {@link Bounty#MAX_STARS}. A sortie reads its quarry's stars as they are now
+ * ({@link #quarryStars}): its bow and skills follow the quarry up and down, and hold at the quarry's last stars once it is
+ * no longer an active human, while the kit it landed with stays as issued until the next sortie from the camp issues a
+ * new one (§5.1).
  */
 public final class HuntPressure {
     private static final long[] LOCK_MILLIS = {120_000, 90_000, 60_000, 45_000, 30_000};
     private static final int[] STARTER_ADULT_EGGS = {0, 1, 2, 3, 3};
-    private static final long[] QUIVER_COOLDOWN_MILLIS = {40_000, 30_000, 20_000, 10_000, 10_000};
+    private static final int[] RESERVE_ARROWS = {3, 4, 5, 6, 7};
+    /** The most reserve arrows any stock holds: the highest cap ({@link #reserveArrows}); a stock above it never existed. */
+    public static final int MAX_RESERVE_ARROWS = java.util.Arrays.stream(RESERVE_ARROWS).max().orElseThrow();
+    private static final long[] RESERVE_INTERVAL_MILLIS = {4_000, 4_000, 3_000, 3_000, 2_000};
 
     /**
      * A sortie's spawn armour, rolled like vanilla's {@code Mob.populateDefaultEquipmentSlots}: one chance to wear any,
@@ -38,7 +45,7 @@ public final class HuntPressure {
         }
     }
 
-    /** Vanilla on hard with local difficulty at its peak: what every sortie wore before tiers. */
+    /** Vanilla on hard with local difficulty at its peak: what every sortie wore before stars mattered. */
     private static final ArmorRoll VANILLA = new ArmorRoll(0.15F, 0.1F, Optional.empty());
     private static final ArmorRoll[] ARMOR = {
             VANILLA,
@@ -50,7 +57,7 @@ public final class HuntPressure {
 
     private HuntPressure() {}
 
-    /** Bounty stars, or a sortie tier, clamped to the table. */
+    /** Bounty stars clamped to the tables' rows. */
     public static int tier(int stars) { return Math.max(1, Math.min(Bounty.MAX_STARS, stars)); }
 
     /** How many monsters may hunt the human at once, those still searching for a landing included. */
@@ -62,24 +69,42 @@ public final class HuntPressure {
     public static long lockNanos(int stars) { return lockMillis(stars) * 1_000_000L; }
 
     /** Adult zombie eggs a zombie sortie brings of its own; bought eggs come on top. */
-    public static int starterAdultEggs(int tier) { return STARTER_ADULT_EGGS[tier(tier) - 1]; }
+    public static int starterAdultEggs(int stars) { return STARTER_ADULT_EGGS[tier(stars) - 1]; }
+
+    /** How many reserve arrows (备箭) a skeleton stocks up to (docs/plan/骷髅专武.md §5.1). */
+    public static int reserveArrows(int stars) { return RESERVE_ARROWS[tier(stars) - 1]; }
+
+    /** How long a skeleton takes to stock one more reserve arrow (docs/plan/骷髅专武.md §5.1). */
+    public static long reserveIntervalMillis(int stars) { return RESERVE_INTERVAL_MILLIS[tier(stars) - 1]; }
+
+    public static ArmorRoll armor(int stars) { return ARMOR[tier(stars) - 1]; }
+
+    private static final double[] ARMS_SHARE = {0.50, 0.60, 0.70, 0.80, 1.00};
 
     /**
-     * A skeleton's rest after its quiver window ends (docs/plan/骷髅专武.md §5.1); {@link MonsterSkill#SKELETON_QUIVER}
-     * reserves it together with the window.
+     * How much of each bow upgrade's gain in pace and in damage over level 1 a sortie onto a quarry of {@code stars}
+     * brings: the shorter draw, the shorter rest after a shot and the harder hit (docs/plan/骷髅专武.md 第 7 节). The
+     * skeleton's bow upgrades only come into their own against five stars, but fewer stars never change where an arrow
+     * lands: arrow speed, spread, the longest charge and the held breath are the same whatever the quarry's stars.
      */
-    public static long quiverCooldownMillis(int tier) { return QUIVER_COOLDOWN_MILLIS[tier(tier) - 1]; }
-
-    public static ArmorRoll armor(int tier) { return ARMOR[tier(tier) - 1]; }
-
-    private static final double[] ARMS_SHARE = {0.40, 0.55, 0.70, 0.85, 1.00};
+    public static double armsShare(int stars) { return ARMS_SHARE[tier(stars) - 1]; }
 
     /**
-     * How much of each bow upgrade's gain over level 1 a sortie of {@code tier} brings (docs/plan/骷髅专武.md 第 7 节):
-     * the skeleton's bow upgrades only come into their own against five stars.
+     * The stars {@code monster}'s sortie is pressed by, the one place every reader of a sortie's stars asks. While its
+     * quarry is the active human it was sent onto, the quarry's current stars, read like every other reader of stars
+     * ({@link Bounty#stars(dev.rushorrot.core.config.RulesConfig, Participant)}, so an administrator's lock counts):
+     * they move with the quarry up and down. Once the quarry stopped being an active human (it fell, withdrew, was
+     * disqualified), the stars it had at that moment ({@link Sortie#quarryFell}), until the sortie ends, even when the
+     * quarry comes back to a new life meanwhile. One star for a monster not out on a quarry. A round already settled is
+     * frozen, so a sortie gathered into the winner's celebration reads its quarry's stars at the settlement, or at its
+     * fall before that.
      */
-    public static double armsShare(int tier) { return ARMS_SHARE[tier(tier) - 1]; }
-
-    /** A paused sortie never climbs: resuming onto a weaker human drops to its stars, onto a stronger one stays. */
-    public static int resumedTier(int pausedTier, int quarryStars) { return Math.min(tier(pausedTier), tier(quarryStars)); }
+    public static int quarryStars(RoundSnapshot round, UUID monster) {
+        var hunter = round.participants().get(Objects.requireNonNull(monster));
+        if (hunter == null || hunter.role() != ParticipantRole.MONSTER_DEPLOYED) return 1;
+        var fell = hunter.sortie().quarryFell();
+        if (fell.isPresent()) return fell.get();
+        return hunter.quarry().map(round.participants()::get)
+                .map(quarry -> tier(Bounty.stars(round.rules(), quarry))).orElse(1);
+    }
 }

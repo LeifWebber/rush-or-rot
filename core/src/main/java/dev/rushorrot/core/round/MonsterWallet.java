@@ -8,7 +8,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -44,16 +43,13 @@ import java.util.UUID;
  * @param sortieGather per-human hits the skeleton's gathering skill ({@link BowSkill#GATHER}) counted in the current or
  *                     most recently ended deployment, under {@link MonsterCoins#GATHER_CAP}. Kept apart from
  *                     {@code sortieDamage} and reset with it, but never part of the monster's worth
- * @param sneakSkill   which of the two sneaking bow skills ({@link BowSkill#sneak}) this monster life earned first, if
- *                     any: only that one is kept, the other direction reaching its top level later grants none
- *                     (docs/plan/骷髅专武.md 第 5 节)
  */
 public record MonsterWallet(int coins, boolean roleChosen,
                             Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                             Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                             int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked, int parkedGear,
                             CreeperTicket creeperTicket, long sortieInvestment, int netSpent,
-                            Map<UUID, DamageCredit> sortieGather, Optional<BowSkill> sneakSkill) {
+                            Map<UUID, DamageCredit> sortieGather) {
     /** The camp locker's capacity: a native large chest. */
     public static final int LOCKER_SLOTS = 54;
     /**
@@ -146,10 +142,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         gear = List.copyOf(gear); activeGear = List.copyOf(activeGear);
         sortieDamage = Map.copyOf(sortieDamage);
         sortieGather = Map.copyOf(sortieGather);
-        Objects.requireNonNull(parked); Objects.requireNonNull(creeperTicket); Objects.requireNonNull(sneakSkill);
-        var sneak = sneakSkill.orElse(null);
-        if (sneak != null && (!sneak.sneak() || BowArm.level(bought.getOrDefault(sneak.arm().offer(), 0)) != BowArm.MAX_LEVEL))
-            throw new IllegalArgumentException("A sneaking bow skill needs its direction at the top level");
+        Objects.requireNonNull(parked); Objects.requireNonNull(creeperTicket);
         if (coins < 0 || nextGearSerial < 0 || gear.size() + activeGear.size() > MAX_GEAR_RECORDS
                 || sortieDamage.size() > MAX_DAMAGE_VICTIMS || sortieGather.size() > MAX_DAMAGE_VICTIMS || parked.length() > MAX_PARKED_TEXT || sortieInvestment < 0
                 || netSpent < 0 || parkedGear < 0 || parkedGear > 0 && parked.isEmpty()) {
@@ -171,13 +164,13 @@ public record MonsterWallet(int coins, boolean roleChosen,
         }
     }
 
-    /** A wallet without bow skills or gathered hits, as stored before the skeleton's bow upgrades. */
+    /** A wallet without gathered hits, as stored before the skeleton's bow upgrades. */
     public MonsterWallet(int coins, boolean roleChosen, Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                          Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                          int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked, int parkedGear,
                          CreeperTicket creeperTicket, long sortieInvestment, int netSpent) {
         this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, parked, parkedGear,
-                creeperTicket, sortieInvestment, netSpent, Map.of(), Optional.empty());
+                creeperTicket, sortieInvestment, netSpent, Map.of());
     }
 
     /** A wallet with no paused sortie, as stored before deliberate returns could pause one. */
@@ -224,7 +217,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
                                List<GearPiece> newGear, List<GearPiece> newActiveGear, int serial,
                                Map<UUID, DamageCredit> damage) {
         return new MonsterWallet(newCoins, chosen, newBought, newOrder, newActive, newGear, newActiveGear,
-                serial, damage, parked, parkedGear, creeperTicket, sortieInvestment, netSpent, sortieGather, sneakSkill);
+                serial, damage, parked, parkedGear, creeperTicket, sortieInvestment, netSpent, sortieGather);
     }
 
     /**
@@ -237,22 +230,22 @@ public record MonsterWallet(int coins, boolean roleChosen,
 
     private MonsterWallet withNetSpent(int total) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, total, sortieGather, sneakSkill);
+                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, total, sortieGather);
     }
 
     private MonsterWallet withInvestment(long investment) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, investment, netSpent, sortieGather, sneakSkill);
+                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, investment, netSpent, sortieGather);
     }
 
     private MonsterWallet withGather(Map<UUID, DamageCredit> gather) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, netSpent, gather, sneakSkill);
+                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, netSpent, gather);
     }
 
     private MonsterWallet withTicket(int newCoins, CreeperTicket ticket, long investment) {
         return new MonsterWallet(newCoins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, parkedGear, ticket, investment, netSpent, sortieGather, sneakSkill);
+                nextGearSerial, sortieDamage, parked, parkedGear, ticket, investment, netSpent, sortieGather);
     }
 
     public MonsterWallet credit(int amount) {
@@ -364,13 +357,9 @@ public record MonsterWallet(int coins, boolean roleChosen,
         int price = nextPrice(rules, offer);
         if (price != expectedPrice) throw new IllegalStateException("价格已变化，请重新选择交易。");
         if (coins < price) throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + price + "，现有 " + coins + "。");
-        var newBought = add(bought, offer, 1);
-        // The first sneaking bow skill earned is kept; the other direction reaching its top level later grants none.
-        var sneak = sneakSkill.or(() -> BowArm.of(offer).map(BowArm::skill)
-                .filter(skill -> skill.sneak() && BowArm.level(newBought.get(offer)) == BowArm.MAX_LEVEL));
-        return new MonsterWallet(coins - price, roleChosen, newBought, offer.permanent() ? order : add(order, offer, 1), active,
+        return new MonsterWallet(coins - price, roleChosen, add(bought, offer, 1), offer.permanent() ? order : add(order, offer, 1), active,
                 gear, activeGear, nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, netSpent,
-                sortieGather, sneak).spent(price);
+                sortieGather).spent(price);
     }
 
     /**
@@ -392,8 +381,8 @@ public record MonsterWallet(int coins, boolean roleChosen,
      * earned. Bought in the camp only, so they hold still for a whole sortie.
      */
     public BowArms bowArms() {
-        return BowArms.of(BowArm.level(bought(ShopOffer.ARMS_ASSAULT)), BowArm.level(bought(ShopOffer.ARMS_STEADY)),
-                BowArm.level(bought(ShopOffer.ARMS_HEAVY)), sneakSkill);
+        return new BowArms(BowArm.level(bought(ShopOffer.ARMS_ASSAULT)), BowArm.level(bought(ShopOffer.ARMS_STEADY)),
+                BowArm.level(bought(ShopOffer.ARMS_HEAVY)));
     }
 
     /** Steps of a round-long upgrade bought so far. */
@@ -604,7 +593,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         if (Objects.requireNonNull(body).isEmpty()) throw new IllegalArgumentException("Empty parked body");
         return new MonsterWallet(coins, roleChosen, bought, order, Map.of(), gear, List.of(),
                 nextGearSerial, sortieDamage, body, Math.addExact(parkedGear, activeGear.size()), creeperTicket,
-                sortieInvestment, netSpent, sortieGather, sneakSkill);
+                sortieInvestment, netSpent, sortieGather);
     }
 
     /**
@@ -617,7 +606,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         var waiting = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
         bought.forEach((offer, count) -> { if (order.containsKey(offer) || offer.permanent()) waiting.put(offer, count); });
         return new MonsterWallet(coins, roleChosen, waiting, order, Map.of(), gear, List.of(), nextGearSerial, sortieDamage,
-                "", 0, creeperTicket, sortieInvestment, netSpent, sortieGather, sneakSkill);
+                "", 0, creeperTicket, sortieInvestment, netSpent, sortieGather);
     }
 
     /**

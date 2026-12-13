@@ -130,7 +130,7 @@ public final class CampTrophyGameTest {
         }).thenWaitUntil(f::settled).thenExecute(() -> {
             test.assertTrue(refs.floor.isRemoved() && f.held(f.taker).equals(List.of(refs.head)), "Its owner may take it back");
             var donor = f.p(f.donor);
-            f.session.adminCoins(f.id, donor.id(), donor.lifeSequence(), donor.wallet().coins(), 335 - donor.wallet().coins(), "gametest",
+            f.session.admin().adminCoins(f.id, donor.id(), donor.lifeSequence(), donor.wallet().coins(), 335 - donor.wallet().coins(), "gametest",
                     "怪物币袋", reply -> test.assertTrue(reply.success(), "The grant is accepted: " + reply.message()));
         }).thenWaitUntil(f::settled).thenExecute(() -> {
             // Above the highest price, every full ten is bagged; the loose rest still pays any one trade.
@@ -352,7 +352,7 @@ public final class CampTrophyGameTest {
         return heads;
     }
     private static Participant participant(TestClient c, ParticipantRole role, MonsterWallet wallet, List<Trophy> heads) {
-        return new Participant(c.id(), c.name(), role, true, false, 0, 0, 1, 0, MonsterRole.ZOMBIE, 0, 0, Map.of(),
+        return new Participant(c.id(), c.name(), role, true, false, 0, 0, 1, 0, MonsterRole.ZOMBIE, 0, 0,
                 wallet, 0, false, HumanThreat.NONE, Map.of(), WitchRecord.NONE, Sortie.NONE, false, new Trophies(heads, 0, List.of()));
     }
     private static CompoundTag unreadable() {

@@ -63,6 +63,14 @@ public final class MonsterCoins {
     public static final String SOULCATCHER_CAPACITY = "soulcatcher.capacity";
 
     /**
+     * How many creatures a zombie's soulcatcher holds once the witch has enlarged it {@code enlarged} times. Never above
+     * a native stack's 99, the count the witch's shelf shows it as.
+     */
+    public static int soulcatcherCapacity(RulesConfig rules, int enlarged) {
+        return Math.max(1, Math.min(99, rules.intValue(SOULCATCHER_CAPACITY) + enlarged));
+    }
+
+    /**
      * The revival supplies {@code rules} stock, cheapest base price first; equal prices keep declaration order. Sorted
      * from the round's own prices, so an operator's retuned price moves the offer along the shelf.
      */
