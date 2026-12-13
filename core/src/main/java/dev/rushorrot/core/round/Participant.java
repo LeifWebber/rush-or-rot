@@ -191,7 +191,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
                 wallet, 0);
     }
 
-    /** Compatibility for callers and snapshots from before the monster coin economy. */
+    /** A participant with an empty wallet: one that has not been a monster yet, or a fixture that needs no coins. */
     public Participant(UUID id, String name, ParticipantRole role, boolean online, boolean ready,
                        long humanNanos, long joinedAtChallengeNanos, int lifeSequence,
                        int revivalCharges,

@@ -321,7 +321,7 @@ public final class LobbyRuntime {
         if (b.committing.contains(p.id()) || b.resumptions.containsKey(p.id())) {
             Notices.hint(player, "正在出击……"); return;
         }
-        if (revivalFirst(player, round, p)) return;
+        if (revivalFirst(player, p)) return;
         if (round.adminPaused()) { Notices.refuse(player, PAUSED); return; }
         var quarry = round.participants().get(targetId);
         var sortieRefusal = sortieRefusal(round, p, targetId);
@@ -980,7 +980,7 @@ public final class LobbyRuntime {
         }
     }
     /** A camp monster holding a revival is pointed to the altar instead of hunting, choosing or shopping. */
-    public static boolean revivalFirst(ServerPlayer player, RoundSnapshot round, dev.rushorrot.core.round.Participant p) {
+    public static boolean revivalFirst(ServerPlayer player, dev.rushorrot.core.round.Participant p) {
         if (!p.revivalEntitled()) return false;
         Notices.refuse(player, Replies.REVIVAL_FIRST);
         sound(player, false);
@@ -1124,7 +1124,7 @@ public final class LobbyRuntime {
         if (b.committing.contains(p.id()) || b.resumptions.containsKey(p.id())) {
             Notices.refuse(player, "正在出击，稍等片刻"); return;
         }
-        if (role != null && revivalFirst(player, r, p)) return;
+        if (role != null && revivalFirst(player, p)) return;
         if (role == null) return;
         boolean unlocking = !p.wallet().sortieUnlocked(role);
         // A second payment at the creeper's booth calls lightning down on a creeper already let out (§7); any other

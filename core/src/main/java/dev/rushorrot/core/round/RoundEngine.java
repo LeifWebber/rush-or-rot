@@ -494,7 +494,7 @@ public final class RoundEngine {
             int life, int sortie, MonsterRole role) {
         RoundSnapshot before = capture();
         var player = requireMonster(before, roundId, playerId, life, sortie, ParticipantRole.MONSTER_LOBBY);
-        requireNoRevival(before.rules(), player);
+        requireNoRevival(player);
         Objects.requireNonNull(role);
         player = unlockSortie(before, player, role);
         return monsterProposal(eventId, "MONSTER_SELECTION", before,
@@ -509,7 +509,7 @@ public final class RoundEngine {
             int expectedPrice) {
         RoundSnapshot before = capture();
         var player = requireMonster(before, roundId, playerId, life, sortie, ParticipantRole.MONSTER_LOBBY);
-        requireNoRevival(before.rules(), player);
+        requireNoRevival(player);
         if (player.monsterRole() != CreeperTicket.ROLE) throw new IllegalStateException("请先选择苦力怕。");
         int price = MonsterCoins.creeperChargePrice(before.rules());
         if (price != expectedPrice) throw new IllegalStateException("价格已变化，请重新右键苦力怕展位。");
@@ -561,7 +561,7 @@ public final class RoundEngine {
         if (before.adminPaused()) throw new Refusal.Exception(Refusal.PAUSED, "比赛已暂停，暂时不能出击。");
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence,
                 ParticipantRole.MONSTER_LOBBY);
-        requireNoRevival(before.rules(), player);
+        requireNoRevival(player);
         if (player.monsterCooldownNanos() != 0) throw new IllegalStateException("Monster deployment cooldown has not elapsed");
         return player.deployMonster(onto).withWallet(player.wallet().deploy(before.rules(), player.monsterRole()));
     }
@@ -995,7 +995,7 @@ public final class RoundEngine {
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
         requireOpenRescue(before);
-        requireNoRevival(before.rules(), player);
+        requireNoRevival(player);
         return player;
     }
 
@@ -1003,7 +1003,7 @@ public final class RoundEngine {
     public static final String REVIVAL_FIRST = "你持有复生次数，请先到营地的复生祭坛待满 4 秒复生。";
 
     /** A monster holding a revival returns to the race instead of hunting on. */
-    private static void requireNoRevival(RulesConfig rules, Participant player) {
+    private static void requireNoRevival(Participant player) {
         if (player.revivalEntitled()) throw new Refusal.Exception(Refusal.REVIVAL_FIRST, REVIVAL_FIRST);
     }
 

@@ -71,7 +71,7 @@ public final class MonsterVaults {
         if (p == null || !access.eligible(player)) {
             dev.rushorrot.notice.Notices.hint(player, "宝库只对营地里待命的怪物开放"); fail(player, pos); return;
         }
-        if (LobbyRuntime.revivalFirst(player, r, p)) { fail(player, pos); return; }
+        if (LobbyRuntime.revivalFirst(player, p)) { fail(player, pos); return; }
         if (!p.monsterRole().handed() || !p.wallet().roleChosen()) {
             dev.rushorrot.notice.Notices.hint(player, dev.rushorrot.monster.MonsterForm.labels(MonsterRole::handed, "和") + "才能开启宝库");
             fail(player, pos); return;
