@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
+import dev.rushorrot.round.TestParticipants;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,8 @@ class TotemWaypointsTest {
     private static final TotemPlace DEEP = new TotemPlace(NETHER, 1, 40, 1);
 
     private static Participant participant(UUID id, ParticipantRole role, boolean online, int life) {
-        return new Participant(id, "P", role, online, false, 0, 0, life, 0, MonsterRole.ZOMBIE, 0, role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, MonsterWallet.EMPTY, 0, false);
+        return TestParticipants.inRole(role, r -> new Participant(id, "P", r, online, false, 0, 0, life, 0, MonsterRole.ZOMBIE, 0,
+                role == ParticipantRole.MONSTER_DEPLOYED ? 1 : 0, MonsterWallet.EMPTY, 0, false));
     }
 
     private static LooseTotem totem(TotemPlace place) {

@@ -542,8 +542,8 @@ public final class RoundEngine {
             throw new Refusal.Exception(Refusal.HUNT_LOCKED, "这只怪物在追猎这名人类时阵亡，锁定尚未结束。");
         if (huntersOn(before, request.target()) >= HuntPressure.concurrentHunters(stars))
             throw new Refusal.Exception(Refusal.HUNT_FULL, "追猎这名人类的怪物已满。");
-        var deployed = deployMonster(before, request.round(), request.hunter(), request.hunterLife(), sortie)
-                .withSortie(Sortie.onto(request.target()));
+        var deployed = deployMonster(before, request.round(), request.hunter(), request.hunterLife(), sortie,
+                Sortie.onto(request.target()));
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         players.put(deployed.id(), deployed);
         return proposal(eventId, "MONSTER_DEPLOY", before, before.phase(), before.remainingPhaseNanos(), players, before.result(), false);
@@ -557,16 +557,14 @@ public final class RoundEngine {
     }
 
     private static Participant deployMonster(RoundSnapshot before, UUID roundId, UUID playerId,
-            int expectedLifeSequence, int expectedDeploymentSequence) {
+            int expectedLifeSequence, int expectedDeploymentSequence, Sortie onto) {
         requireOpenRescue(before);
         if (before.adminPaused()) throw new Refusal.Exception(Refusal.PAUSED, "比赛已暂停，暂时不能出击。");
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence,
                 ParticipantRole.MONSTER_LOBBY);
         requireNoRevival(before.rules(), player);
         if (player.monsterCooldownNanos() != 0) throw new IllegalStateException("Monster deployment cooldown has not elapsed");
-        var deployed = player.deployMonster();
-        deployed = deployed.withWallet(player.wallet().deploy(before.rules(), player.monsterRole()));
-        return deployed;
+        return player.deployMonster(onto).withWallet(player.wallet().deploy(before.rules(), player.monsterRole()));
     }
 
     /**

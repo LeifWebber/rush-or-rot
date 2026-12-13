@@ -310,8 +310,8 @@ class RoundSnapshotCodecTest {
     }
 
     @Test void sortiesRoundTripAndOnlyAMonsterOutHuntingKnowsItsQuarry() {
-        var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_DEPLOYED, true, false,
-                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 1).withSortie(Sortie.onto(KILLER));
+        var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_LOBBY, true, false,
+                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 1).deployedOn(Sortie.onto(KILLER));
         var killer = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, hunter, KILLER, killer), false, false, null);
@@ -331,10 +331,40 @@ class RoundSnapshotCodecTest {
         assertEquals("Sortie the participant cannot hold", error.getCause().getMessage());
     }
 
+    @Test void aDeployedMonsterWithoutAQuarryIsRejected() throws Exception {
+        // No encoder writes one: write a camp monster with no sortie, then relabel it as out.
+        var camper = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_LOBBY, true, false,
+                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 1);
+        var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
+                900_000, 0, Map.of(VICTIM, camper), false, false, null);
+        byte[] bytes = RoundSnapshotCodec.encode(snapshot);
+        assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
+        var lobby = new ByteArrayOutputStream(); text(new DataOutputStream(lobby), ParticipantRole.MONSTER_LOBBY.name());
+        var deployed = new ByteArrayOutputStream(); text(new DataOutputStream(deployed), ParticipantRole.MONSTER_DEPLOYED.name());
+        byte[] relabelled = replaceOnce(bytes, lobby.toByteArray(), deployed.toByteArray());
+        var error = assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(relabelled));
+        assertEquals("A deployed monster must hunt a quarry", error.getCause().getMessage(),
+                "The failure names the constraint the participant broke");
+    }
+
+    private static byte[] replaceOnce(byte[] bytes, byte[] from, byte[] to) {
+        int at = -1;
+        for (int i = 0; i + from.length <= bytes.length; i++) {
+            if (Arrays.equals(bytes, i, i + from.length, from, 0, from.length)) {
+                assertEquals(-1, at, "the bytes to replace occur once");
+                at = i;
+            }
+        }
+        assertTrue(at >= 0, "the bytes to replace occur");
+        var out = new ByteArrayOutputStream();
+        out.write(bytes, 0, at); out.write(to, 0, to.length); out.write(bytes, at + from.length, bytes.length - at - from.length);
+        return out.toByteArray();
+    }
+
     @Test void theStarsAQuarryFellWithRoundTripAndRejectCorruption() {
-        var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_DEPLOYED, true, false,
+        var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_LOBBY, true, false,
                 10, 0, 2, 0, MonsterRole.SKELETON, 0, 1)
-                .withSortie(new Sortie(java.util.Optional.of(KILLER), false, java.util.Optional.empty(), java.util.Optional.of(4)));
+                .deployedOn(new Sortie(java.util.Optional.of(KILLER), false, java.util.Optional.empty(), java.util.Optional.of(4)));
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, hunter), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
@@ -352,9 +382,9 @@ class RoundSnapshotCodecTest {
 
     @Test void aSkeletonsReserveArrowsRoundTripAndRejectCorruption() {
         var reserve = new Sortie.Reserve(new ArrowReserve(2, 1_234_567L), 4);
-        var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_DEPLOYED, true, false,
+        var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_LOBBY, true, false,
                 10, 0, 2, 0, MonsterRole.SKELETON, 0, 1)
-                .withSortie(new Sortie(java.util.Optional.of(KILLER), false, java.util.Optional.of(reserve)));
+                .deployedOn(new Sortie(java.util.Optional.of(KILLER), false, java.util.Optional.of(reserve)));
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, hunter), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);

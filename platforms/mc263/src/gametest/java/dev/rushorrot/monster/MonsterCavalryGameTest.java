@@ -7,6 +7,7 @@ import dev.rushorrot.gametest.MonsterRoleGameTest;
 import dev.rushorrot.gametest.RuntimeFixtures;
 import dev.rushorrot.gametest.TestTeardown;
 import dev.rushorrot.hunt.SafeDeployment;
+import dev.rushorrot.gametest.TestParticipants;
 import java.util.*;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -1086,9 +1087,9 @@ public final class MonsterCavalryGameTest {
     private static MonsterCombatRuntime.Scope formalCombat(ServerPlayer monster, ServerPlayer human) {
         var level = monster.level(); var round = UUID.randomUUID();
         var participants = new HashMap<UUID, Participant>();
-        for (var player : List.of(monster, human)) participants.put(player.getUUID(), new Participant(player.getUUID(),
-                player.getGameProfile().name(), player == monster ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
-                true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1));
+        for (var player : List.of(monster, human)) participants.put(player.getUUID(), TestParticipants.inRole(
+                player == monster ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
+                r -> new Participant(player.getUUID(), player.getGameProfile().name(), r, true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1)));
         return RuntimeFixtures.monsterCombat(level.getServer(), new MonsterCombatRuntime.Access() {
             public Optional<RoundSnapshot> snapshot() { return Optional.of(new RoundSnapshot(round, 1, 42, 0, RulesConfig.defaults(),
                     RoundPhase.RUNNING, PauseReason.NONE, 0, 0, participants, false, false, null)); }
