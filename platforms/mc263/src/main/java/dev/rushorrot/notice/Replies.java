@@ -1,5 +1,8 @@
 package dev.rushorrot.notice;
 
+import dev.rushorrot.core.round.CreeperTicket;
+import dev.rushorrot.core.round.MonsterRole;
+import dev.rushorrot.monster.MonsterForm;
 import dev.rushorrot.round.RoundSession;
 import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
@@ -9,9 +12,27 @@ import org.slf4j.LoggerFactory;
 public final class Replies {
     private static final Logger LOGGER = LoggerFactory.getLogger(Replies.class);
     public static final String REVIVAL_FIRST = "你有复生图腾，现在只能去祭坛复生";
-    public static final String CREEPER_NO_QUARRY = "场上还没有三星以上的人类，苦力怕暂时无人可追";
-    public static final String CREEPER_LOW_STARS = "苦力怕只追三星以上的人类";
     private Replies() {}
+
+    // A role's star floor ({@link MonsterRole#minQuarryStars}) in words: the one source of these lines, which the
+    // engine's refusals and the courtyard's own checks both show.
+
+    /** e.g. 苦力怕只追三星以上; only for a role with a star floor. */
+    public static String onlyHunts(MonsterRole role) {
+        return MonsterForm.label(role) + "只追" + stars(role.minQuarryStars()) + "以上";
+    }
+    /** e.g. 苦力怕只追三星以上的人类: a hunt refused for the human's stars. */
+    public static String lowStars(MonsterRole role) { return onlyHunts(role) + "的人类"; }
+    /** e.g. 场上还没有三星以上的人类，苦力怕暂时无人可追: an unlock refused for want of any human worth it. */
+    public static String noQuarry(MonsterRole role) {
+        int floor = role.minQuarryStars();
+        return "场上还没有" + (floor > 0 ? stars(floor) + "以上的" : "") + "人类，" + MonsterForm.label(role) + "暂时无人可追";
+    }
+    /** 一星 to 九星; a star count outside that has no such words. */
+    public static String stars(int stars) {
+        if (stars < 1 || stars > 9) throw new IllegalArgumentException("No star words for " + stars);
+        return "一二三四五六七八九".charAt(stars - 1) + "星";
+    }
 
     /** @param rejected wording for a plain rule rejection in the caller's context */
     public static String text(RoundSession.Reply reply, String rejected) {
@@ -38,8 +59,8 @@ public final class Replies {
             case TOTEM_SPENT_SHORT -> "在女巫这里累计消费满 " + dev.rushorrot.core.round.TotemTrade.SPENT_THRESHOLD + " 币，她才肯换出复生图腾";
             case TOTEM_OUT_OF_STOCK -> "女巫手上没有复生图腾了";
             case CREEPER_LOCKED -> "苦力怕的出击资格已用掉 · 回展位付费解锁";
-            case CREEPER_NO_QUARRY -> CREEPER_NO_QUARRY;
-            case CREEPER_LOW_STARS -> CREEPER_LOW_STARS;
+            case CREEPER_NO_QUARRY -> noQuarry(CreeperTicket.ROLE);
+            case CREEPER_LOW_STARS -> lowStars(CreeperTicket.ROLE);
             case REJECTED -> rejected;
         };
     }

@@ -61,10 +61,10 @@ final class RecordsSessionTest {
                 session.finishDamageBatch(live.roundId(), lethal.batchId());
                 pump(() -> session.snapshot().orElseThrow().result() != null && !session.mutationPending());
                 assertEquals(1, session.endEntrants());
-                var history = await(session.history(live.roundId())).orElseThrow();
+                var history = await(session.records().history(live.roundId())).orElseThrow();
                 assertTrue(history.leaderboardEligible());
                 assertEquals(number * 1000L, history.challengeMillis());
-                var roster = await(session.participants(live.roundId(), 20, 0));
+                var roster = await(session.records().participants(live.roundId(), 20, 0));
                 assertEquals(1, roster.size());
                 assertEquals("Human" + number, roster.getFirst().playerName());
                 assertEquals(1, roster.getFirst().advancementCount());
@@ -102,21 +102,21 @@ final class RecordsSessionTest {
         Path database = seed("void.sqlite");
         try (var session = open(database)) {
             UUID round = winAndRotate(session, 7);
-            var history = await(session.history(round)).orElseThrow();
-            assertEquals(1, await(session.leaderboard(10, 0)).size());
+            var history = await(session.records().history(round)).orElseThrow();
+            assertEquals(1, await(session.records().leaderboard(10, 0)).size());
 
             var replies = new ArrayList<RoundSession.Reply>();
             revise(session, history, 1, HistoryRevision.Action.VOID, replies);
             pump(() -> replies.size() == 1);
             assertTrue(replies.getFirst().success(), replies.getFirst().message());
             assertTrue(replies.getFirst().message().startsWith("第 1 轮成绩已作废"), replies.getFirst().message());
-            assertTrue(await(session.history(round)).orElseThrow().voided());
-            assertTrue(await(session.leaderboard(10, 0)).isEmpty());
-            assertTrue(await(session.honourRoll()).champion().isEmpty());
-            assertTrue(await(session.championStand()).isEmpty());
-            assertEquals(RecordBreak.NONE, await(session.recordBreak(round)));
-            assertTrue(await(session.roundListings(10, 0)).getFirst().round().voided());
-            assertEquals(1, await(session.career(player)).orElseThrow().roundsPlayed());
+            assertTrue(await(session.records().history(round)).orElseThrow().voided());
+            assertTrue(await(session.records().leaderboard(10, 0)).isEmpty());
+            assertTrue(await(session.records().honourRoll()).champion().isEmpty());
+            assertTrue(await(session.records().championStand()).isEmpty());
+            assertEquals(RecordBreak.NONE, await(session.records().recordBreak(round)));
+            assertTrue(await(session.records().roundListings(10, 0)).getFirst().round().voided());
+            assertEquals(1, await(session.records().career(player)).orElseThrow().roundsPlayed());
 
             revise(session, history, 2, HistoryRevision.Action.VOID, replies);
             pump(() -> replies.size() == 2);
@@ -126,9 +126,9 @@ final class RecordsSessionTest {
             pump(() -> replies.size() == 3);
             assertTrue(replies.get(2).success(), replies.get(2).message());
             assertTrue(replies.get(2).message().startsWith("第 1 轮成绩已恢复"), replies.get(2).message());
-            assertEquals(1, await(session.leaderboard(10, 0)).size());
-            assertEquals(player, await(session.honourRoll()).champion().orElseThrow());
-            assertEquals(RecordBreak.Kind.FIRST_RECORD, await(session.recordBreak(round)).kind());
+            assertEquals(1, await(session.records().leaderboard(10, 0)).size());
+            assertEquals(player, await(session.records().honourRoll()).champion().orElseThrow());
+            assertEquals(RecordBreak.Kind.FIRST_RECORD, await(session.records().recordBreak(round)).kind());
         }
     }
 
@@ -137,43 +137,43 @@ final class RecordsSessionTest {
         try (var session = open(database)) {
             UUID first = winAndRotate(session, 5);
             assertEquals(2, session.snapshot().orElseThrow().sequence());
-            assertEquals(List.of(Season.FIRST), await(session.seasons()));
+            assertEquals(List.of(Season.FIRST), await(session.records().seasons()));
 
             // Round 2 is under way in the first season; the season an owner starts now opens with round 3.
             startRunning(session);
             var replies = new ArrayList<RoundSession.Reply>();
             var audit = new AdminAudit(UUID.randomUUID(), null, "owner", "NEW_SEASON", "新赛季", "第 1 赛季", "第 2 赛季", 9_000);
-            session.startSeason(3, audit, replies::add);
+            session.admin().startSeason(3, audit, replies::add);
             pump(() -> replies.size() == 1);
             assertTrue(replies.getFirst().success(), replies.getFirst().message());
             assertEquals("第 2 赛季已开始，从第 3 轮起计入新赛季。", replies.getFirst().message());
             var second = new Season(2, 3, 9_000);
-            assertEquals(List.of(Season.FIRST, second), await(session.seasons()));
-            assertEquals(second, await(session.currentSeason()));
-            assertEquals(Season.FIRST, await(session.seasonInPlay()), "Round 2 stays in the season it began in");
-            assertEquals(1, await(session.leaderboard(10, 0)).size());
-            assertEquals(1, await(session.honourRoll()).championships().size());
-            assertTrue(await(session.career(player)).isPresent());
+            assertEquals(List.of(Season.FIRST, second), await(session.records().seasons()));
+            assertEquals(second, await(session.records().currentSeason()));
+            assertEquals(Season.FIRST, await(session.records().seasonInPlay()), "Round 2 stays in the season it began in");
+            assertEquals(1, await(session.records().leaderboard(10, 0)).size());
+            assertEquals(1, await(session.records().honourRoll()).championships().size());
+            assertTrue(await(session.records().career(player)).isPresent());
 
-            session.startSeason(3, new AdminAudit(UUID.randomUUID(), null, "owner", "NEW_SEASON", "又一个", "2", "3", 9_001), replies::add);
+            session.admin().startSeason(3, new AdminAudit(UUID.randomUUID(), null, "owner", "NEW_SEASON", "又一个", "2", "3", 9_001), replies::add);
             pump(() -> replies.size() == 2);
             assertFalse(replies.get(1).success(), "Round 3 already opens the current season");
 
             winAndRotate(session, 9);
             assertEquals(3, session.snapshot().orElseThrow().sequence());
-            assertEquals(second, await(session.seasonInPlay()));
+            assertEquals(second, await(session.records().seasonInPlay()));
             // The new season starts empty; the first keeps both rounds.
-            assertTrue(await(session.leaderboard(10, 0)).isEmpty());
-            assertTrue(await(session.honourRoll()).champion().isEmpty());
-            assertTrue(await(session.career(player)).isEmpty());
-            assertTrue(await(session.roundListings(10, 0)).isEmpty());
-            assertTrue(await(session.history(10, 0)).isEmpty());
-            assertTrue(await(session.archiveRound(dev.rushorrot.core.lobby.ArchivePages.Seek.latest())).isEmpty());
-            assertEquals(1, await(session.leaderboard(1, 10, 0)).size());
-            assertEquals(2, await(session.roundListings(1, 10, 0)).size());
-            assertEquals(2, await(session.history(1, 10, 0)).size());
-            assertEquals(2, await(session.career(1, player)).orElseThrow().roundsPlayed());
-            assertEquals(first, await(session.roundListings(1, 10, 0)).getLast().round().roundId());
+            assertTrue(await(session.records().leaderboard(10, 0)).isEmpty());
+            assertTrue(await(session.records().honourRoll()).champion().isEmpty());
+            assertTrue(await(session.records().career(player)).isEmpty());
+            assertTrue(await(session.records().roundListings(10, 0)).isEmpty());
+            assertTrue(await(session.records().history(10, 0)).isEmpty());
+            assertTrue(await(session.records().archiveRound(dev.rushorrot.core.lobby.ArchivePages.Seek.latest())).isEmpty());
+            assertEquals(1, await(session.records().leaderboard(1, 10, 0)).size());
+            assertEquals(2, await(session.records().roundListings(1, 10, 0)).size());
+            assertEquals(2, await(session.records().history(1, 10, 0)).size());
+            assertEquals(2, await(session.records().career(1, player)).orElseThrow().roundsPlayed());
+            assertEquals(first, await(session.records().roundListings(1, 10, 0)).getLast().round().roundId());
         }
     }
 
@@ -219,7 +219,7 @@ final class RecordsSessionTest {
     private static void revise(RoundSession session, RoundHistory history, long edition, HistoryRevision.Action action,
                                List<RoundSession.Reply> replies) {
         UUID operation = UUID.randomUUID();
-        session.reviseHistory(new HistoryRevision(operation, history.roundId(), edition, history.result(), history.challengeNanos(),
+        session.admin().reviseHistory(new HistoryRevision(operation, history.roundId(), edition, history.result(), history.challengeNanos(),
                         history.timingUncertain(), action),
                 new AdminAudit(operation, history.roundId(), "owner", action.name() + "_RECORD", "人工核对", "before", "after", 1_000),
                 replies::add);

@@ -300,7 +300,7 @@ public final class RoundEngine {
             if (player.role().isActiveHuman()) {
                 players.put(player.id(), new Participant(player.id(), player.name(), ParticipantRole.MONSTER_LOBBY,
                         player.online(), false, player.humanNanos(), player.joinedAtChallengeNanos(),
-                        player.lifeSequence(), player.revivalCharges(), MonsterRole.ZOMBIE,
+                        player.lifeSequence(), player.revivalCharges(), MonsterRole.DEFAULT,
                         deployCooldownNanos(before.rules()),
                         player.monsterDeploymentSequence(),
                         becameMonster(before.rules(), player.wallet(), Bounty.standing(before.rules(),
@@ -496,7 +496,7 @@ public final class RoundEngine {
         var player = requireMonster(before, roundId, playerId, life, sortie, ParticipantRole.MONSTER_LOBBY);
         requireNoRevival(before.rules(), player);
         Objects.requireNonNull(role);
-        player = unlockCreeper(before, player, role);
+        player = unlockSortie(before, player, role);
         return monsterProposal(eventId, "MONSTER_SELECTION", before,
                 chooseRole(before.rules(), abandonPause(player, role).selectMonsterRole(role)));
     }
@@ -510,7 +510,7 @@ public final class RoundEngine {
         RoundSnapshot before = capture();
         var player = requireMonster(before, roundId, playerId, life, sortie, ParticipantRole.MONSTER_LOBBY);
         requireNoRevival(before.rules(), player);
-        if (player.monsterRole() != MonsterRole.CREEPER) throw new IllegalStateException("请先选择苦力怕。");
+        if (player.monsterRole() != CreeperTicket.ROLE) throw new IllegalStateException("请先选择苦力怕。");
         int price = MonsterCoins.creeperChargePrice(before.rules());
         if (price != expectedPrice) throw new IllegalStateException("价格已变化，请重新右键苦力怕展位。");
         return monsterProposal(eventId, "CREEPER_CHARGE", before,
@@ -521,7 +521,7 @@ public final class RoundEngine {
     public RoundTransition proposeCreeperStruck(UUID eventId, UUID roundId, UUID playerId, int life, int sortie) {
         RoundSnapshot before = capture();
         var player = requireMonster(before, roundId, playerId, life, sortie, ParticipantRole.MONSTER_DEPLOYED);
-        if (player.monsterRole() != MonsterRole.CREEPER
+        if (player.monsterRole() != CreeperTicket.ROLE
                 || player.wallet().creeperTicket() != CreeperTicket.PLAIN)
             throw new IllegalStateException("只有出击中、尚未带电的付费苦力怕会被雷劈带电。");
         return monsterProposal(eventId, "CREEPER_STRUCK", before, player.withWallet(player.wallet().struckByLightning()));
@@ -534,16 +534,15 @@ public final class RoundEngine {
             throw new IllegalStateException("追猎目标、生命或发起身份已改变。");
         Participant hunter = before.participants().get(request.hunter());
         int stars = Bounty.standing(before.rules(), before.participants(), request.target()).stars();
-        requireCreeperTicket(hunter);
-        if (hunter.monsterRole() == MonsterRole.CREEPER
-                && stars < HuntPressure.CREEPER_MIN_STARS)
+        requireSortieTicket(hunter);
+        if (!hunter.monsterRole().hunts(stars))
             throw new Refusal.Exception(Refusal.CREEPER_LOW_STARS, "苦力怕只追三星以上的人类。");
         if (hunter.huntLockNanos(request.target()) > 0)
             throw new Refusal.Exception(Refusal.HUNT_LOCKED, "这只怪物在追猎这名人类时阵亡，锁定尚未结束。");
         if (huntersOn(before, request.target()) >= HuntPressure.concurrentHunters(stars))
             throw new Refusal.Exception(Refusal.HUNT_FULL, "追猎这名人类的怪物已满。");
-        var deployed = deployMonster(before, request.round(), request.hunter(), request.hunterLife(), sortie)
-                .withSortie(Sortie.onto(request.target()));
+        var deployed = deployMonster(before, request.round(), request.hunter(), request.hunterLife(), sortie,
+                Sortie.onto(request.target()));
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         players.put(deployed.id(), deployed);
         return proposal(eventId, "MONSTER_DEPLOY", before, before.phase(), before.remainingPhaseNanos(), players, before.result(), false);
@@ -557,16 +556,14 @@ public final class RoundEngine {
     }
 
     private static Participant deployMonster(RoundSnapshot before, UUID roundId, UUID playerId,
-            int expectedLifeSequence, int expectedDeploymentSequence) {
+            int expectedLifeSequence, int expectedDeploymentSequence, Sortie onto) {
         requireOpenRescue(before);
         if (before.adminPaused()) throw new Refusal.Exception(Refusal.PAUSED, "比赛已暂停，暂时不能出击。");
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence, expectedDeploymentSequence,
                 ParticipantRole.MONSTER_LOBBY);
         requireNoRevival(before.rules(), player);
         if (player.monsterCooldownNanos() != 0) throw new IllegalStateException("Monster deployment cooldown has not elapsed");
-        var deployed = player.deployMonster();
-        deployed = deployed.withWallet(player.wallet().deploy(before.rules(), player.monsterRole()));
-        return deployed;
+        return player.deployMonster(onto).withWallet(player.wallet().deploy(before.rules(), player.monsterRole()));
     }
 
     /**
@@ -1040,7 +1037,7 @@ public final class RoundEngine {
         if (player.role() != ParticipantRole.MONSTER_DEPLOYED) return lobby;
         // A sortie not used up (a disconnect) keeps the paid creeper ticket, its charge included.
         var wallet = player.wallet().endSortie();
-        if (spendTicket && player.monsterRole() == MonsterRole.CREEPER) wallet = wallet.useCreeperTicket();
+        if (spendTicket) wallet = wallet.spendSortie(player.monsterRole());
         return lobby.withWallet(wallet);
     }
 
@@ -1049,17 +1046,21 @@ public final class RoundEngine {
         return player.monsterLobby(0).withWallet(player.wallet().cancelDeploy(rules));
     }
 
-    private static Participant unlockCreeper(RoundSnapshot before, Participant player, MonsterRole role) {
+    /**
+     * Picking a {@linkplain MonsterRole#paidSortie paid} role without a ticket buys one, while some online human is worth
+     * hunting for it.
+     */
+    private static Participant unlockSortie(RoundSnapshot before, Participant player, MonsterRole role) {
         var rules = before.rules();
-        if (role != MonsterRole.CREEPER || player.wallet().creeperTicket().unlocked()) return player;
+        if (player.wallet().sortieUnlocked(role)) return player;
         boolean hasQuarry = Bounty.standings(rules, before.participants()).entrySet().stream().anyMatch(entry ->
-                entry.getValue().stars() >= HuntPressure.CREEPER_MIN_STARS && before.participants().get(entry.getKey()).online());
+                role.hunts(entry.getValue().stars()) && before.participants().get(entry.getKey()).online());
         if (!hasQuarry) throw new Refusal.Exception(Refusal.CREEPER_NO_QUARRY, "场上还没有三星以上的人类，苦力怕暂时无人可追。");
-        return player.withWallet(player.wallet().unlockCreeper(MonsterCoins.creeperUnlockPrice(rules)));
+        return player.withWallet(player.wallet().unlockSortie(role, MonsterCoins.creeperUnlockPrice(rules)));
     }
 
-    private static void requireCreeperTicket(Participant hunter) {
-        if (hunter.monsterRole() == MonsterRole.CREEPER && !hunter.wallet().creeperTicket().unlocked())
+    private static void requireSortieTicket(Participant hunter) {
+        if (!hunter.wallet().sortieUnlocked(hunter.monsterRole()))
             throw new Refusal.Exception(Refusal.CREEPER_LOCKED, "请先在展位解锁苦力怕出击资格。");
     }
 

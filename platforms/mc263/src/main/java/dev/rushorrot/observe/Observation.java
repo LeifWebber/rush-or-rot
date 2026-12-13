@@ -246,10 +246,10 @@ public final class Observation {
         var hunting = LobbyRuntime.huntTarget(s.player);
         boolean huntingThis = hunting.filter(s.target::equals).isPresent();
         // A late entrant's first minutes can be watched but not hunted; the bar says until when instead of offering it.
-        // A paid creeper without a ticket, or watching a human below three stars, is not offered a hunt it would be refused;
-        // that comes before any wait, since waiting would not make the hunt possible.
+        // A paid role without a ticket (the creeper), or watching a human below the stars it hunts, is not offered a hunt
+        // it would be refused; that comes before any wait, since waiting would not make the hunt possible.
         var creeper = !huntingThis && !lost
-                ? LobbyRuntime.creeperRefusal(s.player, s.target) : Optional.<String>empty();
+                ? LobbyRuntime.sortieRefusal(s.player, s.target) : Optional.<String>empty();
         var shelter = !huntingThis && !lost && target != null && creeper.isEmpty()
                 ? LobbyRuntime.shelterClock(target) : Optional.<String>empty();
         boolean holding = s.jumpSince >= 0 && !s.jumpFired && !lost && shelter.isEmpty() && creeper.isEmpty();

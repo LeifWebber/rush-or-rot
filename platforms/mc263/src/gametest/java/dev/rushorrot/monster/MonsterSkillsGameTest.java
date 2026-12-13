@@ -11,6 +11,7 @@ import dev.rushorrot.monster.mixin.MonsterLivingAccessor;
 import dev.rushorrot.combat.CombatRuntime;
 import dev.rushorrot.player.PlayerProfiles;
 import dev.rushorrot.combat.MonsterCombatRuntime;
+import dev.rushorrot.gametest.TestParticipants;
 import java.util.*;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -513,9 +514,8 @@ public final class MonsterSkillsGameTest {
                 player.teleportTo(center.x + index * 24, center.y, center.z);
                 player.setGameMode(GameType.SURVIVAL); client.acknowledge();
                 players.add(player); clients.put(player.getUUID(), client);
-                participants.put(player.getUUID(), new Participant(player.getUUID(), profile.name(),
-                        index == 0 ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
-                        true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1));
+                participants.put(player.getUUID(), TestParticipants.inRole(index == 0 ? ParticipantRole.MONSTER_DEPLOYED : ParticipantRole.HUMAN_ACTIVE,
+                        r -> new Participant(player.getUUID(), profile.name(), r, true, false, 0, 0, 1, false, MonsterRole.ZOMBIE, 0, 1)));
             }
             owner = players.get(0); target = players.get(1);
         }

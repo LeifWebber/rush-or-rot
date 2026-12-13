@@ -105,7 +105,7 @@ public final class AdminPanel {
         if (session == null || round == null) { clear(player); return; }
         UUID roundId = scope.equals("current") ? round.roundId() : uuid(scope).orElse(null);
         if (roundId == null) { main(player); return; }
-        session.audits(roundId, AdminPages.AUDIT_PAGE + 1, (page - 1) * AdminPages.AUDIT_PAGE).whenComplete((rows, error) -> {
+        session.records().audits(roundId, AdminPages.AUDIT_PAGE + 1, (page - 1) * AdminPages.AUDIT_PAGE).whenComplete((rows, error) -> {
             if (!present(player)) return;
             if (error != null) { player.sendSystemMessage(Component.literal("审计查询失败，请稍后再试。")); main(player); return; }
             var names = snapshot(player);
@@ -119,7 +119,7 @@ public final class AdminPanel {
         var round = snapshot(player);
         if (session == null || round == null || !owner(player)) { clear(player); return; }
         if (!AdminPages.reviewable(round)) { main(player); return; }
-        session.audits(round.roundId(), AdminPages.AUDIT_PAGE + 1, 0).whenComplete((rows, error) -> {
+        session.records().audits(round.roundId(), AdminPages.AUDIT_PAGE + 1, 0).whenComplete((rows, error) -> {
             if (!present(player)) return;
             if (error != null) { player.sendSystemMessage(Component.literal("审计查询失败，请稍后再试。")); main(player); return; }
             var now = snapshot(player);

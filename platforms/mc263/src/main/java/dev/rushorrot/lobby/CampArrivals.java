@@ -190,7 +190,7 @@ public final class CampArrivals {
                     yield granted;
                 }
             };
-            return fell ? note(player, p, ArrivalText.defeated(wary, old.monsterRole() == dev.rushorrot.core.round.MonsterRole.CREEPER)) : null;
+            return fell ? note(player, p, ArrivalText.defeated(wary, old.monsterRole().paidSortie())) : null;
         }
         return deaths && old.role() == ParticipantRole.HUMAN_ACTIVE && p.role() == ParticipantRole.MONSTER_LOBBY
                 ? death(player, before, after, old, p) : null;

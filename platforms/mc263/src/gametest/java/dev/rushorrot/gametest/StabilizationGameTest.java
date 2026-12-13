@@ -148,7 +148,7 @@ public final class StabilizationGameTest {
                 asked.put(peer,DeskScreens.latest(peer.client.packets()));
                 scene.desk(peer.player,peer.client.packets());
             }
-            drain=f.session.history(1,0);
+            drain=f.session.records().history(1,0);
         }
         /** Every peer that asked has a newer answer, and it is the desk's first screen rather than a busy refusal. */
         boolean deskAnswered(){

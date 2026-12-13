@@ -241,10 +241,10 @@ public final class MonsterMining {
                 && player.containerMenu == player.inventoryMenu && griefing(player.level());
     }
 
-    /** A creeper has no hands; every other form digs. */
+    /** Only a body with hands digs: a creeper has none. */
     private static boolean digger(ServerPlayer player) {
         var form = MonsterRoles.currentForm(player);
-        return form != null && form != MonsterForm.CREEPER;
+        return form != null && form.role.handed();
     }
 
     /** Why this swing cannot open the block it hit, or null when the monster should hear nothing. */

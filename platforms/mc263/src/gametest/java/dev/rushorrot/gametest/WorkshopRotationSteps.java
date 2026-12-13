@@ -110,7 +110,7 @@ final class WorkshopRotationSteps {
                     test.assertValueEqual(tables(f.a.player), 0, "No workshop table in the round");
                     // The unfinished round's settlement takes back every body the round holds, then rotates.
                     f.reply.set(null);
-                    f.session.adminAbort("fixture", "第二次换轮", f.reply::set);
+                    f.session.admin().adminAbort("fixture", "第二次换轮", f.reply::set);
                 })
                 .thenWaitUntil(() -> f.await(f.reply.get() != null && f.reply.get().success() && f.idle(), "Round 2 aborted"))
                 .thenExecute(() -> {

@@ -39,7 +39,7 @@ final class AdminRecords {
         if (session == null || !AdminPanel.owner(player)) { AdminPanel.reopen(player); return true; }
         switch (verb) {
             case "records" -> list(player, session, place(rest));
-            case "rec-seasons" -> session.seasons().whenComplete((seasons, error) -> {
+            case "rec-seasons" -> session.records().seasons().whenComplete((seasons, error) -> {
                 if (!AdminPanel.present(player)) return;
                 if (error != null) { failed(player); return; }
                 int current = Optional.ofNullable(PLACES.get(player.getUUID())).map(RecordPages.ListState::season).orElse(seasons.getLast().number());
@@ -80,20 +80,20 @@ final class AdminRecords {
     private static void list(ServerPlayer player, RoundSession session, Optional<RecordPages.ListState> asked) {
         var known = asked.or(() -> Optional.ofNullable(PLACES.get(player.getUUID())));
         CompletableFuture<RecordPages.ListState> place = known.isPresent() ? CompletableFuture.completedFuture(known.get())
-                : session.seasonInPlay().thenApply(season -> new RecordPages.ListState(season.number(), false, 1));
-        place.thenCompose(at -> session.seasons().thenCompose(seasons -> {
+                : session.records().seasonInPlay().thenApply(season -> new RecordPages.ListState(season.number(), false, 1));
+        place.thenCompose(at -> session.records().seasons().thenCompose(seasons -> {
             // A season that has not started (a forged path) falls back to the latest.
             var shown = seasons.stream().anyMatch(s -> s.number() == at.season()) ? at
                     : new RecordPages.ListState(seasons.getLast().number(), at.pendingOnly(), 1);
-            return session.roundListings(shown.season(), RecordPages.SCAN, 0)
+            return session.records().roundListings(shown.season(), RecordPages.SCAN, 0)
                     .thenApply(rows -> { PLACES.put(player.getUUID(), shown); return RecordPages.list(shown, seasons, rows); });
         })).whenComplete((dialog, error) -> show(player, dialog, error));
     }
 
     private static void detail(ServerPlayer player, RoundSession session, UUID id) {
         var back = Optional.ofNullable(PLACES.get(player.getUUID())).orElse(null);
-        session.roster(id, 1000, 0).thenCompose(roster -> session.seasons().thenCombine(
-                session.audits(id, AdminPages.AUDIT_PAGE + 1, 0), (seasons, audits) -> roster.map(r -> {
+        session.records().roster(id, 1000, 0).thenCompose(roster -> session.records().seasons().thenCombine(
+                session.records().audits(id, AdminPages.AUDIT_PAGE + 1, 0), (seasons, audits) -> roster.map(r -> {
                     var at = back != null ? back : new RecordPages.ListState(dev.rushorrot.core.record.Season.of(seasons, r.round().sequence()).number(), false, 1);
                     var names = AdminPanel.snapshot(player);
                     return RecordPages.detail(seasons, r.round(), r.participants(), audits,
@@ -113,7 +113,7 @@ final class AdminRecords {
     private static void page(ServerPlayer player, RoundSession session, String rest, RoundPage page) {
         var id = uuid(rest).orElse(null);
         if (id == null) { list(player, session, Optional.empty()); return; }
-        session.roster(id, 1000, 0).thenCombine(session.seasons(), (roster, seasons) ->
+        session.records().roster(id, 1000, 0).thenCombine(session.records().seasons(), (roster, seasons) ->
                 roster.map(r -> page.build(r.round(), seasons, r.participants())).orElse(null)).whenComplete((dialog, error) -> {
                     if (error == null && dialog == null) { detail(player, session, id); return; }
                     show(player, dialog, error);
@@ -143,7 +143,7 @@ final class AdminRecords {
     private static void newSeason(ServerPlayer player, RoundSession session, String reason) {
         var round = AdminPanel.snapshot(player);
         if (round == null) { AdminPanel.reopen(player); return; }
-        session.seasons().whenComplete((seasons, error) -> show(player,
+        session.records().seasons().whenComplete((seasons, error) -> show(player,
                 error != null ? null : reason == null ? RecordPages.newSeason(seasons, round) : RecordPages.confirmSeason(seasons, round, reason), error));
     }
 

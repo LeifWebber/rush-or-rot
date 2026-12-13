@@ -17,9 +17,6 @@ import java.util.UUID;
  * new one (§5.1).
  */
 public final class HuntPressure {
-    /** Minimum bounty stars a paid creeper may hunt. */
-    public static final int CREEPER_MIN_STARS = 3;
-
     private static final long[] LOCK_MILLIS = {120_000, 90_000, 60_000, 45_000, 30_000};
     private static final int[] STARTER_ADULT_EGGS = {0, 1, 2, 3, 3};
     private static final int[] RESERVE_ARROWS = {3, 4, 5, 6, 7};
