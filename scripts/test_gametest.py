@@ -71,13 +71,13 @@ class TargetTest(unittest.TestCase):
                           '-cp', os.pathsep.join(('a.jar', 'b.jar')), 'Main', 'nogui'], gametest.command(SPEC, target))
 
     def test_a_property_a_target_sets_again_replaces_the_shared_one(self):
-        spec = {**SPEC, 'jvmArgs': ['-Dror.competition.enabled=false', '-Xmx3G']}
-        target = gametest.Target('suite', 'storage', ['-Dror.competition.enabled=true', '-Dfilter=mod:x*'])
+        spec = {**SPEC, 'jvmArgs': ['-Dror.root=/shared', '-Xmx3G']}
+        target = gametest.Target('suite', 'storage', ['-Dror.root=/target', '-Dfilter=mod:x*'])
         launch = gametest.command(spec, target)
-        self.assertEqual(['-Dror.competition.enabled=true'], [a for a in launch if a.startswith('-Dror.competition')])
+        self.assertEqual(['-Dror.root=/target'], [a for a in launch if a.startswith('-Dror.root=')])
         self.assertIn('-Xmx3G', launch)
-        self.assertEqual(['-Dror.competition.enabled=false'],
-                         [a for a in gametest.command(spec, gametest.resolve(SPEC, 'baseline')) if a.startswith('-Dror.competition')])
+        self.assertEqual(['-Dror.root=/shared'],
+                         [a for a in gametest.command(spec, gametest.resolve(SPEC, 'baseline')) if a.startswith('-Dror.root=')])
 
 
 class VerdictTest(unittest.TestCase):
