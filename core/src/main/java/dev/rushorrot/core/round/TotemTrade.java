@@ -39,7 +39,7 @@ public final class TotemTrade {
 
     /** Why the trade is not open to a player now. */
     public enum Obstacle {
-        /** The round has no coin economy, or is not live (running, or a rescue still open). */
+        /** The round is not live (running, or a rescue still open). */
         CLOSED,
         /** The player is not a monster waiting in this round's camp. */
         NOT_IN_CAMP,
