@@ -126,7 +126,7 @@ public final class FullCheckpointRegression implements ModInitializer {
                 require(clickablePrompt, "native chat packet includes clickable yes and no commands");
                 require(itemCount(Items.EMERALD) == 3 && itemCount(Items.STICK) == 2, "online cursor and crafting restored exactly once");
                 require(round().roundId().equals(expected.roundId()) && round().timingUncertain(), "same round resumed with review marker");
-                query = session.audits(round().roundId(), 20, 0);
+                query = session.records().audits(round().roundId(), 20, 0);
             });
             waitFor("online audit readable", () -> query.isDone());
             act("restore was durably audited", () -> {

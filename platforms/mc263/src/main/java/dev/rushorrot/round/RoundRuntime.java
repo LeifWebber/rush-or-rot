@@ -171,17 +171,17 @@ public final class RoundRuntime {
             ProtectionRuntime.configure(server, level -> session.snapshot().isPresent()
                     && (LobbyWorld.isLobby(level) || level == server.overworld()));
             TabListRuntime.configure(server);
-            TAB_RECORDS.put(server, new dev.rushorrot.record.TabRecord(server, () -> session.leaderboard(1, 0).thenApply(board -> board.isEmpty()
+            TAB_RECORDS.put(server, new dev.rushorrot.record.TabRecord(server, () -> session.records().leaderboard(1, 0).thenApply(board -> board.isEmpty()
                     ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(board.getFirst().round().challengeMillis()))));
             dev.rushorrot.lobby.CampCrowning.configure(server, new dev.rushorrot.lobby.CampCrowning.Ledger() {
-                @Override public java.util.concurrent.CompletionStage<Boolean> played(UUID round, UUID player) { return session.crownCeremonyPlayed(round, player); }
-                @Override public java.util.concurrent.CompletionStage<?> record(UUID round, UUID player) { return session.recordCrownCeremony(round, player); }
+                @Override public java.util.concurrent.CompletionStage<Boolean> played(UUID round, UUID player) { return session.records().crownCeremonyPlayed(round, player); }
+                @Override public java.util.concurrent.CompletionStage<?> record(UUID round, UUID player) { return session.records().recordCrownCeremony(round, player); }
             });
             BOOK_ATTEMPTS.put(server, new java.util.HashMap<>());
             BOOKS.put(server, new HistoryBookService(new HistoryBookService.HistorySource() {
-                @Override public java.util.concurrent.CompletionStage<Optional<RoundHistory>> latestHistoryBefore(long sequence) { return session.latestHistoryBefore(sequence); }
+                @Override public java.util.concurrent.CompletionStage<Optional<RoundHistory>> latestHistoryBefore(long sequence) { return session.records().latestHistoryBefore(sequence); }
                 @Override public java.util.concurrent.CompletionStage<Optional<dev.rushorrot.core.book.ReportFacts>> report(UUID roundId, UUID reader) {
-                    return session.report(roundId, reader);
+                    return session.records().report(roundId, reader);
                 }
             }, new HistoryBookService.Claims() {
                 @Override public java.util.concurrent.CompletionStage<Optional<BookClaim>> ensureAutomaticBookClaim(UUID playerId, UUID roundId, int edition) { return session.ensureBook(playerId, roundId, edition); }

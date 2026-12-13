@@ -190,7 +190,7 @@ final class AdminSessionTest {
             session.auditWorldRetry(audit, () -> invoked.set(true), reply::set);
             assertFalse(invoked.get()); pump(tasks, () -> reply.get() != null);
             assertTrue(invoked.get()); assertTrue(reply.get().success());
-            var rows = session.audits(round.roundId(), 20, 0); pump(tasks, rows::isDone); assertEquals(1, rows.join().size());
+            var rows = session.records().audits(round.roundId(), 20, 0); pump(tasks, rows::isDone); assertEquals(1, rows.join().size());
             session.adapterFailure("保留故障", new IllegalStateException("retain")); invoked.set(false);
             session.auditWorldRetry(audit, () -> invoked.set(true), reply::set);
             assertFalse(reply.get().success()); assertFalse(invoked.get()); assertEquals(RoundSession.State.FAILED, session.state());
@@ -214,13 +214,13 @@ final class AdminSessionTest {
             session.adminRevival(initial.roundId(), player, 1, 0, 3, "operator", "旧余额重放", reply::set);
             assertFalse(reply.get().success());
             assertFalse(session.mutationPending());
-            var rows = session.audits(initial.roundId(), 20, 0); pump(tasks, rows::isDone);
+            var rows = session.records().audits(initial.roundId(), 20, 0); pump(tasks, rows::isDone);
             assertEquals(1, rows.join().size());
             var audit = rows.join().getFirst();
             assertEquals("REVIVAL_ADJUST", audit.action());
             assertTrue(audit.beforeValue().contains("player=" + player + ",role=HUMAN_ACTIVE,life=1,revivalCharges=0"));
             assertTrue(audit.afterValue().contains("player=" + player + ",role=HUMAN_ACTIVE,life=1,revivalCharges=3"));
-            var records = session.participants(initial.roundId(), 20, 0); pump(tasks, records::isDone);
+            var records = session.records().participants(initial.roundId(), 20, 0); pump(tasks, records::isDone);
             assertEquals(0, records.join().getFirst().revivalCount(), "Granting credits is not an actual revival");
         }
         try (var reopened = opened(path, clock, tasks, true)) {

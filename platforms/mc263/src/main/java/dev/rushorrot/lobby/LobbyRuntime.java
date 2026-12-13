@@ -127,30 +127,30 @@ public final class LobbyRuntime {
                 return contextAvailable(player, binding, context);
             }
             public java.util.concurrent.CompletionStage<Optional<dev.rushorrot.core.record.ChampionStand>> championStand() {
-                return session.championStand();
+                return session.records().championStand();
             }
             public java.util.concurrent.CompletionStage<dev.rushorrot.core.record.HonourRoll> honourRoll() {
-                return session.honourRoll();
+                return session.records().honourRoll();
             }
             public LobbyArchive.Source archive() {
                 return new LobbyArchive.Source() {
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.LeaderboardEntry>> fastest(int limit) {
-                        return session.leaderboard(limit, 0);
+                        return session.records().leaderboard(limit, 0);
                     }
                     public java.util.concurrent.CompletionStage<Optional<dev.rushorrot.core.record.ArchiveRound>> round(dev.rushorrot.core.lobby.ArchivePages.Seek seek) {
-                        return session.archiveRound(seek);
+                        return session.records().archiveRound(seek);
                     }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.RoundListing>> rounds(int limit, int offset) {
-                        return session.roundListings(limit, offset);
+                        return session.records().roundListings(limit, offset);
                     }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.Season>> pastSeasons() {
-                        return session.pastSeasons();
+                        return session.records().pastSeasons();
                     }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.LeaderboardEntry>> fastest(int season, int limit) {
-                        return session.leaderboard(season, limit, 0);
+                        return session.records().leaderboard(season, limit, 0);
                     }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.RoundListing>> rounds(int season, int limit, int offset) {
-                        return session.roundListings(season, limit, offset);
+                        return session.records().roundListings(season, limit, offset);
                     }
                 };
             }

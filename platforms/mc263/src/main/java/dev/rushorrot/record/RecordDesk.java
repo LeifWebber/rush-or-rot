@@ -92,7 +92,7 @@ public final class RecordDesk {
         var session = LobbyRuntime.recordDesk(viewer).orElse(null);
         if (session == null) return false;
         var request = begin(viewer);
-        if (request != null) show(viewer, request, session.roster(round, RecordDeskPages.ROSTER_PAGE + 1, 0),
+        if (request != null) show(viewer, request, session.records().roster(round, RecordDeskPages.ROSTER_PAGE + 1, 0),
                 roster -> roster.map(r -> RecordDeskPages.roster(r.round(), r.participants(), 1, 1))
                         .orElseGet(() -> RecordDeskPages.missingRound(1)));
         return true;
@@ -121,18 +121,18 @@ public final class RecordDesk {
             case "front" -> front(player, session, request);
             case "board" -> {
                 int page = page(part[1]);
-                show(player, request, session.leaderboard(RecordDeskPages.BOARD_PAGE + 1, (page - 1) * RecordDeskPages.BOARD_PAGE),
+                show(player, request, session.records().leaderboard(RecordDeskPages.BOARD_PAGE + 1, (page - 1) * RecordDeskPages.BOARD_PAGE),
                         rows -> RecordDeskPages.board(rows, page));
             }
             case "rounds" -> {
                 int page = page(part[1]);
-                show(player, request, session.roundListings(RecordDeskPages.ROUNDS_PAGE + 1, (page - 1) * RecordDeskPages.ROUNDS_PAGE),
+                show(player, request, session.records().roundListings(RecordDeskPages.ROUNDS_PAGE + 1, (page - 1) * RecordDeskPages.ROUNDS_PAGE),
                         rows -> RecordDeskPages.rounds(rows, page));
             }
             case "card" -> card(player, session, UUID.fromString(part[1]), page(part[2]), Optional.empty(), request);
             case "roster" -> {
                 int from = page(part[2]), page = page(part[3]);
-                show(player, request, session.roster(UUID.fromString(part[1]), RecordDeskPages.ROSTER_PAGE + 1, (page - 1) * RecordDeskPages.ROSTER_PAGE),
+                show(player, request, session.records().roster(UUID.fromString(part[1]), RecordDeskPages.ROSTER_PAGE + 1, (page - 1) * RecordDeskPages.ROSTER_PAGE),
                         roster -> roster.map(r -> RecordDeskPages.roster(r.round(), r.participants(), page, from))
                                 .orElseGet(() -> RecordDeskPages.missingRound(from)));
             }
@@ -143,19 +143,19 @@ public final class RecordDesk {
     }
 
     private static void front(ServerPlayer player, RoundSession session, Request request) {
-        show(player, request, session.honours(RecordDeskPages.FRONT_FASTEST),
+        show(player, request, session.records().honours(RecordDeskPages.FRONT_FASTEST),
                 honours -> RecordDeskPages.front(honours.champion(), honours.fastest(), player.getUUID()));
     }
 
     private static void card(ServerPlayer player, RoundSession session, UUID round, int from, Optional<String> notice, Request request) {
-        show(player, request, session.roundCard(round), card -> card.map(c -> RecordDeskPages.card(c, from, notice))
+        show(player, request, session.records().roundCard(round), card -> card.map(c -> RecordDeskPages.card(c, from, notice))
                 .orElseGet(() -> RecordDeskPages.missingRound(from)));
     }
 
     private static void career(ServerPlayer player, RoundSession session, UUID subject, Request request) {
         var online = player.level().getServer().getPlayerList().getPlayer(subject);
         String fallback = online == null ? null : online.getGameProfile().name();
-        show(player, request, session.seasonCareer(subject), career ->
+        show(player, request, session.records().seasonCareer(subject), career ->
                 RecordDeskPages.career(subject, career.career(), fallback, subject.equals(player.getUUID()), career.season()));
     }
 

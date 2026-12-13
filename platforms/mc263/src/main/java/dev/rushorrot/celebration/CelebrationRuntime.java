@@ -219,7 +219,7 @@ public final class CelebrationRuntime {
         recordReading = true;
         var asked = roundId; long ask = recordAsk;
         CompletionStage<RecordBreak> pending;
-        try { pending = session.recordBreak(asked); }
+        try { pending = session.records().recordBreak(asked); }
         catch (RuntimeException error) { pending = CompletableFuture.failedFuture(error); }
         pending.whenComplete((value, error) -> {
             Runnable answer = () -> {

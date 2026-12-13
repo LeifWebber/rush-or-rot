@@ -321,7 +321,7 @@ public final class RestartProcessFixture {
         session.recordProgress(new ProgressWrite(snapshot(session).roundId(), UUID.randomUUID(), PLAYER, name,
                 advancements, fingerprint, true, session.view().orElseThrow().challengeNanos()));
         // A query is queued after the progress IO and its callback, giving an explicit worker barrier.
-        equal(1L, await(session.participantCount(snapshot(session).roundId())), "Accepted progress is durable before stop");
+        equal(1L, await(session.records().participantCount(snapshot(session).roundId())), "Accepted progress is durable before stop");
     }
 
     private void finish(RoundSession session) throws Exception {

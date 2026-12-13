@@ -556,7 +556,7 @@ public final class AdminCommands {
         session.startSeason(first, audit, r -> {
             if (r.success()) {
                 var server = source.getServer();
-                session.seasons().whenComplete((seasons, error) -> {
+                session.records().seasons().whenComplete((seasons, error) -> {
                     if (error != null) return;
                     var season = seasons.getLast();
                     boolean now = first == round.sequence();
@@ -575,7 +575,7 @@ public final class AdminCommands {
     /** One line to everyone online: what an administrator did to a round's result, and why when they said. */
     private static void announceRevision(MinecraftServer server, RoundSession session, RoundHistory round, String what,
             String detail, String reason) {
-        session.seasons().whenComplete((seasons, error) -> {
+        session.records().seasons().whenComplete((seasons, error) -> {
             String label = error == null ? Season.roundLabel(seasons, round.sequence()) : "第 " + round.sequence() + " 轮";
             Notices.broadcast(server, "**" + label + what + "** · " + detail
                     + (reason.equals(DEFAULT_REASON) ? "" : " · 原因：" + Notices.plain(reason)));
@@ -585,7 +585,7 @@ public final class AdminCommands {
     /** A correction's winner as players know them: the name they played the round under; never fails. */
     private static CompletableFuture<String> winnerName(RoundSession session, RoundHistory round, UUID winner) {
         String fallback = winner.toString().substring(0, 8);
-        return session.roster(round.roundId(), 1000, 0)
+        return session.records().roster(round.roundId(), 1000, 0)
                 .thenApply(roster -> roster.flatMap(r -> r.participants().stream().filter(p -> p.playerId().equals(winner)).findFirst())
                         .map(p -> Notices.name(p.playerName())).orElse(fallback))
                 .exceptionally(error -> fallback);
@@ -599,7 +599,7 @@ public final class AdminCommands {
                 : resolve(session, input).thenApply(found -> found.map(RoundHistory::roundId));
         target.thenCompose(id -> {
             if (id.isEmpty() && !input.equals("all")) return CompletableFuture.failedFuture(new IllegalArgumentException("Unknown round"));
-            return session.audits(id.orElse(null), 20, (page - 1) * 20);
+            return session.records().audits(id.orElse(null), 20, (page - 1) * 20);
         }).whenComplete((rows, error) -> {
             if (error != null) { failure(source, "审计查询失败，请核对轮次。可用 all 或 current。", null); return; }
             say(source, "管理审计 · 第 " + page + " 页（最多20项）");
@@ -745,7 +745,7 @@ public final class AdminCommands {
     }
     private static String historyValue(RoundHistory r) { return "edition=" + r.edition() + ",result=" + r.result() + ",challengeNanos=" + r.challengeNanos() + ",uncertain=" + r.timingUncertain() + ",trusted=" + r.trustedWinner(); }
     private static CompletableFuture<Optional<RoundHistory>> resolve(RoundSession session, String input) {
-        try { return input.matches("[1-9][0-9]{0,18}") ? session.historyBySequence(Long.parseLong(input)) : session.history(UUID.fromString(input)); }
+        try { return input.matches("[1-9][0-9]{0,18}") ? session.records().historyBySequence(Long.parseLong(input)) : session.records().history(UUID.fromString(input)); }
         catch (IllegalArgumentException error) { return CompletableFuture.failedFuture(error); }
     }
     private static String safe(String text) { return SafeBookText.literal(text, 2048); }

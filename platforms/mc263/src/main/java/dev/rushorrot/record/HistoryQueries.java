@@ -11,15 +11,15 @@ public final class HistoryQueries {
     public static final int PAGE_SIZE = 20;
     private final RoundSession session;
     public HistoryQueries(RoundSession session) { this.session = Objects.requireNonNull(session); }
-    public CompletableFuture<List<RoundHistory>> recent(int page) { return session.history(PAGE_SIZE + 1, offset(page)); }
+    public CompletableFuture<List<RoundHistory>> recent(int page) { return session.records().history(PAGE_SIZE + 1, offset(page)); }
     public CompletableFuture<Optional<RoundHistory>> resolve(String input) {
         try {
-            return input.matches("[1-9][0-9]{0,18}") ? session.historyBySequence(Long.parseLong(input)) : session.history(UUID.fromString(input));
+            return input.matches("[1-9][0-9]{0,18}") ? session.records().historyBySequence(Long.parseLong(input)) : session.records().history(UUID.fromString(input));
         } catch (IllegalArgumentException error) { return CompletableFuture.failedFuture(error); }
     }
-    public CompletableFuture<List<ParticipantRecord>> participants(UUID round, int page) { return session.participants(round, PAGE_SIZE + 1, offset(page)); }
+    public CompletableFuture<List<ParticipantRecord>> participants(UUID round, int page) { return session.records().participants(round, PAGE_SIZE + 1, offset(page)); }
     /** The head of the server's single fastest-clear board. */
-    public CompletableFuture<List<LeaderboardEntry>> leaders() { return session.leaderboard(10, 0); }
+    public CompletableFuture<List<LeaderboardEntry>> leaders() { return session.records().leaderboard(10, 0); }
     private static int offset(int page) {
         if (page < 1 || page > 10000) throw new IllegalArgumentException("历史页码超出范围");
         return (page - 1) * PAGE_SIZE;

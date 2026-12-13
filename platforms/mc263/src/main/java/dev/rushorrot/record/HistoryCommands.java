@@ -75,7 +75,7 @@ public final class HistoryCommands {
         // The score card carries the settling mod version; only this single-round view pays for its extra reads.
         resolve(session, round).thenCompose(found -> found.isEmpty()
                 ? CompletableFuture.completedFuture(Optional.<RoundCard>empty())
-                : session.roundCard(found.orElseThrow().roundId())).whenComplete((found, error) -> {
+                : session.records().roundCard(found.orElseThrow().roundId())).whenComplete((found, error) -> {
             if (error != null) { failed(source); return; }
             if (found.isEmpty()) { missing(source); return; }
             var card = found.orElseThrow(); var row = card.round();
