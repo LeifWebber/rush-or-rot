@@ -232,7 +232,7 @@ public final class LobbyRuntimeGameTest {
                             "Successful voluntary return preserves the same native player body instead of accepting an incidental defeat");
                     f.test.assertValueEqual(f.worldSwords(), 1, "The picked-up world sword returns exactly once on leaving the body");
                     f.test.assertValueEqual(f.summons(), 0, "Returning to the lobby dismisses the entire owned lineage");
-                    f.assertSkillCooldowns();
+                    f.assertNoArrowReserve();
                     f.test.assertValueEqual(f.monster.participant().monsterCooldownNanos(), 0L, "A deliberate return pauses the sortie without a deploy wait");
                     f.test.assertTrue(f.monster.participant().wallet().hasParkedBody(), "The paused sortie parks its body in the round record");
                     f.test.assertTrue(f.monster.player.getHealth() < f.monster.player.getMaxHealth(), "The camp body keeps the wounds it returned with");
@@ -312,15 +312,14 @@ public final class LobbyRuntimeGameTest {
                 })
                 .thenIdle(25)
                 .thenExecute(() -> {
-                    // A sortie without bow upgrades has no skill: a sneaking full draw is one ordinary arrow and reserves nothing.
+                    // A sortie without bow upgrades has no reserve arrows: a sneaking full draw is one ordinary arrow.
                     f.monster.player.setShiftKeyDown(true);
                     MonsterBow.release(f.monster.player);
                     f.monster.player.setShiftKeyDown(false);
                     var status = MonsterRoles.status(f.monster.player);
-                    f.test.assertTrue(status.contains("arrowsFired=1") && status.contains("quiverLeft=0"),
-                            "A sneaking full draw without the quiver looses one arrow: " + status);
-                    f.test.assertFalse(MonsterRoundRuntime.casting(f.monster.player), "Nothing is cast");
-                    f.assertSkillCooldowns();
+                    f.test.assertTrue(status.contains("arrowsFired=1") && status.contains("reserveArrowsFired=0"),
+                            "A sneaking full draw without the reserve arrows looses one ordinary arrow: " + status);
+                    f.assertNoArrowReserve();
                 })
                 // The arena is already past dusk, so the arrow's hit on the human earns real damage credit: it is
                 // buffered on hit, flushed once the session clock has moved a second past the previous flush, committed
@@ -341,7 +340,7 @@ public final class LobbyRuntimeGameTest {
                             f.coinsBeforeDefeat + dev.rushorrot.core.round.MonsterCoins.killedByHuman(f.round().rules(), 1),
                             "A native fall death after recent player damage pays the monster exactly the one-star killed-by-human coins");
                     f.assertWorthReward();
-                    f.assertSkillCooldowns();
+                    f.assertNoArrowReserve();
                     CampGearFixtures.assertLockerKeptAfterDefeat(f, f.monster);
                 });
         preparePaidCreeper(sequence, () -> f.session, f.monster.profile.id(), f.target.profile.id(), f::await);
@@ -369,7 +368,7 @@ public final class LobbyRuntimeGameTest {
                     f.assertLobby(false);
                     f.test.assertValueEqual(f.monster.participant().monsterDeploymentSequence(), 4, "Reconnect preserves outing sequence");
                     f.test.assertTrue(f.monster.participant().monsterCooldownNanos() > 0, "Outside reconnect retains its deploy wait");
-                    f.assertSkillCooldowns();
+                    f.assertNoArrowReserve();
                     f.assertStored();
                     // The cycles below start on a clean floor: a hunter's body natively picks up loot it lands on, the
                     // defeat's signed book say, and drops it beside its prey when the kill recalls it.
@@ -621,7 +620,7 @@ public final class LobbyRuntimeGameTest {
                         f.test.assertFalse(PlayerLocator.hideFrom(hunter.player, f.target.player),
                                 "A committed human revival restores locator visibility");
                         if (hunter == f.monster) {
-                            f.assertSkillCooldowns();
+                            f.assertNoArrowReserve();
                             f.test.assertValueEqual(hunter.player.getEnderChestInventory().getItem(0).getCount(), 6,
                                     "Every new human life preserves the original same-round ender storage");
                         }
@@ -1079,9 +1078,11 @@ public final class LobbyRuntimeGameTest {
             return level.getEntitiesOfClass(Zombie.class, new AABB(BlockPos.containing(anchor)).inflate(150)).stream()
                     .filter(child -> child.isAlive() && monster.profile.id().equals(MonsterRoles.summonOwner(child))).mapToInt(child -> 1).sum();
         }
-        void assertSkillCooldowns() {
-            var cooldowns = monster.participant().monsterSkillReadyAtMillis();
-            test.assertFalse(cooldowns.containsKey(MonsterSkill.SKELETON_QUIVER), "A skeleton without the quiver never reserves its cooldown");
+        /** A skeleton whose bow has no reserve arrows stocks none and carries no reserve arrow. */
+        void assertNoArrowReserve() {
+            test.assertTrue(monster.participant().arrowReserve().isEmpty(), "A skeleton without the skill stocks no reserve arrows");
+            test.assertFalse(dev.rushorrot.monster.MonsterReserveArrow.is(monster.player,
+                    monster.player.getInventory().getItem(dev.rushorrot.monster.MonsterReserveArrow.SLOT)), "Nor carries their item");
         }
         /** Runs under the production protection binding: the camp is sealed, yet the mod's own glass swap must land. */
         void assertAltarBeam() {
@@ -1174,7 +1175,7 @@ public final class LobbyRuntimeGameTest {
                 test.assertValueEqual(saved.monsterRole(), MonsterRole.CREEPER, "Real SQLite retains role choice across reconnect");
                 test.assertValueEqual(saved.monsterDeploymentSequence(), 4, "Real SQLite retains sortie label across reconnect");
                 test.assertValueEqual(saved.lifeSequence(), 1, "Real SQLite never revives the human through a monster respawn");
-                test.assertFalse(saved.monsterSkillReadyAtMillis().containsKey(MonsterSkill.SKELETON_QUIVER), "Real SQLite receives no quiver deadline");
+                test.assertTrue(saved.arrowReserve().isEmpty(), "Real SQLite keeps no reserve arrows for a body in the camp");
                 var record = store.participantRecord(round().roundId(), monster.profile.id()).orElseThrow();
                 test.assertValueEqual(record.revivalCount(), 0, "Neither defeat nor reconnect consumes/grants a human revival");
             } catch (Exception error) { throw new IllegalStateException(error); }

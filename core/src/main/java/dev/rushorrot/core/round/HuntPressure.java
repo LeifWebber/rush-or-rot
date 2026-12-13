@@ -21,7 +21,8 @@ public final class HuntPressure {
 
     private static final long[] LOCK_MILLIS = {120_000, 90_000, 60_000, 45_000, 30_000};
     private static final int[] STARTER_ADULT_EGGS = {0, 1, 2, 3, 3};
-    private static final long[] QUIVER_COOLDOWN_MILLIS = {40_000, 30_000, 20_000, 10_000, 10_000};
+    private static final int[] RESERVE_ARROWS = {3, 4, 5, 6, 7};
+    private static final long[] RESERVE_INTERVAL_MILLIS = {4_000, 4_000, 3_000, 3_000, 2_000};
 
     /**
      * A sortie's spawn armour, rolled like vanilla's {@code Mob.populateDefaultEquipmentSlots}: one chance to wear any,
@@ -70,11 +71,11 @@ public final class HuntPressure {
     /** Adult zombie eggs a zombie sortie brings of its own; bought eggs come on top. */
     public static int starterAdultEggs(int stars) { return STARTER_ADULT_EGGS[tier(stars) - 1]; }
 
-    /**
-     * A skeleton's rest after its quiver window ends (docs/plan/骷髅专武.md §5.1); {@link MonsterSkill#SKELETON_QUIVER}
-     * reserves it together with the window.
-     */
-    public static long quiverCooldownMillis(int stars) { return QUIVER_COOLDOWN_MILLIS[tier(stars) - 1]; }
+    /** How many reserve arrows (备箭) a skeleton stocks up to (docs/plan/骷髅专武.md §5.1). */
+    public static int reserveArrows(int stars) { return RESERVE_ARROWS[tier(stars) - 1]; }
+
+    /** How long a skeleton takes to stock one more reserve arrow (docs/plan/骷髅专武.md §5.1). */
+    public static long reserveIntervalMillis(int stars) { return RESERVE_INTERVAL_MILLIS[tier(stars) - 1]; }
 
     public static ArmorRoll armor(int stars) { return ARMOR[tier(stars) - 1]; }
 

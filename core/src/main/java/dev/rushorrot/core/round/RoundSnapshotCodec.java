@@ -34,7 +34,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 35;
+    static final int SCHEMA = 36;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -154,7 +154,6 @@ public final class RoundSnapshotCodec {
         writeText(out, p.monsterRole().name());
         out.writeLong(p.monsterCooldownNanos());
         out.writeInt(p.monsterDeploymentSequence());
-        writeSkillCooldowns(out, p.monsterSkillReadyAtMillis());
         writeWallet(out, p.wallet());
         out.writeLong(p.lifeHumanNanos());
         if (present(out, !p.threat().equals(HumanThreat.NONE))) writeThreat(out, p.threat());
@@ -176,7 +175,6 @@ public final class RoundSnapshotCodec {
         MonsterRole monsterRole = MonsterRole.valueOf(readText(in, 64));
         long monsterCooldown = in.readLong();
         int deploymentSequence = in.readInt();
-        var skillCooldowns = readSkillCooldowns(in);
         MonsterWallet wallet = readWallet(in);
         long lifeHumanNanos = in.readLong();
         HumanThreat threat = in.readBoolean() ? notDefault(readThreat(in), HumanThreat.NONE, "threat") : HumanThreat.NONE;
@@ -188,7 +186,7 @@ public final class RoundSnapshotCodec {
         MonsterKills kills = in.readBoolean() ? notDefault(readMonsterKills(in), MonsterKills.NONE, "monster kill tally") : MonsterKills.NONE;
         StrongholdPlace stronghold = in.readBoolean() ? readStronghold(in) : null;
         var p = new Participant(id, name, role, online, ready, humanNanos, joinedAt, lifeSequence, revivalCharges,
-                monsterRole, monsterCooldown, deploymentSequence, skillCooldowns, wallet, lifeHumanNanos, false,
+                monsterRole, monsterCooldown, deploymentSequence, wallet, lifeHumanNanos, false,
                 threat, huntLocks, witch, sortie, shelterWaived, Trophies.NONE, skin, kills, stronghold);
         // The participant drops a sortie its role and body cannot hold.
         if (!p.sortie().equals(sortie)) throw new IOException("Sortie the participant cannot hold");
@@ -204,25 +202,6 @@ public final class RoundSnapshotCodec {
     private static <T> T notDefault(T value, T absent, String what) throws IOException {
         if (value.equals(absent)) throw new IOException("A " + what + " flagged present holds nothing");
         return value;
-    }
-
-    private static void writeSkillCooldowns(DataOutputStream out, Map<MonsterSkill, Long> cooldowns) throws IOException {
-        out.writeInt(cooldowns.size());
-        for (var skill : MonsterSkill.values()) {
-            Long readyAt = cooldowns.get(skill);
-            if (readyAt != null) { writeText(out, skill.id()); out.writeLong(readyAt); }
-        }
-    }
-
-    private static Map<MonsterSkill, Long> readSkillCooldowns(DataInputStream in) throws IOException {
-        int count = in.readInt();
-        if (count < 0 || count > MonsterSkill.values().length) throw new IOException("Invalid skill cooldown count");
-        var cooldowns = new LinkedHashMap<MonsterSkill, Long>();
-        for (int i = 0; i < count; i++) {
-            var skill = MonsterSkill.fromId(readText(in, 128));
-            if (cooldowns.put(skill, in.readLong()) != null) throw new IOException("Duplicate skill cooldown");
-        }
-        return cooldowns;
     }
 
     private static void writeThreat(DataOutputStream out, HumanThreat threat) throws IOException {
@@ -288,14 +267,28 @@ public final class RoundSnapshotCodec {
         catch (IllegalArgumentException invalid) { throw new IOException("Invalid witch record", invalid); }
     }
 
-    /** Whom it is out on and whether that outing is still landing; only a sortie with a quarry is written. */
+    /**
+     * Whom it is out on, whether that outing is still landing, and its reserve arrows; only a sortie with a quarry is
+     * written.
+     */
     private static void writeSortie(DataOutputStream out, Sortie sortie) throws IOException {
         writeUuid(out, sortie.quarry().orElseThrow());
         out.writeBoolean(sortie.landing());
+        if (present(out, sortie.reserve().isPresent())) {
+            var reserve = sortie.reserve().orElseThrow();
+            out.writeInt(reserve.stock().arrows()); out.writeLong(reserve.stock().atEpochMillis()); out.writeInt(reserve.stars());
+        }
     }
 
     private static Sortie readSortie(DataInputStream in) throws IOException {
-        return new Sortie(Optional.of(readUuid(in)), in.readBoolean());
+        var quarry = readUuid(in);
+        boolean landing = in.readBoolean();
+        try {
+            var reserve = in.readBoolean()
+                    ? Optional.of(new Sortie.Reserve(new ArrowReserve(in.readInt(), in.readLong()), in.readInt()))
+                    : Optional.<Sortie.Reserve>empty();
+            return new Sortie(Optional.of(quarry), landing, reserve);
+        } catch (IllegalArgumentException invalid) { throw new IOException("Invalid sortie", invalid); }
     }
 
     /** The skin the participant entered with. */

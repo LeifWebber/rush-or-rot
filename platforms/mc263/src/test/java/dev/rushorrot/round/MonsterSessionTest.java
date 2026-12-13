@@ -84,7 +84,7 @@ class MonsterSessionTest {
     @Test void aDisconnectRacingTheLandingCancelsButOneQueuedBehindTheLandingEndsTheSortie() throws Exception {
         UUID human = UUID.randomUUID();
         var quarry = new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, false, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE);
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, HumanThreat.NONE);
         try (var session = open(seed(quarry))) {
             session.onOnline(human, "Human", true);
             pump(() -> !session.mutationPending());

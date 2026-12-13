@@ -29,6 +29,10 @@ public final class MonsterInventory {
             if (input == ContainerInput.QUICK_MOVE && equippable != null
                     && equippable.slot().getType() == EquipmentSlot.Type.HUMANOID_ARMOR) return false;
         }
+        // The reserve arrow stays in the hotbar's last slot (MonsterReserveArrow): nothing picks it up or swaps it out.
+        if (MonsterReserveArrow.is(player, clicked) || MonsterReserveArrow.is(player, carried)
+                || input == ContainerInput.SWAP && button == MonsterReserveArrow.SLOT
+                && MonsterReserveArrow.is(player, player.getInventory().getItem(MonsterReserveArrow.SLOT))) return false;
         if (input == ContainerInput.THROW && MonsterItems.bound(clicked)) return false;
         if (input == ContainerInput.PICKUP && index == -999 && MonsterItems.bound(carried)) return false;
         if (input == ContainerInput.SWAP && (button < 0 || button >= player.getInventory().getContainerSize())) return false;

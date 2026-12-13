@@ -26,7 +26,7 @@ class SortieLandingTest {
         land(engine, 3);
         assertFalse(monster(engine).sortie().landing());
         assertEquals(human, monster(engine).quarry().orElseThrow());
-        assertThrows(IllegalStateException.class, () -> engine.proposeMonsterLanded(UUID.randomUUID(), round, monster, 1, 3));
+        assertThrows(IllegalStateException.class, () -> engine.proposeMonsterLanded(UUID.randomUUID(), round, monster, 1, 3, 0));
         assertThrows(IllegalStateException.class, () -> engine.proposeMonsterDeployCancelled(UUID.randomUUID(), round, monster, 1, 3),
                 "A landed sortie has been used; it can no longer be cancelled");
     }
@@ -92,7 +92,7 @@ class SortieLandingTest {
     }
 
     private void land(RoundEngine engine, int sortie) {
-        accept(engine, engine.proposeMonsterLanded(UUID.randomUUID(), round, monster, 1, sortie));
+        accept(engine, engine.proposeMonsterLanded(UUID.randomUUID(), round, monster, 1, sortie, 0));
     }
 
     private Participant monster(RoundEngine engine) { return engine.committed().participants().get(monster); }
@@ -103,9 +103,9 @@ class SortieLandingTest {
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 8);
         Map<UUID, Participant> players = new LinkedHashMap<>();
         players.put(human, new Participant(human, "Human", ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, HumanThreat.NONE));
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, HumanThreat.NONE));
         players.put(monster, new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.ZOMBIE, 0, 2, Map.of()).withWallet(wallet));
+                MonsterRole.ZOMBIE, 0, 2).withWallet(wallet));
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), clock);
         for (var p : players.values()) accept(engine, engine.proposeOnline(UUID.randomUUID(), p.id(), p.name(), true));

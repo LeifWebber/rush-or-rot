@@ -190,7 +190,7 @@ public final class MonsterShop {
         });
         var skill = arm.skill();
         lines.add("升满获得**" + skillName(skill) + "**：" + switch (skill) {
-            case QUIVER -> "潜行拉满松手后 " + BowProfile.QUIVER_TICKS / 20 + " 秒内，右键连射，共 " + BowProfile.QUIVER_ARROWS + " 支";
+            case QUIVER -> "随时间攒箭，潜行时单击右键射出满蓄的一箭";
             case GATHER -> "射中人类额外获得怪物币";
             case BREATH -> "潜行时蓄力加倍";
         });

@@ -261,6 +261,7 @@ public final class MonsterRoles {
         player.getInventory().setSelectedSlot(0);
         // Ahead of the purchases, so the bought arrows come before it.
         endlessArrow(player, role);
+        reserveArrow(player, role);
         applyPurchases(player, kit, form, spares);
         stowSpawnGear(player, spawnSpares);
         // A body that lands as a form with gear of its own holds or wears it at once.
@@ -456,7 +457,10 @@ public final class MonsterRoles {
         ItemStack get() { return reader.get(); }
         void set(ItemStack stack) { writer.accept(stack); }
     }
-    /** Every place the body keeps sortie items in: the inventory (worn and held slots too), the cursor, the crafting grid. */
+    /**
+     * Every place the body keeps sortie items in: the inventory (worn and held slots too) slot by slot, then the cursor
+     * and the crafting grid.
+     */
     private static List<Stash> stash(ServerPlayer player) {
         var places = new ArrayList<Stash>();
         var inventory = player.getInventory();
@@ -934,6 +938,50 @@ public final class MonsterRoles {
             if (inventory.getItem(slot).isEmpty()) { inventory.setItem(slot, MonsterBow.endlessArrow(player)); return; }
     }
     /**
+     * A skeleton whose sortie bow has the reserve arrows carries their {@linkplain MonsterReserveArrow item} in the
+     * hotbar's last slot, showing the stock as it is now (docs/plan/骷髅专武.md §5.1); any other body carries none. It
+     * cannot be dropped or handed over like every bound item, and it never leaves that slot: a copy found anywhere else
+     * (moved, on the cursor, in the offhand) is taken back, and whatever took the slot goes where the copy was, so a
+     * swap is simply undone, or else to a free slot. A full inventory leaves the slot as it is until one frees. A
+     * settled body carries none.
+     */
+    private static void reserveArrow(ServerPlayer player, Role role) {
+        var reserve = role.form.skeleton() && !role.settled ? MonsterRoundRuntime.arrowReserve(player).orElse(null) : null;
+        var inventory = player.getInventory();
+        Stash stray = null;
+        for (var place : reserveStash(player)) {
+            if (!MonsterReserveArrow.is(player, place.get())) continue;
+            if (stray == null) stray = place;
+            place.set(ItemStack.EMPTY);
+        }
+        var held = inventory.getItem(MonsterReserveArrow.SLOT);
+        if (reserve == null) {
+            if (MonsterReserveArrow.is(player, held)) inventory.setItem(MonsterReserveArrow.SLOT, ItemStack.EMPTY);
+            MonsterReserveArrow.leave(player);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        var shown = MonsterReserveArrow.stack(player, reserve, now);
+        if (MonsterReserveArrow.is(player, held)) {
+            if (!ItemStack.matches(held, shown)) inventory.setItem(MonsterReserveArrow.SLOT, shown);
+        } else if (held.isEmpty()) inventory.setItem(MonsterReserveArrow.SLOT, shown);
+        else {
+            int free = -1;
+            for (int i = 0; i < net.minecraft.world.entity.player.Inventory.INVENTORY_SIZE && free < 0; i++)
+                if (i != MonsterReserveArrow.SLOT && inventory.getItem(i).isEmpty()) free = i;
+            if (stray == null && free < 0) return;
+            if (stray != null) stray.set(held); else inventory.setItem(free, held);
+            inventory.setItem(MonsterReserveArrow.SLOT, shown);
+        }
+        MonsterReserveArrow.mask(player, reserve, now);
+    }
+    /** Every place but the hotbar's last slot a reserve arrow may stray to ({@link #stash}, which lists the inventory first, slot by slot). */
+    private static List<Stash> reserveStash(ServerPlayer player) {
+        var places = stash(player);
+        places.remove(MonsterReserveArrow.SLOT);
+        return places;
+    }
+    /**
      * A form with its own {@link MonsterForm.Gear} has one bound copy of it, however it became that form: every
      * drowned holds one bound trident. Vanilla gives a converted drowned none and a spawned one only sometimes; here
      * the form is the weapon, so a player never has to tell the two ways apart.
@@ -979,6 +1027,7 @@ public final class MonsterRoles {
             if (player == null || !player.isAlive()) continue;
             MonsterWorthRewards.showWorth(player);
             MonsterBow.show(player, role);
+            reserveArrow(player, role);
             if (!MonsterRoundRuntime.canAct(player)) {
                 MonsterBow.cancel(player, role); MonsterNativeWeapons.clear(player);
                 MonsterMining.clear(player);
@@ -1078,8 +1127,7 @@ public final class MonsterRoles {
     private static boolean isEgg(ServerPlayer player, ItemStack item) { return MonsterCompanions.ownEgg(player, item); }
     public static boolean performingSkill(ServerPlayer player) {
         var role = ROLES.get(player.getUUID());
-        return role != null && (MonsterBow.busy(role) || MonsterRoundRuntime.casting(player)
-                || MonsterNativeWeapons.using(player));
+        return role != null && (MonsterBow.busy(role) || MonsterNativeWeapons.using(player));
     }
     /** The return shard or the retrack compass: using it starts, or repeats, a channel instead of breaking one. */
     private static boolean channelControl(ServerPlayer player, InteractionHand hand) {
@@ -1239,6 +1287,7 @@ public final class MonsterRoles {
         var role = ROLES.get(player.getUUID()); if (role == null || role.model == null) return;
         MonsterInventory.repairArmor(player);
         endlessArrow(player, role);
+        reserveArrow(player, role);
         boolean changed = role.gear.mirror(player, role.model, role.form == MonsterForm.CREEPER);
         ((MonsterLivingAccessor) player).ror$detectEquipmentUpdates();
         var speed = player.getAttribute(Attributes.ATTACK_SPEED);

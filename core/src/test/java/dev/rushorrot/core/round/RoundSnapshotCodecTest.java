@@ -92,7 +92,7 @@ class RoundSnapshotCodecTest {
 
     @Test void negativeRevivalCreditsAreRejected() {
         var player = new Participant(ACTIVE, "Monster", ParticipantRole.MONSTER_LOBBY, true, false,
-                0, 0, 1, 123456789, MonsterRole.ZOMBIE, 0, 0, Map.of());
+                0, 0, 1, 123456789, MonsterRole.ZOMBIE, 0, 0);
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.NONE, 0, 0, Map.of(ACTIVE, player), true, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
@@ -112,7 +112,7 @@ class RoundSnapshotCodecTest {
 
     private static RoundSnapshot withTotems(Map<UUID, LooseTotem> totems, MonsterWallet wallet) {
         var victim = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_LOBBY, true, false,
-                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 0, Map.of()).withWallet(wallet);
+                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 0).withWallet(wallet);
         var killer = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
         return new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, victim, KILLER, killer), false, false, null, totems);
@@ -228,7 +228,6 @@ class RoundSnapshotCodecTest {
             copy(in, out, 1 + 1 + 8 + 8 + 4 + 4);
             copyText(in, out); // The monster role.
             copy(in, out, 8 + 4);
-            for (int skills = copyInt(in, out); skills > 0; skills--) { copyText(in, out); copy(in, out, 8); }
             copy(in, out, 4 + 1 + 4);
             for (int map = 0; map < 3; map++) for (int n = copyInt(in, out); n > 0; n--) { copyText(in, out); copy(in, out, 4); }
             for (int list = 0; list < 2; list++) for (int n = copyInt(in, out); n > 0; n--) {
@@ -312,17 +311,17 @@ class RoundSnapshotCodecTest {
 
     @Test void sortiesRoundTripAndOnlyAMonsterOutHuntingKnowsItsQuarry() {
         var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_DEPLOYED, true, false,
-                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 1, Map.of()).withSortie(Sortie.onto(KILLER));
+                10, 0, 2, 0, MonsterRole.ZOMBIE, 0, 1).withSortie(Sortie.onto(KILLER));
         var killer = new Participant(KILLER, "Killer", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, hunter, KILLER, killer), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        assertEquals(new Sortie(java.util.Optional.of(KILLER), true), RoundSnapshotCodec.decode(bytes).participants().get(VICTIM).sortie());
+        assertEquals(new Sortie(java.util.Optional.of(KILLER), true, java.util.Optional.empty()), RoundSnapshotCodec.decode(bytes).participants().get(VICTIM).sortie());
         // Give the human, the last participant, a landed sortie onto quarry 0:3 instead: a human is never on a hunt.
         int flagAt = bytes.length - roundTail(snapshot) - AFTER_SORTIE - 1;
         assertEquals(0, bytes[flagAt]);
-        byte[] sortie = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0};
+        byte[] sortie = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0};
         byte[] human = new byte[bytes.length + sortie.length];
         System.arraycopy(bytes, 0, human, 0, flagAt + 1);
         human[flagAt] = 1;
@@ -330,6 +329,24 @@ class RoundSnapshotCodecTest {
         System.arraycopy(bytes, flagAt + 1, human, flagAt + 1 + sortie.length, bytes.length - flagAt - 1);
         var error = assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(human));
         assertEquals("Sortie the participant cannot hold", error.getCause().getMessage());
+    }
+
+    @Test void aSkeletonsReserveArrowsRoundTripAndRejectCorruption() {
+        var reserve = new Sortie.Reserve(new ArrowReserve(2, 1_234_567L), 4);
+        var hunter = new Participant(VICTIM, "Victim", ParticipantRole.MONSTER_DEPLOYED, true, false,
+                10, 0, 2, 0, MonsterRole.SKELETON, 0, 1)
+                .withSortie(new Sortie(java.util.Optional.of(KILLER), false, java.util.Optional.of(reserve)));
+        var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
+                900_000, 0, Map.of(VICTIM, hunter), false, false, null);
+        byte[] bytes = RoundSnapshotCodec.encode(snapshot);
+        assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
+        assertEquals(java.util.Optional.of(reserve), RoundSnapshotCodec.decode(bytes).participants().get(VICTIM).arrowReserve());
+        // The reserve's stars end the sortie: six stars are no row of the table.
+        int starsAt = bytes.length - roundTail(snapshot) - AFTER_SORTIE - 4;
+        assertEquals(4, java.nio.ByteBuffer.wrap(bytes, starsAt, 4).getInt());
+        byte[] corrupt = bytes.clone();
+        corrupt[starsAt + 3] = 6;
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt));
     }
 
     @Test void witchRecordsRoundTripAndRejectCorruption() {
@@ -468,7 +485,7 @@ class RoundSnapshotCodecTest {
         UUID quarry = new UUID(0, 7), ready = new UUID(0, 8);
         var wallet = MonsterWallet.EMPTY.credit(80).chooseRole(rules, MonsterRole.ZOMBIE);
         var hunter = new Participant(VICTIM, "猎手", ParticipantRole.MONSTER_DEPLOYED, true, false,
-                50_000, 1_000, 3, 2, MonsterRole.ZOMBIE, 7_000, 4, Map.of(MonsterSkill.values()[0], 9_000L), wallet, 20_000, false,
+                50_000, 1_000, 3, 2, MonsterRole.ZOMBIE, 7_000, 4, wallet, 20_000, false,
                 new HumanThreat(3, 1, 3, java.util.Set.of("minecraft:story/mine_diamond"), 4),
                 Map.of(quarry, 45_000L, KILLER, 5_000L),
                 WitchRecord.NONE.withGuideSeen().supplied(3, Map.of(ShopOffer.BREAD, 2)).withLanded().withSpent(30),
@@ -479,7 +496,7 @@ class RoundSnapshotCodecTest {
         assertNotEquals(HumanThreat.NONE, hunter.threat());
         assertFalse(hunter.huntLocks().isEmpty());
         assertNotEquals(WitchRecord.NONE, hunter.witch());
-        assertEquals(new Sortie(java.util.Optional.of(quarry), true), hunter.sortie(), "Held as given");
+        assertEquals(new Sortie(java.util.Optional.of(quarry), true, java.util.Optional.empty()), hunter.sortie(), "Held as given");
         assertTrue(hunter.shelterWaived());
         assertNotEquals(Trophies.NONE, hunter.trophies());
         assertNotNull(hunter.skin().signature());
@@ -487,11 +504,11 @@ class RoundSnapshotCodecTest {
         assertNotNull(hunter.stronghold());
         // A camp monster with a parked body, which keeps no sortie in the camp, a human out on no part, a ready lobby player.
         var camper = new Participant(KILLER, "Camper", ParticipantRole.MONSTER_LOBBY, false, false,
-                10, 0, 2, 0, MonsterRole.SKELETON, 0, 1, Map.of()).withWallet(MonsterWallet.EMPTY.park("parked-body"))
+                10, 0, 2, 0, MonsterRole.SKELETON, 0, 1).withWallet(MonsterWallet.EMPTY.park("parked-body"))
                 .withSkinSeen(new PlayerSkin("b2ZmbGluZQ==", null));
         assertEquals(Sortie.NONE, camper.sortie());
         var human = new Participant(quarry, "Quarry", ParticipantRole.HUMAN_ACTIVE, true, false, 10, 0, 1, false);
-        var lobby = new Participant(ready, "Ready", ParticipantRole.LOBBY, true, true, 0, -1, 0, 0, MonsterRole.ZOMBIE, 0, 0, Map.of());
+        var lobby = new Participant(ready, "Ready", ParticipantRole.LOBBY, true, true, 0, -1, 0, 0, MonsterRole.ZOMBIE, 0, 0);
         var snapshot = new RoundSnapshot(ROUND, 4, 5, 6, rules, RoundPhase.RUNNING, PauseReason.NONE, 900_000, 0,
                 Map.of(VICTIM, hunter, KILLER, camper, quarry, human, ready, lobby), false, false, null,
                 Map.of(new UUID(3, 0), byKiller(1, 100)), true, 2);

@@ -16,7 +16,7 @@ class TotemProjectionTest {
 
     private static Participant participant(ParticipantRole role, boolean online, int life, int charges, int sortie, boolean entering) {
         return new Participant(PLAYER, "Holder", role, online, false, 0, role == ParticipantRole.MONSTER_LOBBY ? -1 : 0, life,
-                charges, MonsterRole.ZOMBIE, 0, sortie, Map.of(), MonsterWallet.EMPTY, 0, entering);
+                charges, MonsterRole.ZOMBIE, 0, sortie, MonsterWallet.EMPTY, 0, entering);
     }
 
     private static Participant human(int charges) { return participant(ParticipantRole.HUMAN_ACTIVE, true, 2, charges, 1, false); }

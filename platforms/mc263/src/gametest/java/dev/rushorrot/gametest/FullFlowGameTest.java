@@ -125,7 +125,7 @@ public final class FullFlowGameTest {
                     state.use(f.monster.player,7); state.use(f.monster.player,1);
                     test.assertFalse(LobbyRuntime.channeling(f.monster.player),"Skill input cancels return before casting");
                 })
-                .thenWaitUntil(()->f.await(!MonsterRoundRuntime.casting(f.monster.player)&&!f.session.mutationPending(),"Skill durable reservation drained"))
+                .thenWaitUntil(()->f.await(!f.session.mutationPending(),"Skill input settled"))
                 .thenExecute(()->{
                     var left=f.target.player;
                     f.target.disconnect();

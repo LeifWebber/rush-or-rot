@@ -21,7 +21,6 @@ class RulesConfigTest {
         assertEquals(20, rules.value("skeleton.maxHealth"));
         assertEquals(30, rules.intValue("creeper.fuseTicks"));
         assertEquals(180_000, rules.longValue("round.reconnectMillis"));
-        assertFalse(rules.combatValues().containsKey("skeleton.burstCooldownMillis"), "The quiver rests by its quarry's stars");
         assertFalse(rules.combatValues().containsKey("defaults.revision"), "Rules carry no migration revision");
     }
 

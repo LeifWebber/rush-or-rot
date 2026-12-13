@@ -12,7 +12,6 @@ import dev.rushorrot.core.round.RoundSnapshot;
 import dev.rushorrot.core.round.RoundSnapshotCodec;
 import dev.rushorrot.core.round.RoundTransition;
 import dev.rushorrot.core.round.MonsterRole;
-import dev.rushorrot.core.round.MonsterSkill;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.DragonDeathArbiter;
@@ -1582,23 +1581,6 @@ public final class RoundSession implements AutoCloseable {
         requestAction(() -> engine.proposePersonalHunt(UUID.randomUUID(), request, sortie), reply, "个人追猎出场身份已保存。");
     }
 
-    /** Reserves cooldown in SQLite before the success callback can create a native skill effect. */
-    public void requestMonsterSkill(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
-            MonsterSkill skill, long nowEpochMillis, Consumer<Reply> reply) {
-        if (competitionLocked()) { reply.accept(Reply.refused(Refusal.FROZEN, "本轮已冻结，不能使用怪物技能。")); return; }
-        requestAction(() -> engine.proposeMonsterSkill(UUID.randomUUID(), roundId, playerId,
-                lifeSequence, deploymentSequence, skill, nowEpochMillis), reply, "技能冷却已保存。");
-    }
-
-    /** Internal compensation for a reserved native effect that failed to begin. */
-    public void requestMonsterSkillCancelled(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
-            MonsterSkill skill, long consumedReadyAtMillis, long previousReadyAtMillis, Consumer<Reply> reply) {
-        if (competitionLocked()) { reply.accept(Reply.refused(Refusal.FROZEN, "本轮已冻结，不能退回技能冷却。")); return; }
-        requestAction(() -> engine.proposeMonsterSkillCancelled(UUID.randomUUID(), roundId, playerId,
-                lifeSequence, deploymentSequence, skill, consumedReadyAtMillis, previousReadyAtMillis),
-                reply, "技能未生效，已退回本次冷却。");
-    }
-
     public void requestMonsterReturn(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
             Consumer<Reply> reply) {
         requestMonsterReturn(roundId, playerId, lifeSequence, deploymentSequence, "", reply);
@@ -1638,8 +1620,52 @@ public final class RoundSession implements AutoCloseable {
                     || !player.sortie().landing()) {
                 return e.proposeCheckpoint(UUID.randomUUID(), false);
             }
-            return e.proposeMonsterLanded(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence);
+            return e.proposeMonsterLanded(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence,
+                    System.currentTimeMillis());
         });
+    }
+
+    /**
+     * A skeleton out on sortie {@code deploymentSequence} loosed one reserve arrow (备箭) at {@code nowEpochMillis}. The
+     * arrow is already in flight: a click must loose at once, so the spend is queued like a landing instead of requested
+     * like an action (which a write still in flight would refuse), and the engine checks it against the stock when it
+     * applies. One the engine refuses (a stock the platform misread, a body that left in between) commits a checkpoint
+     * instead. {@code settled} hears once whichever it was is committed, so the caller knows the committed stock counts
+     * it. Returns whether the spend was taken; false only when the queue refused it, and then {@code settled} never runs.
+     */
+    public boolean arrowSpent(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, long nowEpochMillis,
+            Runnable settled) {
+        if (engine == null || stopping || state != State.OPEN || competitionLocked()
+                || !engine.committed().roundId().equals(roundId)) return false;
+        return enqueueAt(clock.nanoTime(), e -> arrowEvent(e, roundId, playerId, lifeSequence, deploymentSequence,
+                () -> e.proposeArrowSpent(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence, nowEpochMillis)),
+                ignored -> settled.run());
+    }
+
+    /**
+     * The skeleton's quarry changed stars: its reserve arrows move onto the new table from now on. Queued once per
+     * player until it applies, so a caller may ask every tick until the committed round shows the move.
+     */
+    public void arrowRestar(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence) {
+        if (engine == null || stopping || state != State.OPEN || competitionLocked()
+                || !engine.committed().roundId().equals(roundId)) return;
+        enqueueOnce("arrow-restar:" + playerId, e -> arrowEvent(e, roundId, playerId, lifeSequence, deploymentSequence,
+                () -> e.proposeArrowRestar(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence,
+                        System.currentTimeMillis())));
+    }
+
+    /** A queued reserve-arrow event never fails the session: one that no longer applies commits a checkpoint. */
+    private static RoundTransition arrowEvent(RoundEngine e, UUID roundId, UUID playerId, int lifeSequence,
+            int deploymentSequence, java.util.function.Supplier<RoundTransition> event) {
+        var current = e.committed();
+        var player = current.participants().get(playerId);
+        if (current.roundId().equals(roundId) && player != null && player.role() == ParticipantRole.MONSTER_DEPLOYED
+                && player.lifeSequence() == lifeSequence && player.monsterDeploymentSequence() == deploymentSequence) {
+            // Refused (no arrow to hand, stars already moved, the sortie not landed): nothing to record.
+            try { return event.get(); }
+            catch (IllegalStateException | IllegalArgumentException stale) {}
+        }
+        return e.proposeCheckpoint(UUID.randomUUID(), false);
     }
 
     public void monsterDeath(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence) {
@@ -1831,10 +1857,14 @@ public final class RoundSession implements AutoCloseable {
     private final java.util.Set<String> queuedOnce = new java.util.HashSet<>();
 
     private boolean enqueueAt(long time, Function<RoundEngine, RoundTransition> action) {
+        return enqueueAt(time, action, ignored -> {});
+    }
+
+    private boolean enqueueAt(long time, Function<RoundEngine, RoundTransition> action, Consumer<Reply> reply) {
         if (stopping || state != State.OPEN || !adaptersReady) return false;
         if (adminBoundary != null || shutdownBoundary != null && time > shutdownBoundary) return false;
         if (events.size() >= EVENT_BUDGET) { fail("关键事件队列超出预算", new IllegalStateException("保留存档并停止比赛")); return false; }
-        events.add(new QueuedEvent(time, action));
+        events.add(new QueuedEvent(time, action, reply));
         drainEvent();
         return true;
     }
@@ -1843,7 +1873,7 @@ public final class RoundSession implements AutoCloseable {
         if (mutationPending() || events.isEmpty() || state != State.OPEN) return;
         var event = events.remove();
         eventTime = event.time();
-        try { submit(event.action().apply(engine)); }
+        try { submit(event.action().apply(engine), event.reply(), ""); }
         catch (RuntimeException error) { fail("关键事件应用失败", error); }
         finally { eventTime = Long.MIN_VALUE; }
     }
@@ -2022,6 +2052,7 @@ public final class RoundSession implements AutoCloseable {
                 var result = supplyIo(() -> commitTransition(transition)).get();
                 complete(transition, result, null);
                 requireCommitted(result);
+                event.reply().accept(new Reply(true, ""));
             }
             // Every accepted evidence write precedes this barrier on the single IO worker.
             // A failed evidence write must never be followed by a clean-stop marker.
@@ -2104,7 +2135,10 @@ public final class RoundSession implements AutoCloseable {
         }
     }
     private record Loaded(RoundSnapshot snapshot, boolean fresh, long endEntrants) {}
-    private record QueuedEvent(long time, Function<RoundEngine, RoundTransition> action) {}
+    /** {@code reply} hears once the event's transition (or the checkpoint it fell back to) is committed. */
+    private record QueuedEvent(long time, Function<RoundEngine, RoundTransition> action, Consumer<Reply> reply) {
+        QueuedEvent(long time, Function<RoundEngine, RoundTransition> action) { this(time, action, ignored -> {}); }
+    }
 
     /** Compared by identity in {@link #queuedConnections}: equal reports may be queued more than once. */
     private record ConnectionReport(String name, boolean connected) {

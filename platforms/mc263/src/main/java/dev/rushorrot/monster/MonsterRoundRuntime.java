@@ -6,24 +6,27 @@ import dev.rushorrot.round.RoundSession;
 import dev.rushorrot.player.PlayerProfiles;
 import dev.rushorrot.world.RoundWorldBundle;
 import java.util.*;
-import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
-import org.slf4j.LoggerFactory;
 
-/** Formal body admission and durable skill reservations. All callbacks run on the server thread. */
+/** Formal body admission and the sortie's durable skill state. All callbacks run on the server thread. */
 public final class MonsterRoundRuntime {
+    /**
+     * Reserve arrows a sortie loosed whose spend is queued but not yet committed, in the order they were loosed, each
+     * at its epoch millisecond; {@code sortie} is the sortie's {@link #identity}, so a later sortie never counts them.
+     */
+    private record ArrowsInFlight(String sortie, ArrayDeque<Long> spentAt) {}
     private record Binding(RoundSession session, PlayerProfiles profiles,
-                           Supplier<RoundWorldBundle> worlds, Set<UUID> casting) {}
+                           Supplier<RoundWorldBundle> worlds, Map<UUID, ArrowsInFlight> arrows) {}
     private static final Map<MinecraftServer, Binding> BINDINGS = new IdentityHashMap<>();
     private MonsterRoundRuntime() {}
 
     public static void configure(MinecraftServer server, RoundSession session, PlayerProfiles profiles,
                                  Supplier<RoundWorldBundle> worlds) {
-        BINDINGS.put(server, new Binding(session, profiles, worlds, new HashSet<>()));
+        BINDINGS.put(server, new Binding(session, profiles, worlds, new HashMap<>()));
     }
     public static void unconfigure(MinecraftServer server) { BINDINGS.remove(server); }
     public static Optional<RulesConfig> rules(ServerPlayer player) {
@@ -42,7 +45,7 @@ public final class MonsterRoundRuntime {
     /**
      * The current stars of the human this deployment hunts ({@link HuntPressure#quarryStars}), which the kit issued at
      * the landing and the bow and skills ever after read (docs/plan/悬赏分档与追猎强度.md §5.1, docs/plan/骷髅专武.md §7);
-     * the same reading as the engine's skill reservation. One star outside a formal sortie. A sortie gathered into the
+     * the same reading as the engine's reserve arrows. One star outside a formal sortie. A sortie gathered into the
      * winner's celebration reads the settled round, so its quarry's stars at the settlement.
      */
     public static int quarryStars(ServerPlayer player) {
@@ -100,95 +103,69 @@ public final class MonsterRoundRuntime {
         var p = r == null ? null : r.participants().get(player.getUUID());
         return p == null || canAct(player) && p.monsterRole().name().equalsIgnoreCase(kind);
     }
-    public static long remaining(ServerPlayer player, MonsterSkill skill) {
+    /**
+     * This sortie's reserve arrows (备箭, docs/plan/骷髅专武.md §5.1) as they stand now: the committed stock, on its
+     * quarry's current stars, less the arrows loosed whose spend has not been committed yet. A gathered skeleton's come
+     * from the celebration's memory. Empty for a body that stocks none, and outside a formal sortie.
+     */
+    public static Optional<Sortie.Reserve> arrowReserve(ServerPlayer player) {
         var b = BINDINGS.get(player.level().getServer());
         var r = b == null ? null : b.session.snapshot().orElse(null);
         var p = r == null ? null : r.participants().get(player.getUUID());
-        if (p != null && dev.rushorrot.celebration.CelebrationRuntime.arena(player)) {
-            return dev.rushorrot.celebration.CelebrationRuntime.skillRemaining(player, skill);
-        }
-        return p == null ? -1 : p.monsterSkillRemainingMillis(skill, System.currentTimeMillis());
-    }
-    public static boolean casting(ServerPlayer player) {
-        var b = BINDINGS.get(player.level().getServer());
-        return b != null && b.casting.contains(player.getUUID());
-    }
-    /** Empty means standalone development tooling; otherwise the round's (or celebration's) remaining cooldown. */
-    public static java.util.OptionalLong skillRemaining(ServerPlayer player, MonsterSkill skill) {
-        var b = BINDINGS.get(player.level().getServer());
-        var r = b == null ? null : b.session.snapshot().orElse(null);
-        var p = r == null ? null : r.participants().get(player.getUUID());
-        if (p == null) return java.util.OptionalLong.empty();
-        if (dev.rushorrot.celebration.CelebrationRuntime.arena(player))
-            return java.util.OptionalLong.of(dev.rushorrot.celebration.CelebrationRuntime.skillRemaining(player, skill));
-        return java.util.OptionalLong.of(p.monsterSkillRemainingMillis(skill, System.currentTimeMillis()));
-    }
-    /** Empty means standalone development tooling. A present result means the formal request was handled. */
-    public static Optional<Boolean> cast(ServerPlayer player, MonsterSkill skill, BooleanSupplier effect) {
-        var server = player.level().getServer();
-        var b = BINDINGS.get(server);
-        var r = b == null ? null : b.session.snapshot().orElse(null);
-        var p = r == null ? null : r.participants().get(player.getUUID());
-        if (p == null) return Optional.empty();
-        if (dev.rushorrot.celebration.CelebrationRuntime.arena(player)) return Optional.of(castInCelebration(player, skill, effect));
-        if (p.monsterSkillRemainingMillis(skill, System.currentTimeMillis()) > 0) return Optional.of(false);
-        if (!canAct(player) || !b.casting.add(p.id())) return Optional.of(false);
+        if (p == null || p.role() != ParticipantRole.MONSTER_DEPLOYED) return Optional.empty();
+        if (dev.rushorrot.celebration.CelebrationRuntime.arena(player)) return dev.rushorrot.celebration.CelebrationRuntime.arrowReserve(player);
+        var committed = p.arrowReserve().orElse(null);
+        if (committed == null) return Optional.empty();
         long now = System.currentTimeMillis();
-        long previous = p.monsterSkillReadyAtMillis().getOrDefault(skill, 0L);
-        var level = player.level();
-        b.session.requestMonsterSkill(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), skill, now, reply -> {
-            if (BINDINGS.get(server) != b) return;
-            if (!reply.success()) {
-                b.casting.remove(p.id());
-                dev.rushorrot.notice.Replies.refuse(player, reply, "现在不能施放技能"); return;
-            }
-            var latest = b.session.snapshot().orElseThrow();
-            var identity = latest.participants().get(p.id());
-            // Death, return, replacement, dimension change or a new round interrupts an admitted cast.
-            if (!canAct(player) || !latest.roundId().equals(r.roundId()) || identity == null
-                    || identity.lifeSequence() != p.lifeSequence()
-                    || identity.monsterDeploymentSequence() != p.monsterDeploymentSequence()
-                    || identity.monsterRole() != p.monsterRole()) {
-                b.casting.remove(p.id()); return;
-            }
-            try {
-                if (player.level() == level && effect.getAsBoolean()) { b.casting.remove(p.id()); return; }
-            } catch (RuntimeException failure) {
-                // An unknown partially-applied effect cannot safely be replayed or refunded.
-                b.casting.remove(p.id());
-                LoggerFactory.getLogger(MonsterRoundRuntime.class).error("Monster skill effect failed for " + p.id() + "/" + skill.id(), failure);
-                dev.rushorrot.notice.Notices.hint(player, "技能施放失败，请联系管理员");
-                dev.rushorrot.notice.Notices.operators(server, player.getScoreboardName() + " 的技能 " + skill.id() + " 执行异常，冷却未退回，详见日志");
-                return;
-            }
-            // A prepared effect whose safe positions changed must not spend a skill cooldown.
-            long consumed = identity.monsterSkillReadyAtMillis().getOrDefault(skill, 0L);
-            b.session.requestMonsterSkillCancelled(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(),
-                    skill, consumed, previous, cancelled -> {
-                        b.casting.remove(p.id());
-                        if (cancelled.success()) dev.rushorrot.notice.Notices.hint(player, "技能没有施放，冷却已退回");
-                        else dev.rushorrot.notice.Replies.refuse(player, cancelled, "技能没有施放");
-                    });
-        });
-        return Optional.of(true);
+        var view = committed.restar(HuntPressure.quarryStars(r, p.id()), now);
+        var flight = b.arrows.get(p.id());
+        // Spent in the order and at the times the engine will apply them, so the committed stock lands where this was.
+        if (flight != null && flight.sortie().equals(identity(player)))
+            for (long spentAt : flight.spentAt()) { if (view.at(spentAt).arrows() == 0) break; view = view.spend(spentAt); }
+        return Optional.of(view);
     }
-    /** The round is already settled: run the effect directly with an in-memory cooldown, never a durable reservation. */
-    private static boolean castInCelebration(ServerPlayer player, MonsterSkill skill, BooleanSupplier effect) {
-        if (dev.rushorrot.celebration.CelebrationRuntime.skillRemaining(player, skill) > 0 || !canAct(player)) return false;
-        try {
-            if (!effect.getAsBoolean()) return false;
-        } catch (RuntimeException failure) {
-            LoggerFactory.getLogger(MonsterRoundRuntime.class).error("Celebration monster skill failed for " + player.getUUID() + "/" + skill.id(), failure);
-            dev.rushorrot.notice.Notices.hint(player, "技能施放失败，请联系管理员"); return false;
-        }
-        dev.rushorrot.celebration.CelebrationRuntime.consumeSkill(player, skill);
+
+    /**
+     * Spends one reserve arrow now, if the body may act and has one to hand ({@link #arrowReserve}); the caller looses
+     * it. Formally the spend is queued for the engine, which checks it against the stock again
+     * ({@link RoundSession#arrowSpent}); in the winner's celebration it stays in memory. Outside a formal sortie (a
+     * development body) there is no stock, so nothing is spent.
+     */
+    public static boolean spendArrow(ServerPlayer player) {
+        if (!canAct(player)) return false;
+        long now = System.currentTimeMillis();
+        if (dev.rushorrot.celebration.CelebrationRuntime.arena(player)) return dev.rushorrot.celebration.CelebrationRuntime.spendArrow(player, now);
+        var reserve = arrowReserve(player).orElse(null);
+        if (reserve == null || reserve.at(now).arrows() == 0) return false;
+        var b = BINDINGS.get(player.level().getServer());
+        var r = b.session.snapshot().orElseThrow();
+        var p = r.participants().get(player.getUUID());
+        String sortie = identity(player);
+        var flight = b.arrows.get(p.id());
+        if (flight == null || !flight.sortie().equals(sortie)) b.arrows.put(p.id(), flight = new ArrowsInFlight(sortie, new ArrayDeque<>()));
+        var queued = flight;
+        queued.spentAt().addLast(now);
+        boolean taken = b.session.arrowSpent(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), now, () -> {
+            // Applied in order: the oldest one in flight is the one just committed (or refused).
+            queued.spentAt().pollFirst();
+            if (queued.spentAt().isEmpty() && b.arrows.get(p.id()) == queued) b.arrows.remove(p.id());
+        });
+        if (!taken) { queued.spentAt().pollLast(); return false; }
         return true;
     }
-    /** Why {@link #cast} would refuse right now, worded for the player. */
-    public static String skillRefusal(ServerPlayer player, MonsterSkill skill) {
-        if (skillRemaining(player, skill).orElse(0) > 0) return "技能冷却中";
+
+    /**
+     * Records the move of this sortie's reserve arrows onto its quarry's new stars once the committed stock is still on
+     * the old ones ({@link RoundSession#arrowRestar}); until then {@link #arrowReserve} already reads it moved. Nothing
+     * in the celebration, whose stars are frozen.
+     */
+    public static void restarArrows(ServerPlayer player) {
         var b = BINDINGS.get(player.level().getServer());
-        if (b != null && b.casting.contains(player.getUUID()) || MonsterRoles.performingSkill(player)) return "已经在施放技能";
-        return "现在不能施放技能";
+        var r = b == null ? null : b.session.snapshot().orElse(null);
+        var p = r == null ? null : r.participants().get(player.getUUID());
+        if (p == null || p.role() != ParticipantRole.MONSTER_DEPLOYED || p.arrowReserve().isEmpty()
+                || dev.rushorrot.celebration.CelebrationRuntime.arena(player)) return;
+        if (p.arrowReserve().get().stars() == HuntPressure.tier(HuntPressure.quarryStars(r, p.id()))) return;
+        b.session.arrowRestar(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence());
     }
 }

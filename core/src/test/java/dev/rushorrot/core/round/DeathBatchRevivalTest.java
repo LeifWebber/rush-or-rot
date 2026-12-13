@@ -37,7 +37,7 @@ class DeathBatchRevivalTest {
     }
     private Participant monster(boolean online, boolean entitled) {
         return new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, online, false,
-                70, 20, 1, entitled, MonsterRole.ZOMBIE, 0, 3, Map.of(MonsterSkill.SKELETON_QUIVER, 80_000L));
+                70, 20, 1, entitled, MonsterRole.ZOMBIE, 0, 3);
     }
     /** Sends the camp monster out as sortie 4, hunting {@link #human}, and lands it. */
     private void deploy(RoundEngine engine) {
@@ -251,12 +251,10 @@ class DeathBatchRevivalTest {
         apply(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, monster, 1, 1, 2));
         assertEquals(3, engine.view().participants().get(monster).revivalCharges());
         assertTrue(engine.view().timingUncertain());
-        var cooldowns = engine.view().participants().get(monster).monsterSkillReadyAtMillis();
         for (int remaining = 2; remaining >= 0; remaining--) {
             var before = engine.view().participants().get(monster);
             apply(engine, engine.proposeRevival(UUID.randomUUID(), round, monster, before.lifeSequence(), 3));
             assertEquals(remaining, engine.view().participants().get(monster).revivalCharges());
-            assertEquals(cooldowns, engine.view().participants().get(monster).monsterSkillReadyAtMillis());
             apply(engine, engine.proposeCheckpoint(UUID.randomUUID(), true));
             engine = RoundEngine.restore(RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(engine.committed())), clock);
             apply(engine, engine.proposeOnline(UUID.randomUUID(), monster, "Monster", true));
@@ -418,7 +416,6 @@ class DeathBatchRevivalTest {
         assertFalse(revived.revivalEntitled());
         assertEquals(before.humanNanos(), revived.humanNanos());
         assertEquals(before.joinedAtChallengeNanos(), revived.joinedAtChallengeNanos());
-        assertEquals(before.monsterSkillReadyAtMillis(), revived.monsterSkillReadyAtMillis());
         assertEquals(RoundPhase.RUNNING, engine.view().phase());
         assertThrows(IllegalStateException.class, () -> engine.proposeRevival(UUID.randomUUID(), round, monster, 1, 3));
     }

@@ -287,7 +287,7 @@ public final class ReplayCompatScenario {
                     test.assertFalse(own.isEmpty(), "The filmed player's own entity data is written into the first snapshot");
                     for (var data : own) test.assertTrue(nameless(data), "The filmed player gets no name in its own footage");
 
-                    // A live update sent raw, skipping the client's rewrite: the metadata the quiver's raised bow pushes.
+                    // A live update sent raw, skipping the client's rewrite: metadata pushed outside the rewrite.
                     written.clear();
                     client.clearPackets();
                     MonsterDisguise.refreshMetadata(monster);

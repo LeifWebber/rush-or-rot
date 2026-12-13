@@ -43,7 +43,7 @@ class ParticipantCopyTest {
     private static Participant deployed() {
         return new Participant(ID, "Alpha", ParticipantRole.MONSTER_DEPLOYED, false, false,
                 9_000, 500, 3, 4, MonsterRole.SKELETON, 7_000, 5,
-                Map.of(MonsterSkill.SKELETON_QUIVER, 123_456L), WALLET, 2_000, true, THREAT, LOCKS, WITCH,
+                WALLET, 2_000, true, THREAT, LOCKS, WITCH,
                 Sortie.onto(QUARRY), true, TROPHIES, SKIN, KILLS, STRONGHOLD);
     }
 
@@ -51,7 +51,7 @@ class ParticipantCopyTest {
     private static Participant lobby(int lifeSequence) {
         return new Participant(ID, "Bravo", ParticipantRole.LOBBY, true, true,
                 8_000, 400, lifeSequence, 5, MonsterRole.CREEPER, 6_000, 4,
-                Map.of(MonsterSkill.SKELETON_QUIVER, 654_321L), WALLET, 1_500, false, THREAT, LOCKS, WITCH,
+                WALLET, 1_500, false, THREAT, LOCKS, WITCH,
                 Sortie.NONE, true, TROPHIES);
     }
 
@@ -59,7 +59,7 @@ class ParticipantCopyTest {
     private static Participant human() {
         return new Participant(ID, "Charlie", ParticipantRole.HUMAN_ACTIVE, true, false,
                 7_000, 600, 2, 3, MonsterRole.ZOMBIE, 5_000, 6,
-                Map.of(MonsterSkill.SKELETON_QUIVER, 222L), WALLET, 1_000, false,
+                WALLET, 1_000, false,
                 THREAT, LOCKS, WITCH, Sortie.NONE, false, TROPHIES);
     }
 
@@ -67,7 +67,7 @@ class ParticipantCopyTest {
     private static Participant camp() {
         return new Participant(ID, "Delta", ParticipantRole.MONSTER_LOBBY, true, false,
                 6_000, 300, 2, 2, MonsterRole.ZOMBIE, 4_000, 3,
-                Map.of(MonsterSkill.SKELETON_QUIVER, 333L), WALLET, 500, false, THREAT, LOCKS, WITCH,
+                WALLET, 500, false, THREAT, LOCKS, WITCH,
                 Sortie.NONE, true, TROPHIES);
     }
 
@@ -256,23 +256,12 @@ class ParticipantCopyTest {
         }
     }
 
-    @Test void skillCooldownsMergeAndClearOnZero() {
-        for (var base : everyKind()) {
-            var set = new LinkedHashMap<>(base.monsterSkillReadyAtMillis());
-            set.put(MonsterSkill.SKELETON_QUIVER, 77L);
-            assertChanged(base, base.withMonsterSkillReadyAt(MonsterSkill.SKELETON_QUIVER, 77), "monsterSkillReadyAtMillis", set);
-            var cleared = new LinkedHashMap<>(base.monsterSkillReadyAtMillis());
-            cleared.remove(MonsterSkill.SKELETON_QUIVER);
-            assertChanged(base, base.withMonsterSkillReadyAt(MonsterSkill.SKELETON_QUIVER, 0), "monsterSkillReadyAtMillis", cleared);
-        }
-    }
-
     @Test void exitCompetitionKeepsOnlyTheHistoryOfAParticipant() {
         for (var base : everyKind()) {
             for (var destination : List.of(ParticipantRole.WITHDRAWN, ParticipantRole.DISQUALIFIED)) {
                 assertChanged(base, base.exitCompetition(destination), "role", destination, "online", base.connected(),
                         "ready", false, "revivalCharges", 0, "monsterCooldownNanos", 0L,
-                        "monsterSkillReadyAtMillis", Map.of(), "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
+                        "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
                         "entering", false, "threat", HumanThreat.NONE, "huntLocks", Map.of(), "witch", WitchRecord.NONE,
                         "sortie", Sortie.NONE, "shelterWaived", false, "trophies", Trophies.NONE);
             }

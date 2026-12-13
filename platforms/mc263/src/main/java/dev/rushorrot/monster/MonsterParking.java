@@ -41,7 +41,8 @@ public final class MonsterParking {
         var inventory = player.getInventory();
         for (int slot = -1; slot < inventory.getContainerSize(); slot++) {
             var stack = slot < 0 ? player.containerMenu.getCarried() : inventory.getItem(slot);
-            if (stack.isEmpty() || !MonsterItems.owned(player, stack)) continue;
+            // The reserve arrow shows a stock that lives with the sortie on the round; the next landing issues it afresh.
+            if (stack.isEmpty() || !MonsterItems.owned(player, stack) || MonsterReserveArrow.is(player, stack)) continue;
             // A horseman egg belongs to the horseman form, which never parks: it waits as the adult egg it came from, one
             // for one (docs/plan/骑兵形态.md §6).
             if (MonsterItems.matches(player, stack, MonsterCompanions.HORSEMAN_EGG))

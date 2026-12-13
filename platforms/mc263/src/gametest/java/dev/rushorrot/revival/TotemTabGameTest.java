@@ -236,7 +236,7 @@ public final class TotemTabGameTest {
 
     private static Participant participant(UUID id, String name, ParticipantRole role, int charges) {
         return new Participant(id, name, role, true, false, 0, 0, 1, charges,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false);
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false);
     }
 
     private static Client client(MinecraftServer server, List<Client> clients, String tag) {

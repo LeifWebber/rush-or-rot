@@ -28,8 +28,9 @@ class HuntPressureTest {
         assertEquals(List.of(120_000L, 90_000L, 60_000L, 45_000L, 30_000L),
                 List.of(1, 2, 3, 4, 5).stream().map(HuntPressure::lockMillis).toList());
         assertEquals(List.of(0, 1, 2, 3, 3), stars(HuntPressure::starterAdultEggs));
-        assertEquals(List.of(40_000L, 30_000L, 20_000L, 10_000L, 10_000L),
-                List.of(1, 2, 3, 4, 5).stream().map(HuntPressure::quiverCooldownMillis).toList());
+        assertEquals(List.of(3, 4, 5, 6, 7), stars(HuntPressure::reserveArrows));
+        assertEquals(List.of(4_000L, 4_000L, 3_000L, 3_000L, 2_000L),
+                List.of(1, 2, 3, 4, 5).stream().map(HuntPressure::reserveIntervalMillis).toList());
         assertEquals(HuntPressure.armor(1), HuntPressure.armor(2), "One and two stars wear vanilla's own roll");
         assertTrue(HuntPressure.armor(2).materialWeights().isEmpty());
         assertEquals(1F, HuntPressure.armor(5).wearChance());
@@ -82,22 +83,70 @@ class HuntPressureTest {
         var players = new LinkedHashMap<>(round.participants());
         var quarry = players.get(strong);
         players.put(strong, new Participant(strong, quarry.name(), ParticipantRole.MONSTER_LOBBY, true, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, quarry.threat()));
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, quarry.threat()));
         var fallen = new RoundSnapshot(round.roundId(), round.sequence(), round.seed(), round.version(), round.rules(),
                 round.phase(), round.pauseReason(), round.challengeNanos(), round.remainingPhaseNanos(), players, true, false, null);
         assertEquals(1, HuntPressure.quarryStars(fallen, monster));
     }
 
-    @Test void aQuiverRestsByItsQuarrysStarsWhenItOpens() {
-        var engine = engine();
+    @Test void aSkeletonLandsWithAFullReserveByItsQuarrysStars() {
+        var engine = engine(quiverWallet(RULES));
         hunt(engine, strong, 2);
-        accept(engine, engine.proposeMonsterSkill(UUID.randomUUID(), round, monster, 1, 3, MonsterSkill.SKELETON_QUIVER, 1_000));
-        // Reserved when the quiver opens: the five-second window, then the three-star rest.
-        assertEquals(1_000 + 5_000 + 20_000L, engine.committed().participants().get(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
-        // The same sortie, its quarry now locked at one star: the next quiver rests by one star.
+        assertTrue(reserve(engine).isEmpty(), "A sortie still landing stocks nothing yet");
+        land(engine, 3, 1_000);
+        // The nether milestone puts the strong human at three stars: five arrows, one every three seconds.
+        assertEquals(new Sortie.Reserve(new ArrowReserve(5, 1_000), 3), reserve(engine).orElseThrow());
+    }
+
+    @Test void spendingTakesOneArrowAndTheEngineRefusesAnEmptyReserve() {
+        var engine = engine(quiverWallet(RULES));
+        hunt(engine, strong, 2);
+        land(engine, 3, 1_000);
+        for (int arrow = 0; arrow < 5; arrow++) accept(engine, engine.proposeArrowSpent(UUID.randomUUID(), round, monster, 1, 3, 2_000));
+        // Spent from full at 2 s: the first arrow back comes 3 s later.
+        assertEquals(new Sortie.Reserve(new ArrowReserve(0, 2_000), 3), reserve(engine).orElseThrow());
+        var refusal = assertThrows(Refusal.Exception.class, () -> engine.proposeArrowSpent(UUID.randomUUID(), round, monster, 1, 3, 4_999));
+        assertEquals(Refusal.NO_ARROWS, refusal.refusal());
+        accept(engine, engine.proposeArrowSpent(UUID.randomUUID(), round, monster, 1, 3, 5_000));
+        assertEquals(0, reserve(engine).orElseThrow().at(5_000).arrows());
+    }
+
+    @Test void aSkeletonWithoutTheSkillStocksNoArrowsAndCannotSpendAny() {
+        var engine = engine(MonsterWallet.EMPTY.chooseRole(RULES, MonsterRole.SKELETON));
+        hunt(engine, strong, 2);
+        land(engine, 3, 1_000);
+        assertTrue(reserve(engine).isEmpty());
+        assertThrows(IllegalStateException.class, () -> engine.proposeArrowSpent(UUID.randomUUID(), round, monster, 1, 3, 2_000));
+        assertThrows(IllegalStateException.class, () -> engine.proposeArrowRestar(UUID.randomUUID(), round, monster, 1, 3, 2_000));
+    }
+
+    @Test void theQuarryChangingStarsMovesTheReserveOntoTheNewTableFromThen() {
+        var engine = engine(quiverWallet(RULES));
+        hunt(engine, strong, 2);
+        land(engine, 3, 1_000);
+        accept(engine, engine.proposeArrowSpent(UUID.randomUUID(), round, monster, 1, 3, 1_000));
+        assertThrows(IllegalStateException.class, () -> engine.proposeArrowRestar(UUID.randomUUID(), round, monster, 1, 3, 2_000),
+                "Nothing to move while the stars are the same");
+        lock(engine, strong, 5);
+        // 1.5 s into a three-second arrow: half of it, so half of the five-star two seconds is left.
+        accept(engine, engine.proposeArrowRestar(UUID.randomUUID(), round, monster, 1, 3, 2_500));
+        var restarred = reserve(engine).orElseThrow();
+        assertEquals(new Sortie.Reserve(new ArrowReserve(4, 1_500), 5), restarred);
+        assertEquals(5, restarred.at(3_500).arrows());
+        // Down to one star with six arrows to hand: the three above the cap stay, nothing comes.
+        accept(engine, engine.proposeArrowSpent(UUID.randomUUID(), round, monster, 1, 3, 9_500));
         lock(engine, strong, 1);
-        accept(engine, engine.proposeMonsterSkill(UUID.randomUUID(), round, monster, 1, 3, MonsterSkill.SKELETON_QUIVER, 100_000));
-        assertEquals(100_000 + 5_000 + 40_000L, engine.committed().participants().get(monster).monsterSkillReadyAtMillis().get(MonsterSkill.SKELETON_QUIVER));
+        accept(engine, engine.proposeArrowSpent(UUID.randomUUID(), round, monster, 1, 3, 10_000));
+        assertEquals(new Sortie.Reserve(new ArrowReserve(5, 10_000), 1), reserve(engine).orElseThrow());
+        assertEquals(5, reserve(engine).orElseThrow().at(60_000).arrows());
+    }
+
+    private void land(RoundEngine engine, int sortie, long now) {
+        accept(engine, engine.proposeMonsterLanded(UUID.randomUUID(), round, monster, 1, sortie, now));
+    }
+
+    private java.util.Optional<Sortie.Reserve> reserve(RoundEngine engine) {
+        return engine.committed().participants().get(monster).arrowReserve();
     }
 
     private void lock(RoundEngine engine, UUID human, int stars) {
@@ -115,13 +164,15 @@ class HuntPressureTest {
 
     private static Participant human(UUID id, HumanThreat threat) {
         return new Participant(id, id.toString().substring(0, 8), ParticipantRole.HUMAN_ACTIVE, true, false, 0, 0, 1, 0,
-                MonsterRole.ZOMBIE, 0, 0, Map.of(), MonsterWallet.EMPTY, 0, false, threat);
+                MonsterRole.ZOMBIE, 0, 0, MonsterWallet.EMPTY, 0, false, threat);
     }
 
-    private RoundEngine engine() {
+    private RoundEngine engine() { return engine(quiverWallet(RULES)); }
+
+    private RoundEngine engine(MonsterWallet wallet) {
         var players = new LinkedHashMap<UUID, Participant>();
         var camp = new Participant(monster, "Monster", ParticipantRole.MONSTER_LOBBY, true, false, 70, 20, 1, 0,
-                MonsterRole.SKELETON, 0, 2, Map.of(), quiverWallet(RULES));
+                MonsterRole.SKELETON, 0, 2, wallet);
         for (var p : List.of(human(strong, NETHER), human(weak, HumanThreat.NONE), camp)) players.put(p.id(), p);
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), () -> 0);

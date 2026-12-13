@@ -35,7 +35,7 @@ import net.minecraft.world.phys.Vec3;
  * with its two peers: the monster {@code M} and the round's one human {@code T}.
  *
  * <p>{@link #fixture} opens the fixture with its teardown, then {@link #armedSkeleton} appends every step from the
- * bootstrap to a landed sortie, and the tests go on from the returned sequence. Later bow tests (overdraw, the quiver,
+ * bootstrap to a landed sortie, and the tests go on from the returned sequence. Later bow tests (overdraw, the reserve arrows,
  * gathering) reuse it.
  */
 final class SkeletonArmsFixtures {
@@ -288,8 +288,25 @@ final class SkeletonArmsFixtures {
     /** Arrows {@code M}'s body has loosed so far, as its status reports them. */
     static int arrowsFired(LobbyRuntimeGameTest.Fixture f) { return statusValue(f, "arrowsFired="); }
 
-    /** Arrows left in {@code M}'s open quiver; 0 while it is closed. */
-    static int quiverLeft(LobbyRuntimeGameTest.Fixture f) { return statusValue(f, "quiverLeft="); }
+    /** Reserve arrows {@code M}'s body has loosed so far, as its status reports them. */
+    static int reserveArrowsFired(LobbyRuntimeGameTest.Fixture f) { return statusValue(f, "reserveArrowsFired="); }
+
+    /**
+     * {@code M}'s reserve arrows to hand now, as the bow reads them: the committed stock at the quarry's stars, less
+     * the arrows already loosed whose spending the round has not committed yet.
+     */
+    static int reserveLeft(LobbyRuntimeGameTest.Fixture f) {
+        return dev.rushorrot.monster.MonsterRoundRuntime.arrowReserve(f.monster.player).orElseThrow()
+                .at(System.currentTimeMillis()).arrows();
+    }
+
+    /** The stack in {@code M}'s hotbar's last slot, where its reserve arrow is kept. */
+    static ItemStack ninthSlot(LobbyRuntimeGameTest.Fixture f) {
+        return f.monster.player.getInventory().getItem(dev.rushorrot.monster.MonsterReserveArrow.SLOT);
+    }
+
+    /** Slows the tick down while waiting on wall time, so a wait for the stock spends few of the test's ticks. */
+    static void parkTick() { java.util.concurrent.locks.LockSupport.parkNanos(50_000_000L); }
 
     private static int statusValue(LobbyRuntimeGameTest.Fixture f, String key) {
         var status = MonsterRoles.status(f.monster.player);
@@ -312,12 +329,17 @@ final class SkeletonArmsFixtures {
      * to prove (MonsterSkillsGameTest); a formal round's login and landing resend the inventory in several packet kinds.
      */
     static List<String> shownLore(GameTestHelper test, LobbyRuntimeGameTest.Fixture f, int slot) {
+        return shownBow(test, f, slot).getOrDefault(DataComponents.LORE, ItemLore.EMPTY).lines().stream().map(Component::getString).toList();
+    }
+
+    /** The owner's bow in {@code slot} as its own client is sent it, as {@link #shownLore} reads it. */
+    static ItemStack shownBow(GameTestHelper test, LobbyRuntimeGameTest.Fixture f, int slot) {
         var player = f.monster.player;
         var real = player.getInventory().getItem(slot);
         test.assertTrue(real.is(Items.BOW), "The owner holds a bow at slot " + slot);
         var shown = (ClientboundSetPlayerInventoryPacket) dev.rushorrot.monster.MonsterBowDisplay.rewrite(player,
                 new ClientboundSetPlayerInventoryPacket(slot, real.copy()));
-        return shown.contents().getOrDefault(DataComponents.LORE, ItemLore.EMPTY).lines().stream().map(Component::getString).toList();
+        return shown.contents();
     }
 
     /** Whether {@code stack} carries the glint override, and it is on. */

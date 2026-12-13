@@ -14,9 +14,9 @@ class ParticipationExitTest {
     private final AtomicLong clock = new AtomicLong();
     private Participant human(UUID id) { return new Participant(id, "Human" + id.toString().substring(0, 4),
             ParticipantRole.HUMAN_ACTIVE, true, false, 70, 0, 2, 3,
-            MonsterRole.CREEPER, 0, 4, Map.of(MonsterSkill.SKELETON_QUIVER, 80_000L)); }
+            MonsterRole.CREEPER, 0, 4); }
     private Participant monster() { return new Participant(m, "Monster", ParticipantRole.MONSTER_LOBBY,
-            true, false, 50, 0, 1, 2, MonsterRole.ZOMBIE, 0, 3, Map.of()); }
+            true, false, 50, 0, 1, 2, MonsterRole.ZOMBIE, 0, 3); }
     private RoundEngine engine(RoundPhase phase, long remaining, Participant... participants) {
         var players = new LinkedHashMap<UUID, Participant>();
         for (var p : participants) players.put(p.id(), p);
@@ -41,7 +41,7 @@ class ParticipationExitTest {
         var exited = e.committed().participants().get(a);
         assertEquals(5_000_000_070L, exited.humanNanos());
         assertEquals(2, exited.lifeSequence()); assertEquals(4, exited.monsterDeploymentSequence());
-        assertEquals(0, exited.revivalCharges()); assertTrue(exited.monsterSkillReadyAtMillis().isEmpty());
+        assertEquals(0, exited.revivalCharges()); assertTrue(exited.arrowReserve().isEmpty());
         assertEquals(3, e.committed().participants().get(b).revivalCharges());
         assertEquals(2, e.committed().participants().get(m).revivalCharges());
         assertEquals(1, e.view().onlineHumans()); assertFalse(e.view().timingUncertain());

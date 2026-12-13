@@ -171,21 +171,19 @@ class BowProfileTest {
     }
 
     @Test
-    void aQuiverShotIsAFullDrawWithoutTheAssaultSpread() {
+    void aReserveArrowIsAFullDrawWithoutTheAssaultSpread() {
         var bow = new BowProfile(6, 0, 1.6, 2, 4, 1, 0, 1, Set.of(BowSkill.QUIVER));
         assertEquals(6, bow.spread());
         assertEquals(2, bow.quiverSpread());
         assertEquals(new BowProfile.Shot(1, 1.6, 2, 1, 1, false, 0, false), bow.quiverShot());
         assertEquals(6, bow.shot(6).spread(), "An ordinary shot keeps the assault spread");
-        // Even on an overdrawing bow: a quiver arrow is a full draw, scaled back to native damage like one.
+        // Even on an overdrawing bow: a reserve arrow is a full draw, scaled back to native damage like one.
         var heavy = new BowArms(5, 5, 5).profile(20, 20, 3, 5);
         var quiver = heavy.quiverShot();
         var full = heavy.shot(heavy.fullDrawTicks());
         assertEquals(new BowProfile.Shot(1, full.velocity(), heavy.quiverSpread(), full.damageMultiplier(), full.baseDamageScale(),
                 false, 0, false), quiver);
         assertTrue(heavy.shot(heavy.maxCharge()).overdrawn() && !full.overdrawn(), "Only a draw past the full draw is overdrawn");
-        assertEquals(5, BowProfile.QUIVER_ARROWS);
-        assertEquals(100, BowProfile.QUIVER_TICKS);
     }
 
     @Test

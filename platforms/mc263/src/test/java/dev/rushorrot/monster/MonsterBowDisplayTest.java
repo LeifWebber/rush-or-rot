@@ -46,48 +46,54 @@ class MonsterBowDisplayTest {
     void aBowWithoutSkillsHasNoSkillLines() {
         var arms = new BowArms(4, 4, 4);
         var profile = arms.profile(20, 20, 3, 5);
-        assertEquals(List.of(), MonsterBowDisplay.skillLines(profile, true));
-        assertEquals(MonsterBowDisplay.armsLines(arms, profile, 5, true), MonsterBowDisplay.lore(arms, profile, 5, true, true));
+        assertEquals(List.of(), MonsterBowDisplay.skillLines(profile));
+        assertEquals(MonsterBowDisplay.armsLines(arms, profile, 5, true), MonsterBowDisplay.lore(arms, profile, 5, true));
         var plain = BowArms.NONE.profile(20, 20, 3, 1);
-        assertEquals(List.of(MonsterBowDisplay.UPGRADE_HINT), MonsterBowDisplay.lore(BowArms.NONE, plain, 1, true, true));
-        assertEquals(List.of(), MonsterBowDisplay.lore(BowArms.NONE, plain, 1, false, true));
+        assertEquals(List.of(MonsterBowDisplay.UPGRADE_HINT), MonsterBowDisplay.lore(BowArms.NONE, plain, 1, true));
+        assertEquals(List.of(), MonsterBowDisplay.lore(BowArms.NONE, plain, 1, false));
     }
 
     @Test
-    void theQuiverExplainsItselfAndSaysWhetherItIsReady() {
+    void theReserveArrowsExplainThemselvesFirst() {
         var arms = new BowArms(5, 1, 1);
         var profile = arms.profile(20, 20, 3, 5);
-        assertEquals("备箭：潜行时拉满弓松手，5 秒内右键连射，共 5 支", MonsterBowDisplay.QUIVER_HOW_TO);
-        assertEquals(List.of(MonsterBowDisplay.QUIVER_HOW_TO, "备箭已就绪"), MonsterBowDisplay.skillLines(profile, true));
-        assertEquals(List.of(MonsterBowDisplay.QUIVER_HOW_TO, "备箭冷却中"), MonsterBowDisplay.skillLines(profile, false));
-        var lore = MonsterBowDisplay.lore(arms, profile, 5, true, false);
-        assertEquals(MonsterBowDisplay.skillLines(profile, false), lore.subList(0, 2));
-        assertEquals(MonsterBowDisplay.armsLines(arms, profile, 5, true), lore.subList(2, lore.size()), "The upgrades follow the skills");
+        assertEquals("备箭：潜行时单击右键射出，存量见快捷栏第 9 格", MonsterBowDisplay.RESERVE_HOW_TO);
+        assertEquals(List.of(MonsterBowDisplay.RESERVE_HOW_TO), MonsterBowDisplay.skillLines(profile));
+        var lore = MonsterBowDisplay.lore(arms, profile, 5, true);
+        assertEquals(MonsterBowDisplay.skillLines(profile), lore.subList(0, 1));
+        assertEquals(MonsterBowDisplay.armsLines(arms, profile, 5, true), lore.subList(1, lore.size()), "The upgrades follow the skills");
+    }
+
+    @Test
+    void anUpgradedBowGlintsForItsOwnerAndAPlainOneDoesNot() {
+        var form = MonsterForm.SKELETON;
+        var arms = new BowArms(2, 1, 1);
+        assertTrue(MonsterBowDisplay.look(form, arms, false, List.of()).glint(), "Any direction upgraded glints");
+        assertFalse(MonsterBowDisplay.look(form, BowArms.NONE, false, List.of()).glint(), "A bow never upgraded does not");
     }
 
     @Test
     void theHeldBreathTellsHowMuchFasterItCharges() {
         var arms = new BowArms(1, 1, 5);
-        assertEquals(List.of("屏息：潜行时蓄力速度 ×2"), MonsterBowDisplay.skillLines(arms.profile(20, 20, 3, 5), true));
+        assertEquals(List.of("屏息：潜行时蓄力速度 ×2"), MonsterBowDisplay.skillLines(arms.profile(20, 20, 3, 5)));
         var partial = arms.profile(20, 20, 3, 1);
         assertEquals("屏息：潜行时蓄力速度 ×" + dev.rushorrot.notice.ItemText.number(partial.chargeRate(true)),
-                MonsterBowDisplay.skillLines(partial, true).getFirst(), "The rate is the one the quarry's stars bring");
+                MonsterBowDisplay.skillLines(partial).getFirst(), "The rate is the one the quarry's stars bring");
     }
 
     @Test
-    void gatheringFollowsTheSneakingSkillsThenTheQuiversReadiness() {
+    void gatheringFollowsTheSneakingSkills() {
         var arms = new BowArms(5, 5, 1);
-        assertEquals(List.of(MonsterBowDisplay.QUIVER_HOW_TO, "采集：射中人类额外获得怪物币", "备箭已就绪"),
-                MonsterBowDisplay.skillLines(arms.profile(20, 20, 3, 5), true));
+        assertEquals(List.of(MonsterBowDisplay.RESERVE_HOW_TO, "采集：射中人类额外获得怪物币"),
+                MonsterBowDisplay.skillLines(arms.profile(20, 20, 3, 5)));
         var steady = new BowArms(1, 5, 1);
-        assertEquals(List.of("采集：射中人类额外获得怪物币"), MonsterBowDisplay.skillLines(steady.profile(20, 20, 3, 5), false),
-                "Gathering alone has no readiness to tell");
+        assertEquals(List.of("采集：射中人类额外获得怪物币"), MonsterBowDisplay.skillLines(steady.profile(20, 20, 3, 5)));
     }
 
     @Test
     void aBowWithEveryDirectionAtTheTopListsAllThreeSkills() {
         var all = new BowArms(5, 5, 5);
-        assertEquals(List.of(MonsterBowDisplay.QUIVER_HOW_TO, "屏息：潜行时蓄力速度 ×2", "采集：射中人类额外获得怪物币", "备箭已就绪"),
-                MonsterBowDisplay.skillLines(all.profile(20, 20, 3, 5), true));
+        assertEquals(List.of(MonsterBowDisplay.RESERVE_HOW_TO, "屏息：潜行时蓄力速度 ×2", "采集：射中人类额外获得怪物币"),
+                MonsterBowDisplay.skillLines(all.profile(20, 20, 3, 5)));
     }
 }
