@@ -199,7 +199,7 @@ public final class LobbyRoleModels {
     private static final int HISS_TICKS = 14;
     /** A native held right-click repeats every 4 ticks. */
     private static final int DEAF_TICKS = 20;
-    private static final double WATCH_RANGE = 8, CREEPER_EYE = 1.445;
+    private static final double WATCH_RANGE = 8;
     private static final float WATCH_YAW = 60, WATCH_PITCH = 30;
     private final LobbyInteractions router;
     private final Map<UUID, Viewer> displays = new HashMap<>();
@@ -255,11 +255,11 @@ public final class LobbyRoleModels {
             }
             if (display.hissUntil >= 0 && now >= display.hissUntil) calm(display, send);
             if (display.creeper.state != creeper.state) restate(display, creeper, now, packets);
-            else if (creeper.state == CreeperState.LOCKED) watch(display, now, send);
             else if (sparkle && creeper.state.paid()) {
                 for (var point : display.creeperPoints) send.accept(particles(point, creeper.state, false));
             }
             display.creeper = creeper;
+            watch(display, now, send);
             bundle(display, packets);
         }
         for (var observer : server.getPlayerList().getPlayers()) {
@@ -308,7 +308,6 @@ public final class LobbyRoleModels {
         var before = display.creeper.state;
         if (before.chained() && !next.state.chained()) {
             calm(display, packets::add);
-            for (var model : display.creepers()) HeadTurns.turn(model.mob, model.point.yaw(), 0, packets::add);
             if (next.state.paid()) {
                 fall(display, now, packets);
                 display.deafUntil = now + DEAF_TICKS;
@@ -398,42 +397,50 @@ public final class LobbyRoleModels {
     }
 
     /**
-     * A chained creeper follows its viewer with its head, as far as it can without turning its body from the booth's
-     * front, and every few seconds jerks its head side to side, rattling its chains round its body.
+     * Every courtyard model follows its viewer with its head, as far as it can without turning its body from where its
+     * point faces. A chained creeper also jerks its head side to side every few seconds, rattling its chains round its body.
      */
     private static void watch(Viewer display, int now, Consumer<Packet<? super ClientGamePacketListener>> send) {
         var eye = display.owner.getEyePosition();
-        for (var shackled : display.shackles) {
-            var point = shackled.creeper.point;
-            var gaze = HeadTurns.toward(point, CREEPER_EYE, eye, WATCH_RANGE, WATCH_YAW, WATCH_PITCH);
-            boolean watching = gaze.watching();
-            float yaw = gaze.yaw(), pitch = gaze.pitch();
-            if (shackled.struggleFrom < 0 && now >= shackled.struggleAt) {
-                // Nobody close enough to see it: wait for the next one rather than saving it up for their approach.
-                if (!watching || display.hissUntil >= 0) shackled.struggleAt = nextStruggle(display.owner, now);
-                else {
-                    shackled.struggleFrom = now;
-                    send.accept(new ClientboundSoundPacket(Holder.direct(SoundEvents.CHAIN_HIT), SoundSource.HOSTILE,
-                            point.x(), point.y() + .75, point.z(), .6f, .8f + display.owner.getRandom().nextFloat() * .3f,
-                            display.owner.getRandom().nextLong()));
-                }
-            }
-            if (shackled.struggleFrom >= 0) {
-                int step = now - shackled.struggleFrom;
-                // Left, right, settle: each phase sets the chains moving and holds the head for 3, 3 and 2 ticks.
-                float side = step < 3 ? 1 : step < 6 ? -1 : 0;
-                if (step == 0 || step == 3 || step == 6) {
-                    for (var link : shackled.links)
-                        pose(link, link.posed(side * STRUGGLE_SLIDE, 1), step == 6 ? 2 : 3, send);
-                }
-                yaw += side * STRUGGLE_SHAKE;
-                if (step >= STRUGGLE_TICKS) {
-                    shackled.struggleFrom = -1;
-                    shackled.struggleAt = nextStruggle(display.owner, now);
-                }
-            }
-            HeadTurns.turn(shackled.creeper.mob, yaw, pitch, send);
+        for (var model : display.models.values()) {
+            var gaze = HeadTurns.toward(model.point, model.mob.getEyeHeight(), eye, WATCH_RANGE, WATCH_YAW, WATCH_PITCH);
+            float yaw = gaze.yaw();
+            var shackled = display.shackles.stream().filter(candidate -> candidate.creeper == model).findFirst().orElse(null);
+            if (shackled != null) yaw += struggle(display, shackled, gaze.watching(), now, send);
+            HeadTurns.turn(model.mob, yaw, gaze.pitch(), send);
         }
+    }
+
+    /** How far a chained creeper's struggle turns its head this tick; starts the next struggle when one is due. */
+    private static float struggle(Viewer display, Shackles shackled, boolean watching, int now,
+            Consumer<Packet<? super ClientGamePacketListener>> send) {
+        var point = shackled.creeper.point;
+        float shake = 0;
+        if (shackled.struggleFrom < 0 && now >= shackled.struggleAt) {
+            // Nobody close enough to see it: wait for the next one rather than saving it up for their approach.
+            if (!watching || display.hissUntil >= 0) shackled.struggleAt = nextStruggle(display.owner, now);
+            else {
+                shackled.struggleFrom = now;
+                send.accept(new ClientboundSoundPacket(Holder.direct(SoundEvents.CHAIN_HIT), SoundSource.HOSTILE,
+                        point.x(), point.y() + .75, point.z(), .6f, .8f + display.owner.getRandom().nextFloat() * .3f,
+                        display.owner.getRandom().nextLong()));
+            }
+        }
+        if (shackled.struggleFrom >= 0) {
+            int step = now - shackled.struggleFrom;
+            // Left, right, settle: each phase sets the chains moving and holds the head for 3, 3 and 2 ticks.
+            float side = step < 3 ? 1 : step < 6 ? -1 : 0;
+            if (step == 0 || step == 3 || step == 6) {
+                for (var link : shackled.links)
+                    pose(link, link.posed(side * STRUGGLE_SLIDE, 1), step == 6 ? 2 : 3, send);
+            }
+            shake = side * STRUGGLE_SHAKE;
+            if (step >= STRUGGLE_TICKS) {
+                shackled.struggleFrom = -1;
+                shackled.struggleAt = nextStruggle(display.owner, now);
+            }
+        }
+        return shake;
     }
 
     private static int nextStruggle(ServerPlayer observer, int now) {
