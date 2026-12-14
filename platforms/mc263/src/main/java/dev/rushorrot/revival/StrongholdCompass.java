@@ -50,14 +50,26 @@ public final class StrongholdCompass {
 
     private StrongholdCompass() {}
 
-    /** Server thread, every tick: records the stronghold or nether fortress each active human stands in. */
+    /**
+     * Server thread, every tick: records the stronghold or nether fortress each active human stands in, and keeps the
+     * needle of every carried 要塞指针 on its holder's level.
+     */
     public static void tick(MinecraftServer server, RoundSnapshot round, RoundSession session) {
         var reported = REPORTED.computeIfAbsent(server, s -> new HashMap<>());
         if (round == null) { reported.clear(); return; }
         if (server.getTickCount() % INTERVAL != 0) return;
         reported.values().removeIf(last -> !last.round.equals(round.roundId()));
         if (round.phase() != RoundPhase.RUNNING && round.phase() != RoundPhase.RESCUE) return;
+        check(server, round, session);
+    }
+
+    /** One check of every player, {@link #INTERVAL} ticks apart while the round runs. */
+    static void check(MinecraftServer server, RoundSnapshot round, RoundSession session) {
+        var reported = REPORTED.computeIfAbsent(server, s -> new HashMap<>());
         for (var player : server.getPlayerList().getPlayers()) {
+            // A compass that came into these hands since their last level change (out of a shulker box or an ender
+            // chest, off the ground, from another player) may still point at the level it was last carried in.
+            WaypointCompass.retarget(player);
             var life = round.participants().get(player.getUUID());
             if (life == null || life.role() != ParticipantRole.HUMAN_ACTIVE || !PlayerProfiles.verifiedRoundBody(player)) continue;
             var note = within(player.level(), player.blockPosition()).map(place -> Deeds.Note.reached(Deed.STRONGHOLD, place))

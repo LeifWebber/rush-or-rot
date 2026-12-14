@@ -20,6 +20,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * currency ({@code PiglinAi.BARTERING_ITEM}), either way 26.3 lets it. {@code mobInteract} answers SUCCESS only when
  * {@code canAdmire} held (adult, not admiring already, the held stack the currency) and it took one from the hand;
  * {@code pickUpItem} is the piglin picking up a dropped stack, which it always admires when it is gold.
+ *
+ *
+ * <p>TODO: [Refactor] Dropped stacks merge whoever threw them (26.3 {@code ItemEntity.tryToMerge} compares only the
+ * pickup target and the stacks), and the merged entity keeps the thrower of the larger stack. Gold two players threw
+ * onto one spot is therefore recorded for one of them only, and gold thrown onto a larger ownerless stack for nobody.
+ * Nobody is ever recorded without having thrown gold a piglin took, and the player left out is recorded the next time
+ * a piglin takes gold of its own, so this is left as it is. Recording everyone would take remembering each merged
+ * stack's throwers on the item entity (a mixin on {@code ItemEntity.merge}) and crediting them all here.
  */
 @Mixin(PiglinAi.class)
 public abstract class DeedPiglinMixin {

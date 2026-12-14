@@ -93,9 +93,10 @@ public final class WaypointCompass {
     }
 
     /**
-     * After {@code player} changed level: every 要塞指针 it carries (backpack, armour slots, off hand and the stack on its
-     * cursor) points at its target in the new level, or nowhere when it has none there. Compasses on the ground or in a
-     * container are left as they are.
+     * Every 要塞指针 {@code player} carries (backpack, armour slots, off hand and the stack on its cursor) points at its
+     * target in the level the player stands in, or nowhere when it has none there. Called the moment a player changes
+     * level, and once a second while a round runs ({@link StrongholdCompass#tick}) for a compass that came into its
+     * hands afterwards. Compasses on the ground or in a container are left as they are until someone carries them.
      */
     public static void retarget(ServerPlayer player) {
         var dimension = player.level().dimension();

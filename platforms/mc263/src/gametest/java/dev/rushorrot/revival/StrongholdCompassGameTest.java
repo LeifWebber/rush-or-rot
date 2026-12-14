@@ -116,6 +116,12 @@ public final class StrongholdCompassGameTest {
             test.assertValueEqual(WaypointCompass.target(WaypointCompass.Kind.STRONGHOLD, dropped), Optional.<GlobalPos>empty(),
                     "No target in this dimension: it points nowhere");
             test.assertValueEqual(WaypointCompass.targets(dropped), Optional.of(targets), "Both targets are kept");
+            // One taken out of an ender chest after arriving: no level change tells of it, the round's own check does.
+            // Nobody stands in a structure here, so the check never asks its session.
+            inventory.setItem(21, WaypointCompass.strongholdCompass(player.getName().getString(), targets, f.fortress().dimension()));
+            StrongholdCompass.check(player.level().getServer(), round(f.client(), f.roundId(), ParticipantRole.HUMAN_ACTIVE, 2, both, true), null);
+            test.assertValueEqual(WaypointCompass.target(WaypointCompass.Kind.STRONGHOLD, inventory.getItem(21)), Optional.of(f.stronghold()),
+                    "A compass that came into the hands later follows its holder's level too");
         }, null);
     }
 
