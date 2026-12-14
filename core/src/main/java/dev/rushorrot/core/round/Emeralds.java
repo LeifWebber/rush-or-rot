@@ -2,7 +2,6 @@ package dev.rushorrot.core.round;
 
 import dev.rushorrot.core.config.RulesConfig;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -29,11 +28,9 @@ public final class Emeralds {
     public static int totemThreshold(RulesConfig rules) { return rules.intValue(TOTEM_THRESHOLD); }
 
     /**
-     * The revival supplies {@code rules} stock, cheapest base price first; equal prices keep declaration order. Sorted
-     * from the round's own prices, so an operator's retuned price moves the offer along the shelf.
+     * The wandering trader's revival supplies in his shelf's fixed order (docs/plan/复生补给解锁与商人对话.md 1.2): the
+     * stronghold compass first, then the rest by what unlocks them, never by price. Every one is always laid out,
+     * locked or not.
      */
-    public static List<ShopOffer> revivalShelf(RulesConfig rules) {
-        return Arrays.stream(ShopOffer.values()).filter(ShopOffer::revival)
-                .sorted(Comparator.comparingInt(offer -> MonsterCoins.price(rules, offer, 0))).toList();
-    }
+    public static final List<ShopOffer> REVIVAL_SHELF = Arrays.stream(ShopOffer.values()).filter(ShopOffer::revival).toList();
 }

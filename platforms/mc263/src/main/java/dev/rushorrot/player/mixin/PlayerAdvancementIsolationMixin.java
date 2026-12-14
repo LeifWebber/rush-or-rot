@@ -25,5 +25,6 @@ public abstract class PlayerAdvancementIsolationMixin {
     private void ror$completedProgress(AdvancementHolder holder, String criterion, CallbackInfoReturnable<Boolean> ci) {
         ProgressRuntime.advancementAwarded(player, holder, ci.getReturnValue());
         dev.rushorrot.bounty.BountyRuntime.advancementAwarded(player, holder, ci.getReturnValue());
+        dev.rushorrot.revival.DeedTracking.advancementAwarded(player, holder, ci.getReturnValue());
     }
 }

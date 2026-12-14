@@ -21,7 +21,9 @@ public final class RushOrRot implements ModInitializer {
         dev.rushorrot.world.CampSleep.initialize();
         ServerTickEvents.END_SERVER_TICK.register(server->{MonsterRoles.tick(server);dev.rushorrot.monster.MonsterWorthRewards.tick(server);MonsterDisguise.tick(server);PlayerLocator.tick(server);dev.rushorrot.hunt.HuntTrails.tick(server);});
         net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.AFTER.register((level,player,pos,state,blockEntity)->{
-            if(player instanceof net.minecraft.server.level.ServerPlayer miner)dev.rushorrot.hunt.HuntTrails.mined(miner,pos);});
+            if(player instanceof net.minecraft.server.level.ServerPlayer miner){dev.rushorrot.hunt.HuntTrails.mined(miner,pos);dev.rushorrot.revival.DeedTracking.mined(miner,state);}});
+        // 要塞指针: a holder's compasses follow it into each level's own target.
+        net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player,origin,destination)->dev.rushorrot.revival.WaypointCompass.retarget(player));
         dev.rushorrot.player.PlayerDisconnects.register((player,server,cause)->{MonsterRoles.onDisconnect(player);MonsterDisguise.onDisconnect(player);});
         ServerPlayConnectionEvents.JOIN.register((handler,sender,server)->{MonsterRoles.onJoin(handler.player);MonsterDisguise.onJoin(handler.player);});
         ServerLifecycleEvents.SERVER_STOPPING.register(server->{MonsterRoles.stop(server);dev.rushorrot.monster.MonsterWorthRewards.stop(server);MonsterDisguise.stop(server);PlayerLocator.stop(server);dev.rushorrot.hunt.HuntTrails.clear(server);dev.rushorrot.hunt.HuntRetracks.stop(server);dev.rushorrot.hunt.HuntBurrows.stop(server);});

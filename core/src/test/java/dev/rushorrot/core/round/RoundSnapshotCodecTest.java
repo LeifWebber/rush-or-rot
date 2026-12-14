@@ -465,13 +465,13 @@ class RoundSnapshotCodecTest {
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(bytes));
     }
 
-    @Test void strongholdsRoundTripAndRejectCorruption() {
-        var found = new StrongholdPlace(1_204, 27, -660);
+    @Test void deedsRoundTripAndRejectCorruption() {
+        var fortress = new StructurePlace(-120, 70, 340);
+        var deeds = Deeds.NONE.with(Deeds.Note.of(Deed.STONE_AGE)).with(Deeds.Note.reached(Deed.NETHER_FORTRESS, fortress));
         var finder = Participant.of(KILLER, "Killer", d -> {
             d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
-            d.lifeSequence = 2;
-        })
-                .withStronghold(found);
+            d.lifeSequence = 2; d.deeds = deeds;
+        });
         var other = Participant.of(VICTIM, "Victim", d -> {
             d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
             d.lifeSequence = 1;
@@ -481,16 +481,22 @@ class RoundSnapshotCodecTest {
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         var decoded = RoundSnapshotCodec.decode(bytes);
         assertEquals(snapshot, decoded);
-        assertEquals(java.util.Optional.of(found), decoded.participants().get(KILLER).strongholdFound());
-        assertEquals(java.util.Optional.empty(), decoded.participants().get(VICTIM).strongholdFound());
-        // The finder is the last participant, and the stronghold the last part of its record: a flag, then three coordinates.
+        assertEquals(deeds, decoded.participants().get(KILLER).deeds());
+        assertEquals(Deeds.NONE, decoded.participants().get(VICTIM).deeds());
+        // The finder is the last participant, and the fortress the last part of its record: a flag, then three coordinates.
         int placeAt = bytes.length - roundTail(snapshot) - (4 + 4 + 4);
         assertEquals(1, bytes[placeAt - 1]);
-        assertEquals(1_204, ByteBuffer.wrap(bytes).getInt(placeAt));
+        assertEquals(-120, ByteBuffer.wrap(bytes).getInt(placeAt));
+        assertEquals(0, bytes[placeAt - 2], "No stronghold reached");
         byte[] unflagged = bytes.clone();
         unflagged[placeAt - 1] = 0;
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(unflagged), "Its coordinates are left unread");
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(Arrays.copyOf(bytes, placeAt + 6)));
+        // The one deed's id, "stoneAge", spelt as another.
+        int idAt = placeAt - 2 - "stoneAge".length();
+        byte[] unknown = bytes.clone();
+        unknown[idAt] = 'X';
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(unknown), "An unknown deed is refused");
     }
 
     private static final TotemPlace PLACE = new TotemPlace("minecraft:overworld", 1, -2, 3);
@@ -596,7 +602,8 @@ class RoundSnapshotCodecTest {
             d.sortie = Sortie.onto(quarry); d.shelterWaived = true;
             d.trophies = new Trophies(List.of(new Trophy(new UUID(5, 1), quarry, "Quarry", 3, "nether", 400, "墓志铭", "skin")), 2, List.of(new Trophy(new UUID(5, 2), KILLER, "Camper", 1, "end", 300, "e", "skin")));
             d.skin = new PlayerSkin("dmFsdWU=", "c2lnbmF0dXJl"); d.monsterKills = new MonsterKills(2, 800);
-            d.stronghold = new StrongholdPlace(1_204, 27, -660);
+            d.deeds = Deeds.NONE.with(Deeds.Note.reached(Deed.STRONGHOLD, new StructurePlace(1_204, 27, -660)))
+                    .with(Deeds.Note.of(Deed.PIGLIN_BARTER));
         });
         assertNotEquals(HumanThreat.NONE, hunter.threat());
         assertFalse(hunter.huntLocks().isEmpty());
@@ -606,7 +613,7 @@ class RoundSnapshotCodecTest {
         assertNotEquals(Trophies.NONE, hunter.trophies());
         assertNotNull(hunter.skin().signature());
         assertNotEquals(MonsterKills.NONE, hunter.monsterKills());
-        assertNotNull(hunter.stronghold());
+        assertNotEquals(Deeds.NONE, hunter.deeds());
         // A camp monster with a parked body, which keeps no sortie in the camp, a human out on no part, a ready lobby player.
         var camper = Participant.of(KILLER, "Camper", d -> {
             d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;

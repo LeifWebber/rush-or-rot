@@ -34,7 +34,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 39;
+    static final int SCHEMA = 40;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -163,7 +163,7 @@ public final class RoundSnapshotCodec {
         out.writeBoolean(p.shelterWaived());
         if (present(out, p.skin() != null)) writeSkin(out, p.skin());
         if (present(out, !p.monsterKills().equals(MonsterKills.NONE))) writeMonsterKills(out, p.monsterKills());
-        if (present(out, p.stronghold() != null)) writeStronghold(out, p.stronghold());
+        if (present(out, !p.deeds().equals(Deeds.NONE))) writeDeeds(out, p.deeds());
     }
 
     /** Field for field the counterpart of {@link #writeParticipant}; a part flagged present must not be its default. */
@@ -184,14 +184,14 @@ public final class RoundSnapshotCodec {
         boolean shelterWaived = in.readBoolean();
         PlayerSkin skin = in.readBoolean() ? readSkin(in) : null;
         MonsterKills kills = in.readBoolean() ? notDefault(readMonsterKills(in), MonsterKills.NONE, "monster kill tally") : MonsterKills.NONE;
-        StrongholdPlace stronghold = in.readBoolean() ? readStronghold(in) : null;
+        Deeds deeds = in.readBoolean() ? notDefault(readDeeds(in), Deeds.NONE, "deeds") : Deeds.NONE;
         // Not stored, so left at their defaults: a decoded participant is never entering and holds no trophies.
         var p = Participant.of(id, name, d -> {
             d.role = role; d.online = online; d.ready = ready; d.humanNanos = humanNanos; d.joinedAtChallengeNanos = joinedAt;
             d.lifeSequence = lifeSequence; d.revivalCharges = revivalCharges; d.monsterRole = monsterRole;
             d.monsterCooldownNanos = monsterCooldown; d.monsterDeploymentSequence = deploymentSequence; d.wallet = wallet;
             d.lifeHumanNanos = lifeHumanNanos; d.threat = threat; d.huntLocks = huntLocks; d.witch = witch;
-            d.sortie = sortie; d.shelterWaived = shelterWaived; d.skin = skin; d.monsterKills = kills; d.stronghold = stronghold;
+            d.sortie = sortie; d.shelterWaived = shelterWaived; d.skin = skin; d.monsterKills = kills; d.deeds = deeds;
         });
         // The participant drops a sortie its role and body cannot hold.
         if (!p.sortie().equals(sortie)) throw new IOException("Sortie the participant cannot hold");
@@ -317,13 +317,32 @@ public final class RoundSnapshotCodec {
         return new MonsterKills(in.readInt(), in.readLong());
     }
 
-    /** The stronghold found this round. */
-    private static void writeStronghold(DataOutputStream out, StrongholdPlace place) throws IOException {
+    /** The round's deeds (本轮事迹): every deed but the places by id, then the stronghold and the nether fortress reached. */
+    private static void writeDeeds(DataOutputStream out, Deeds deeds) throws IOException {
+        out.writeInt(deeds.done().size());
+        for (var deed : deeds.done()) writeText(out, deed.id());
+        if (present(out, deeds.stronghold() != null)) writePlace(out, deeds.stronghold());
+        if (present(out, deeds.fortress() != null)) writePlace(out, deeds.fortress());
+    }
+
+    private static Deeds readDeeds(DataInputStream in) throws IOException {
+        int count = in.readInt();
+        if (count < 0 || count > Deed.values().length) throw new IOException("Invalid deed count");
+        var done = java.util.EnumSet.noneOf(Deed.class);
+        for (int i = 0; i < count; i++) {
+            if (!done.add(Deed.fromId(readText(in, 64)))) throw new IOException("Duplicate deed");
+        }
+        StructurePlace stronghold = in.readBoolean() ? readPlace(in) : null;
+        StructurePlace fortress = in.readBoolean() ? readPlace(in) : null;
+        return new Deeds(done, stronghold, fortress);
+    }
+
+    private static void writePlace(DataOutputStream out, StructurePlace place) throws IOException {
         out.writeInt(place.x()); out.writeInt(place.y()); out.writeInt(place.z());
     }
 
-    private static StrongholdPlace readStronghold(DataInputStream in) throws IOException {
-        return new StrongholdPlace(in.readInt(), in.readInt(), in.readInt());
+    private static StructurePlace readPlace(DataInputStream in) throws IOException {
+        return new StructurePlace(in.readInt(), in.readInt(), in.readInt());
     }
 
     private static void writeResult(DataOutputStream out, RoundResult result) throws IOException {

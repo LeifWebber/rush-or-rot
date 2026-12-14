@@ -455,7 +455,7 @@ public final class CampKit {
             var offer = entry.getKey();
             String key = ORDER + offer.id();
             if (offer.revival()) {
-                var stack = MonsterShop.goods(offer, rules, p.monsterRole());
+                var stack = MonsterShop.goods(offer, rules, p.monsterRole(), p.deeds());
                 stack.setCount(Math.min(stack.getMaxStackSize(), stack.getCount() * entry.getValue()));
                 wants.add(new Want(key, tagged(stack, key, offer.landing() ? "落地时生效"
                         : offer == dev.rushorrot.core.round.ShopOffer.SHIELD ? "复生时放进副手" : "复生时放进背包",

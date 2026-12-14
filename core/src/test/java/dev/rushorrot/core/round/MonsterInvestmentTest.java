@@ -62,7 +62,7 @@ class MonsterInvestmentTest {
     }
 
     @Test void revivalSuppliesNeverCount() {
-        var deployed = zombie(100).creditEmeralds(15).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.IRON_BUCKET, 15)
+        var deployed = zombie(100).creditEmeralds(16).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.IRON_BUCKET, 16)
                 .deploy(RULES, MonsterRole.ZOMBIE);
         assertEquals(1, deployed.ordered(ShopOffer.IRON_BUCKET));
         assertEquals(0, deployed.sortieInvestment());

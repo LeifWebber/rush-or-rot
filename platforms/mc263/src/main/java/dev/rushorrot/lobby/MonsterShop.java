@@ -48,7 +48,13 @@ public final class MonsterShop {
      * undead's potion of harming and the creeper's potion of healing.
      */
     public static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role) {
-        return goods(offer, rules, role, 0);
+        return goods(offer, rules, role, 0, dev.rushorrot.core.round.Deeds.NONE);
+    }
+
+    /** A revival supply as {@code deeds}' owner sees it: the 要塞指针 says which of its targets that participant has. */
+    public static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role,
+                                  dev.rushorrot.core.round.Deeds deeds) {
+        return goods(offer, rules, role, 0, deeds);
     }
 
     /** A witch potion as a sortie carries it: the shop's name, and the drinking line ahead of the witch's notes. */
@@ -71,8 +77,12 @@ public final class MonsterShop {
                 .withStyle(Style.EMPTY.withItalic(false).withColor(color));
     }
 
-    /** {@code owned} names the next soulcatcher step or bow upgrade level; other goods ignore it. */
-    static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role, int owned) {
+    /**
+     * {@code owned} names the next soulcatcher step, bow upgrade level or longer blessing; other goods ignore it.
+     * {@code deeds} are the buyer's, read only by the 要塞指针.
+     */
+    static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role, int owned,
+                           dev.rushorrot.core.round.Deeds deeds) {
         int arrows = rules.intValue(MonsterCoins.ARROWS_PER_BUNDLE);
         var stack = offer.potion() ? dev.rushorrot.monster.MonsterPotions.bottle(offer, rules, role) : switch (offer) {
             case ADULT_EGG, BABY_EGG -> campEgg();
@@ -90,12 +100,14 @@ public final class MonsterShop {
             case ARMS_ASSAULT, ARMS_STEADY, ARMS_HEAVY -> armsIcon(owned + 2);
             case BONUS_CHEST -> new ItemStack(Items.CHEST);
             case LONGER_BLESSING -> new ItemStack(Items.ENCHANTED_GOLDEN_APPLE);
-            case IRON_BUCKET, OAK_LOGS, COAL, IRON_PICKAXE, SHIELD, ARROWS, FLINT_AND_STEEL, BELL, BREAD -> dev.rushorrot.revival.RevivalSupplies.bundle(offer);
-            default -> throw new IllegalArgumentException("A witch potion is brewed by MonsterPotions: " + offer);
+            default -> {
+                if (!offer.revival()) throw new IllegalArgumentException("A witch potion is brewed by MonsterPotions: " + offer);
+                yield dev.rushorrot.revival.RevivalSupplies.bundle(offer);
+            }
         };
         stack.set(DataComponents.CUSTOM_NAME, name(offer, role));
         var lore = new ArrayList<Component>(dev.rushorrot.notice.ItemText.lines(
-                BowArm.of(offer).map(arm -> armsDescription(arm, owned + 2, rules)).orElseGet(() -> description(offer, owned))));
+                BowArm.of(offer).map(arm -> armsDescription(arm, owned + 2, rules)).orElseGet(() -> description(offer, owned, deeds))));
         for (var note : dev.rushorrot.monster.MonsterPotions.notes(offer))
             lore.add(Component.literal(note).withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GRAY)));
         boolean arms = BowArm.of(offer).isPresent();
@@ -201,8 +213,17 @@ public final class MonsterShop {
     private static String percent(double share) { return Math.round(share * 100) + "%"; }
 
     /** The goods' description in {@link dev.rushorrot.notice.Notices} markup, one line per element. */
-    private static List<String> description(ShopOffer offer, int owned) {
+    private static List<String> description(ShopOffer offer, int owned, dev.rushorrot.core.round.Deeds deeds) {
         if (offer.potion()) return List.of("**下次出击**时带上，自己喝");
+        if (offer.revival()) {
+            var lines = new ArrayList<>(dev.rushorrot.core.lobby.TraderShelfText.explanation(offer, deeds));
+            // "1:30 → **2:40**": the blessing this purchase brings, from what the life already has.
+            if (offer == ShopOffer.LONGER_BLESSING) lines.add(clock(dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS
+                    + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * owned) + " → " + dev.rushorrot.notice.Notices.key(clock(Math.min(
+                    dev.rushorrot.core.round.WitchRecord.MAX_BLESSING_MILLIS, dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS
+                    + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * (owned + 1)))));
+            return lines;
+        }
         return switch (offer) {
             case ADULT_EGG -> List.of("下次出击多带 **1 枚成年僵尸刷怪蛋**");
             case BABY_EGG -> List.of("下次出击多带 **1 枚幼年僵尸刷怪蛋**");
@@ -212,14 +233,6 @@ public final class MonsterShop {
             case OMINOUS_KEY -> List.of("在庭院的**不祥宝库**开出一件装备，**奖池更好**");
             case SOULCATCHER_TIER -> List.of(SOULCATCHER_STEPS[Math.min(owned, SOULCATCHER_STEPS.length - 1)]);
             case SOULCATCHER_CAPACITY -> List.of("拘魂袋**多装 1 只**生物");
-            case BONUS_CHEST -> List.of("**落地时**在身旁放一个原版奖励箱：工具、食物和木头");
-            case LONGER_BLESSING -> List.of("图腾之力庇护 " + clock(dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS
-                    + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * owned) + " → " + dev.rushorrot.notice.Notices.key(clock(Math.min(
-                    dev.rushorrot.core.round.WitchRecord.MAX_BLESSING_MILLIS, dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS
-                    + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * (owned + 1)))));
-            case IRON_BUCKET, OAK_LOGS, COAL, IRON_PICKAXE, ARROWS, FLINT_AND_STEEL, BREAD -> List.of("复生时放进背包");
-            case BELL -> List.of("复生时放进背包", "敲响后，**附近的怪物玩家发光**");
-            case SHIELD -> List.of("复生时放进**副手**");
             default -> throw new IllegalArgumentException("A witch potion is described above: " + offer);
         };
     }
@@ -294,7 +307,8 @@ public final class MonsterShop {
                 // A sold-out offer shows the price it last sold at; a shared ladder prices by all of its members' purchases.
                 int ladder = buyer.wallet().ladderBought(offer);
                 int price = MonsterCoins.price(rules, offer, bought >= limit ? Math.max(0, ladder - 1) : ladder);
-                var trade = priced(base, price, goods(offer, rules, role, Math.min(bought, limit - 1)), Math.min(bought, limit), limit);
+                var trade = priced(base, price, goods(offer, rules, role, Math.min(bought, limit - 1), dev.rushorrot.core.round.Deeds.NONE),
+                        Math.min(bought, limit), limit);
                 add(trade, new CampTrades.Deal() {
                     @Override public void send(RoundSession session, RoundSnapshot r, Participant p,
                                                java.util.function.Consumer<RoundSession.Reply> reply) {

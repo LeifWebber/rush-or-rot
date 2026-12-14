@@ -18,7 +18,9 @@
     "TotemDeathProtectionInvoker",
     "TotemFallStartAccessor",
     "TotemVoidMixin",
-    "TotemLootingMixin"
+    "TotemLootingMixin",
+    "DeedCraftMixin",
+    "DeedPiglinMixin"
   ],
   "injectors": { "defaultRequire": 1 }
 }

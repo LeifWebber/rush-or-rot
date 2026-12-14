@@ -261,7 +261,7 @@ public final class RevivalAltar {
                     BossEvent.BossBarColor.YELLOW, BossEvent.BossBarOverlay.PROGRESS);
             dev.rushorrot.notice.StatusBars.show(player, dev.rushorrot.notice.StatusBars.Slot.PERSONAL, rite.bar);
             play(player, SoundEvents.BEACON_POWER_SELECT, .8f, 1f);
-            if (!supplied && wallet.affordsRevivalSupply(round.rules()))
+            if (!supplied && wallet.affordsRevivalSupply(round.rules(), monster == null ? dev.rushorrot.core.round.Deeds.NONE : monster.deeds()))
                 traderCalls(player, wallet.emeralds(), seat);
         }
         rite.dwell++;

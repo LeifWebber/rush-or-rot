@@ -37,7 +37,8 @@ class ParticipantCopyTest {
     private static final Map<UUID, Long> LOCKS = Map.of(HUNTED_1, 800L, HUNTED_2, 200L);
     private static final PlayerSkin SKIN = new PlayerSkin("textures", "signature");
     private static final MonsterKills KILLS = new MonsterKills(2, 900);
-    private static final StrongholdPlace STRONGHOLD = new StrongholdPlace(1_200, 30, -640);
+    private static final StructurePlace STRONGHOLD = new StructurePlace(1_200, 30, -640);
+    private static final Deeds DEEDS = new Deeds(Set.of(Deed.STONE_AGE, Deed.CRAFTED_IRON_PICKAXE), STRONGHOLD, null);
 
     /** A monster out on a sortie that is still landing: every field but {@code ready} differs from its default. */
     private static Participant deployed() {
@@ -47,7 +48,7 @@ class ParticipantCopyTest {
             d.monsterCooldownNanos = 7_000; d.monsterDeploymentSequence = 5; d.wallet = WALLET;
             d.lifeHumanNanos = 2_000; d.entering = true; d.threat = THREAT; d.huntLocks = LOCKS; d.witch = WITCH;
             d.sortie = Sortie.onto(QUARRY); d.shelterWaived = true; d.trophies = TROPHIES; d.skin = SKIN;
-            d.monsterKills = KILLS; d.stronghold = STRONGHOLD;
+            d.monsterKills = KILLS; d.deeds = DEEDS;
         });
     }
 
@@ -269,8 +270,8 @@ class ParticipantCopyTest {
             assertChanged(base, base.withTrophies(Trophies.NONE), "trophies", Trophies.NONE);
             assertChanged(base, base.withWitch(WitchRecord.NONE), "witch", WitchRecord.NONE);
             assertChanged(base, base.withHuntLocks(Map.of(OTHER, 5L)), "huntLocks", Map.of(OTHER, 5L));
-            var found = new StrongholdPlace(-8, 20, 16);
-            assertChanged(base, base.withStronghold(found), "stronghold", found);
+            var deeds = base.deeds().with(Deeds.Note.reached(Deed.STRONGHOLD, new StructurePlace(-8, 20, 16)));
+            assertChanged(base, base.withDeeds(deeds), "deeds", deeds);
         }
         for (var base : List.of(deployed(), lobby(2), human())) {
             assertChanged(base, base.withWallet(OTHER_WALLET), "wallet", OTHER_WALLET);
@@ -303,11 +304,11 @@ class ParticipantCopyTest {
         assertThrows(IllegalArgumentException.class, () -> human().exitCompetition(ParticipantRole.LOBBY));
     }
 
-    @Test void withRecordOfCarriesTheStrongholdFound() {
+    @Test void withRecordOfCarriesTheRoundsDeeds() {
         var rebuilt = human().withRecordOf(deployed());
-        assertEquals(STRONGHOLD, rebuilt.stronghold());
-        assertEquals(Optional.of(STRONGHOLD), rebuilt.strongholdFound());
-        assertEquals(Optional.empty(), human().strongholdFound());
+        assertEquals(DEEDS, rebuilt.deeds());
+        assertEquals(Optional.of(STRONGHOLD), rebuilt.deeds().strongholdReached());
+        assertEquals(Deeds.NONE, human().deeds());
     }
 
     /** Every component not named in {@code changes} must be equal in both; each named one must hold its new value. */

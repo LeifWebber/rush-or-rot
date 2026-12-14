@@ -31,9 +31,11 @@ import net.minecraft.world.phys.Vec3;
 /**
  * The wandering trader's shop (docs/plan/流浪商人与绿宝石.md 2), opened by right-clicking a
  * {@link LobbyFunction#TRADER} model after {@link LobbyRuntime}'s courtyard checks. He takes camp emeralds only, and
- * always lays out his whole shelf: the revival totem first ({@link TotemTrade}), then the revival supplies by base
- * price. A monster without a totem sees the supplies struck out, so it knows what its emeralds are for; one holding a
- * totem sees the totem struck out and the supplies open. He serves every camp monster, whether or not it chose a role.
+ * always lays out his whole shelf: the revival totem first ({@link TotemTrade}), then the revival supplies in their
+ * fixed order (docs/plan/复生补给解锁与商人对话.md 1.2), the 要塞指针 leading. A monster without a totem sees the
+ * supplies struck out, so it knows what its emeralds are for; one holding a totem sees the totem struck out and the
+ * supplies open, but for those its round deeds have not unlocked yet, struck out with what unlocks them. He serves
+ * every camp monster, whether or not it chose a role.
  */
 public final class TraderShop {
     private TraderShop() {}
@@ -70,7 +72,7 @@ public final class TraderShop {
     }
 
     /** The goods line that tells a buyer without a totem why a revival supply is struck out. */
-    static final String SUPPLY_LOCKED = "拿到复生图腾后才能买";
+    static final String SUPPLY_LOCKED = dev.rushorrot.core.lobby.TraderShelfText.NO_TOTEM;
 
     /** The wandering trader's shelf. */
     private static final class Trader extends CampTrades.Shelf {
@@ -88,17 +90,25 @@ public final class TraderShop {
             add(totem, shelf.soldOut() ? null : (session, r, p, reply) ->
                     session.requestTotemTrade(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), reply));
             boolean holds = buyer.revivalEntitled();
-            for (var offer : Emeralds.revivalShelf(rules)) {
+            for (var offer : Emeralds.REVIVAL_SHELF) {
                 int bought = buyer.wallet().bought(offer), limit = MonsterCoins.limit(rules, offer);
                 int base = MonsterCoins.price(rules, offer, 0);
                 int ladder = buyer.wallet().ladderBought(offer);
                 int price = MonsterCoins.price(rules, offer, bought >= limit ? Math.max(0, ladder - 1) : ladder);
-                var goods = MonsterShop.goods(offer, rules, buyer.monsterRole(), Math.min(bought, limit - 1));
-                if (!holds) {
-                    // Shown, never sold: what the emeralds will buy once a totem is in hand.
+                var goods = MonsterShop.goods(offer, rules, buyer.monsterRole(), Math.min(bought, limit - 1), buyer.deeds());
+                // Why it is struck out, each reason that holds on a line of its own.
+                var reasons = new ArrayList<String>();
+                boolean unlocked = offer.unlocked(buyer.deeds());
+                if (!unlocked) dev.rushorrot.core.lobby.TraderShelfText.unlock(offer).ifPresent(reasons::add);
+                if (!holds) reasons.add(SUPPLY_LOCKED);
+                if (offer == ShopOffer.LONGER_BLESSING && bought >= limit) reasons.add(dev.rushorrot.core.lobby.TraderShelfText.BLESSING_FULL);
+                if (!reasons.isEmpty()) {
                     var lore = new ArrayList<Component>(goods.getOrDefault(DataComponents.LORE, ItemLore.EMPTY).lines());
-                    lore.addAll(ItemText.lines(java.util.List.of(SUPPLY_LOCKED)));
+                    lore.addAll(ItemText.lines(reasons));
                     goods.set(DataComponents.LORE, new ItemLore(lore));
+                }
+                if (!holds || !unlocked) {
+                    // Shown, never sold: what the emeralds will buy once a totem is in hand and the deed is done.
                     add(priced(base, price, goods, limit, limit), null);
                     continue;
                 }

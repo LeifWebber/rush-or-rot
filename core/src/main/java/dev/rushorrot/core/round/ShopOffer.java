@@ -7,9 +7,9 @@ import java.util.function.Predicate;
  * The camp merchants' offers: the witch's sortie goods, paid in monster coins, and the wandering trader's revival
  * supplies, paid in emeralds ({@link #currency}). Prices and limits come from the round's immutable rules, which price
  * every offer. Declaration order is the witch's shelf order, and the camp backpack's: the native trading screen shows
- * seven offers before it scrolls. Each form's permanent upgrades lead, then its carried goods and keys. The wandering
- * trader's shelf runs by base price instead, declaration order breaking ties ({@link Emeralds#revivalShelf}). Stored
- * rounds name offers by id, never by ordinal.
+ * seven offers before it scrolls. Each form's permanent upgrades lead, then its carried goods and keys. The revival
+ * supplies are declared in the wandering trader's fixed shelf order ({@link Emeralds#REVIVAL_SHELF}). Stored rounds name
+ * offers by id, never by ordinal.
  */
 public enum ShopOffer {
     // Each purchase raises the soulcatcher one rarity, in order; the limit is the number of steps.
@@ -42,21 +42,43 @@ public enum ShopOffer {
     POISON_ARROWS("poisonArrows", "剧毒药箭", Kind.CARRIED, MonsterRole.SKELETON::equals),
     TRIAL_KEY("trialKey", "试炼钥匙", Kind.KEY, MonsterRole::handed),
     OMINOUS_KEY("ominousKey", "不祥试炼钥匙", Kind.KEY, MonsterRole::handed),
-    // Revival supplies (docs/plan/复生补给与女巫说明.md, docs/plan/流浪商人与绿宝石.md): the wandering trader sells them
-    // for emeralds, only to a monster holding a revival totem. His shelf runs by base price (Emeralds.revivalShelf);
-    // declared here in that order at the default prices.
-    OAK_LOGS("oakLogs", "橡木原木 ×5", Kind.REVIVAL, MonsterRole.ANY),
-    IRON_BUCKET("ironBucket", "铁桶", Kind.REVIVAL, MonsterRole.ANY),
+    // Revival supplies (docs/plan/复生补给解锁与商人对话.md 1.2): the wandering trader sells them for emeralds, only to a
+    // monster holding a revival totem, and each but the first five unconditional ones only once its buyer's round deeds
+    // unlock it. Declared in his shelf's fixed order (Emeralds.REVIVAL_SHELF). The unlocks are rules of the game, never
+    // configuration; prices and limits are the rules'.
+    STRONGHOLD_COMPASS("strongholdCompass", "要塞指针", Deed.STRONGHOLD, Deed.NETHER_FORTRESS),
+    OAK_LOGS("oakLogs", "橡木原木 ×5"),
+    BREAD("bread", "面包 ×8"),
     // A bell rung near monster players makes them glow (docs/plan/钟声显形.md); vanilla never crafts one.
-    BELL("bell", "钟", Kind.REVIVAL, MonsterRole.ANY),
-    COAL("coal", "煤炭 ×8", Kind.REVIVAL, MonsterRole.ANY),
-    ARROWS("arrows", "箭 ×8", Kind.REVIVAL, MonsterRole.ANY),
-    BREAD("bread", "面包 ×8", Kind.REVIVAL, MonsterRole.ANY),
-    LONGER_BLESSING("longerBlessing", "延长庇护", Kind.REVIVAL, MonsterRole.ANY),
-    BONUS_CHEST("bonusChest", "奖励箱", Kind.REVIVAL, MonsterRole.ANY),
-    IRON_PICKAXE("ironPickaxe", "铁镐", Kind.REVIVAL, MonsterRole.ANY),
-    SHIELD("shield", "盾牌", Kind.REVIVAL, MonsterRole.ANY),
-    FLINT_AND_STEEL("flintAndSteel", "打火石", Kind.REVIVAL, MonsterRole.ANY);
+    BELL("bell", "钟"),
+    LONGER_BLESSING("longerBlessing", "延长庇护"),
+    BONUS_CHEST("bonusChest", "奖励箱"),
+    COAL("coal", "煤炭 ×8", Deed.STONE_AGE),
+    IRON_BUCKET("ironBucket", "铁桶", Deed.ACQUIRE_HARDWARE),
+    SHIELD("shield", "盾牌", Deed.ACQUIRE_HARDWARE),
+    IRON_SWORD("ironSword", "铁剑", Deed.ACQUIRE_HARDWARE),
+    IRON_AXE("ironAxe", "铁斧", Deed.ACQUIRE_HARDWARE),
+    IRON_PICKAXE("ironPickaxe", "铁镐", Deed.CRAFTED_IRON_PICKAXE),
+    IRON_HELMET("ironHelmet", "铁头盔", Deed.CRAFTED_IRON_HELMET),
+    IRON_CHESTPLATE("ironChestplate", "铁胸甲", Deed.CRAFTED_IRON_CHESTPLATE),
+    IRON_LEGGINGS("ironLeggings", "铁护腿", Deed.CRAFTED_IRON_LEGGINGS),
+    IRON_BOOTS("ironBoots", "铁靴子", Deed.CRAFTED_IRON_BOOTS),
+    BOW("bow", "弓", Deed.TAKE_AIM),
+    ARROWS("arrows", "箭 ×8", Deed.TAKE_AIM),
+    DIAMOND_SWORD("diamondSword", "钻石剑", Deed.DIAMONDS),
+    DIAMOND_AXE("diamondAxe", "钻石斧", Deed.DIAMONDS),
+    DIAMOND_PICKAXE("diamondPickaxe", "钻石镐", Deed.CRAFTED_DIAMOND_PICKAXE),
+    DIAMOND_HELMET("diamondHelmet", "钻石头盔", Deed.CRAFTED_DIAMOND_HELMET),
+    DIAMOND_CHESTPLATE("diamondChestplate", "钻石胸甲", Deed.CRAFTED_DIAMOND_CHESTPLATE),
+    DIAMOND_LEGGINGS("diamondLeggings", "钻石护腿", Deed.CRAFTED_DIAMOND_LEGGINGS),
+    DIAMOND_BOOTS("diamondBoots", "钻石靴子", Deed.CRAFTED_DIAMOND_BOOTS),
+    OBSIDIAN("obsidian", "黑曜石 ×10", Deed.NETHER_EXPLORED),
+    FIRE_CHARGE("fireCharge", "烈焰弹", Deed.NETHER_EXPLORED),
+    GOLDEN_HELMET("goldenHelmet", "金头盔", Deed.PIGLIN_BARTER),
+    // 32, 64, 128: three rods, six blaze powder; the third stops at a native trade's single-payment ceiling.
+    BLAZE_ROD("blazeRod", "烈焰棒", Deed.BLAZE_SLAIN),
+    ENDER_PEARL("enderPearl", "末影珍珠", Deed.THE_END),
+    BED("bed", "床", Deed.THE_END);
 
     /**
      * Carried goods ride the next sortie, keys open a camp vault, permanent upgrades last the whole round, and
@@ -71,13 +93,20 @@ public enum ShopOffer {
     private final String title;
     private final Kind kind;
     private final Set<MonsterRole> roles;
+    private final Set<Deed> unlockedBy;
 
     /**
      * {@code roles}: who may buy it, by trait where it can be ({@link MonsterRole#ANY}, {@link MonsterRole#handed}, the
      * living), so a new role finds the shared shelf stocked; goods of one role's own kit name that role.
      */
     ShopOffer(String id, String title, Kind kind, Predicate<MonsterRole> roles) {
-        this.id = id; this.title = title; this.kind = kind; this.roles = MonsterRole.where(roles);
+        this.id = id; this.title = title; this.kind = kind; this.roles = MonsterRole.where(roles); this.unlockedBy = Set.of();
+    }
+
+    /** A revival supply, unlocked by any one of {@code unlockedBy}; none at all leaves it open to every buyer. */
+    ShopOffer(String id, String title, Deed... unlockedBy) {
+        this.id = id; this.title = title; this.kind = Kind.REVIVAL; this.roles = MonsterRole.where(MonsterRole.ANY);
+        this.unlockedBy = Set.of(unlockedBy);
     }
 
     public String id() { return id; }
@@ -99,12 +128,23 @@ public enum ShopOffer {
     public boolean landing() { return this == BONUS_CHEST || this == LONGER_BLESSING; }
     public Set<MonsterRole> roles() { return roles; }
     /**
+     * The deeds any one of which unlocks this revival supply (docs/plan/复生补给解锁与商人对话.md 1.2); empty for an
+     * unconditional one and for every witch's offer.
+     */
+    public Set<Deed> unlockedBy() { return unlockedBy; }
+    /** Whether a buyer with {@code deeds} may take it: always for the witch's offers and the unconditional supplies. */
+    public boolean unlocked(Deeds deeds) { return unlockedBy.isEmpty() || unlockedBy.stream().anyMatch(deeds::has); }
+    /**
      * Every purchase costs the base price: the doubling ladder skips it. Vault keys each open a single random piece, so
      * the camp's gear cap, not a rising price, bounds them; a potion of harming or healing is a staple bought by the bottle.
-     * Bread, coal and arrows are staples of the revived life, and each longer blessing adds the same time as the last.
+     * Bread, coal, arrows, fire charges, ender pearls and beds are staples of the revived life, and each longer blessing
+     * adds the same time as the last.
      */
     public boolean flatPrice() {
-        return key() || this == INSTANT_HEALTH || this == BREAD || this == COAL || this == ARROWS || this == LONGER_BLESSING;
+        return switch (this) {
+            case INSTANT_HEALTH, BREAD, COAL, ARROWS, LONGER_BLESSING, FIRE_CHARGE, ENDER_PEARL, BED -> true;
+            default -> key();
+        };
     }
     /**
      * The doubling ladder stops at the rules' {@link #capKey cap}: the soulcatcher's tiers and the bow upgrades, whose

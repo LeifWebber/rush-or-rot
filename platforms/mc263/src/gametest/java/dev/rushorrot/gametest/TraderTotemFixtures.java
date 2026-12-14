@@ -1,5 +1,6 @@
 package dev.rushorrot.gametest;
 
+import dev.rushorrot.core.round.Deed;
 import dev.rushorrot.core.round.Emeralds;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.Refusal;
@@ -35,9 +36,12 @@ import net.minecraft.world.item.trading.MerchantOffer;
  *       emeralds still missing.</li>
  *   <li>An administrator tops M up to {@link Emeralds#totemThreshold}; the challenge clock then runs the registered totem
  *       back to the trader.</li>
+ *   <li>T, still human, earns 石器时代 and crafts an iron pickaxe through the native hooks: both are recorded among its
+ *       round deeds (docs/plan/复生补给解锁与商人对话.md 1.1).</li>
  *   <li>T dies with nobody holding a totem: the trader's stock and M's emeralds keep the rescue open.</li>
  *   <li>T, now a camp monster, is topped up too and buys the totem through the native screen: one charge, one emerald,
- *       one from the stock, and the same screen now strikes the totem out and opens the revival supplies.</li>
+ *       one from the stock, and the same screen now strikes the totem out and opens the revival supplies its deeds
+ *       unlock, the rest struck out with what unlocks them.</li>
  *   <li>M, qualified too, comes second: the engine refuses it, and its shelf shows the trade struck out for want of an
  *       idle totem.</li>
  * </ol>
@@ -54,6 +58,18 @@ final class TraderTotemFixtures {
                         && t.participant().role() == ParticipantRole.HUMAN_ACTIVE
                         && CampTransferFixtures.actionsReady(f.session), "Totem trade: M in camp without a totem, T the only human"));
         qualify(sequence, f, m, "M", true);
+        // T's deeds, by the native advancement award and the native crafting hook; never told to T.
+        sequence.thenExecute(() -> {
+                    t.player = t.current();
+                    var stoneAge = f.server.getAdvancements().get(net.minecraft.resources.Identifier.parse("minecraft:story/mine_stone"));
+                    stoneAge.value().criteria().keySet().forEach(key -> t.player.getAdvancements().award(stoneAge, key));
+                    new net.minecraft.world.item.ItemStack(Items.IRON_PICKAXE).onCraftedBy(t.player, 1);
+                })
+                .thenWaitUntil(() -> f.await(t.participant().deeds().has(Deed.STONE_AGE)
+                        && t.participant().deeds().has(Deed.CRAFTED_IRON_PICKAXE) && CampTransferFixtures.actionsReady(f.session),
+                        "T's deeds are recorded: " + t.participant().deeds()))
+                .thenExecute(() -> f.test.assertValueEqual(t.participant().deeds().done(),
+                        java.util.Set.of(Deed.STONE_AGE, Deed.CRAFTED_IRON_PICKAXE), "Only what T did"));
         // Past the expiry and its longest extension: whoever is near, the registered totem returns to the trader.
         sequence.thenExecute(() -> f.clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(
                         dev.rushorrot.core.round.TotemExpiry.DEFAULT_EXPIRE_MILLIS + dev.rushorrot.core.round.TotemExpiry.DEFAULT_EXTEND_MAX_MILLIS + 60_000)))
@@ -124,6 +140,21 @@ final class TraderTotemFixtures {
                     f.test.assertTrue(supplies.stream().anyMatch(offer -> offer.getResult().is(Items.BELL) && !offer.isOutOfStock()),
                             "A totem holder may now buy the revival supplies: "
                                     + supplies.stream().map(offer -> offer.getResult().getItem()).toList());
+                    f.test.assertValueEqual(supplies.size(), Emeralds.REVIVAL_SHELF.size(), "Every supply is laid out, locked or not");
+                    f.test.assertTrue(supplies.getFirst().getResult().is(Items.COMPASS) && supplies.getFirst().isOutOfStock()
+                                    && lore(supplies.getFirst()).contains("到过下界要塞或要塞后解锁")
+                                    && lore(supplies.getFirst()).contains("下界：还没到过下界要塞"),
+                            "The 要塞指针 comes right after the totem, struck out until a stronghold is reached: " + lore(supplies.getFirst()));
+                    var coal = supply(f, supplies, dev.rushorrot.core.round.ShopOffer.COAL);
+                    f.test.assertTrue(!coal.isOutOfStock() && !lore(coal).contains("后解锁"), "石器时代 unlocked the coal: " + lore(coal));
+                    var pickaxe = supply(f, supplies, dev.rushorrot.core.round.ShopOffer.IRON_PICKAXE);
+                    f.test.assertFalse(pickaxe.isOutOfStock(), "The crafted iron pickaxe unlocked its own");
+                    var helmet = supply(f, supplies, dev.rushorrot.core.round.ShopOffer.IRON_HELMET);
+                    f.test.assertTrue(helmet.isOutOfStock() && lore(helmet).contains("合成过铁头盔后解锁（和村民换到的也算）")
+                                    && !lore(helmet).contains("拿到复生图腾后才能买"),
+                            "A helmet never crafted stays struck out, with its unlock and no totem line: " + lore(helmet));
+                    var bucket = supply(f, supplies, dev.rushorrot.core.round.ShopOffer.IRON_BUCKET);
+                    f.test.assertTrue(bucket.isOutOfStock() && lore(bucket).contains("达成过进度「来硬的」后解锁"), "来硬的 was never reached");
                     t.player.closeContainer();
                 });
         // Second come, second served: the engine refuses M, and M's shelf strikes the trade out for want of a totem.
@@ -207,6 +238,14 @@ final class TraderTotemFixtures {
         f.test.assertValueEqual(first.getCostA().getCount(), TotemTrade.PRICE, "The totem costs one emerald");
         f.test.assertTrue(first.getCostA().is(Items.EMERALD), "The totem is paid in emeralds");
         return first;
+    }
+
+    /** The shelf's trade of {@code offer}, by its place in the fixed order behind the totem. */
+    private static MerchantOffer supply(LobbyRuntimeGameTest.Fixture f, java.util.List<MerchantOffer> supplies,
+                                        dev.rushorrot.core.round.ShopOffer offer) {
+        var trade = supplies.get(Emeralds.REVIVAL_SHELF.indexOf(offer));
+        f.test.assertTrue(trade.getResult().is(dev.rushorrot.revival.RevivalSupplies.bundle(offer).getItem()), offer + " is in its place");
+        return trade;
     }
 
     private static String lore(MerchantOffer offer) {

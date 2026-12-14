@@ -1282,27 +1282,29 @@ public final class RoundSession implements AutoCloseable {
     }
 
     /**
-     * A human life stood inside the stronghold centred on {@code place} (要塞指针). Fire and forget like
-     * {@link #threatMilestone}: a find already recorded, another life's late report or a monster's is never queued, and
-     * one that went stale while queued commits a checkpoint instead. Returns whether the find is now queued (by this
-     * call or an earlier one), so the caller may tell the player and need not report it again; false means nothing was
-     * queued and the report may be retried.
+     * A human life did {@code note} (本轮事迹, docs/plan/复生补给解锁与商人对话.md 1.1). Fire and forget like
+     * {@link #threatMilestone}: a deed already recorded, another life's late report or a monster's is never queued
+     * ({@link RoundEngine#deedChanges}), and one that went stale while queued commits a checkpoint instead. Returns
+     * whether the deed is now queued (by this call or an earlier one), so the caller may tell the player and need not
+     * report it again; false means nothing was queued: nothing new to record, or a report to retry.
      */
-    public boolean strongholdFound(UUID roundId, UUID playerId, int lifeSequence, dev.rushorrot.core.round.StrongholdPlace place) {
-        var key = "stronghold/" + playerId + "/" + place.x() + "/" + place.y() + "/" + place.z();
+    public boolean deed(UUID roundId, UUID playerId, int lifeSequence, dev.rushorrot.core.round.Deeds.Note note) {
+        var key = "deed/" + playerId + "/" + note.deed().id()
+                + (note.place() == null ? "" : "/" + note.place().x() + "/" + note.place().y() + "/" + note.place().z());
         if (queuedOnce.contains(key)) return true;
         if (engine == null || stopping || state != State.OPEN || competitionLocked()
-                || !engine.committed().roundId().equals(roundId) || !newFind(projected(), playerId, lifeSequence, place)) return false;
-        enqueueOnce(key, e -> newFind(e.committed(), playerId, lifeSequence, place)
-                ? e.proposeStrongholdFound(UUID.randomUUID(), roundId, playerId, lifeSequence, place)
+                || !engine.committed().roundId().equals(roundId)
+                || !RoundEngine.deedChanges(projected(), playerId, lifeSequence, note)) return false;
+        enqueueOnce(key, e -> RoundEngine.deedChanges(e.committed(), playerId, lifeSequence, note)
+                ? e.proposeDeed(UUID.randomUUID(), roundId, playerId, lifeSequence, note)
                 : e.proposeCheckpoint(UUID.randomUUID(), false));
         // Still queued, or already drained into the transition in flight; neither when the queue refused it.
-        return queuedOnce.contains(key) || !newFind(projected(), playerId, lifeSequence, place);
+        return queuedOnce.contains(key) || !RoundEngine.deedChanges(projected(), playerId, lifeSequence, note);
     }
 
     /**
      * A human life entered the round's End from its overworld through the End portal centred on {@code place}
-     * (末地传送门公布). Queued once like {@link #strongholdFound}; one that went stale while queued commits a checkpoint
+     * (末地传送门公布). Queued once like {@link #deed}; one that went stale while queued commits a checkpoint
      * instead. True once nothing is left to report: queued (by this call or an earlier one), or meaningless (another
      * round, no longer this active human life). False while the round takes no event (a full checkpoint save, a frozen
      * round); the caller reports it again.
@@ -1326,13 +1328,6 @@ public final class RoundSession implements AutoCloseable {
         var player = round.participants().get(playerId);
         return (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE) && round.result() == null
                 && player != null && player.role() == ParticipantRole.HUMAN_ACTIVE && player.lifeSequence() == lifeSequence;
-    }
-
-    private static boolean newFind(RoundSnapshot round, UUID playerId, int lifeSequence, dev.rushorrot.core.round.StrongholdPlace place) {
-        var player = round.participants().get(playerId);
-        return (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE)
-                && player != null && player.role() == ParticipantRole.HUMAN_ACTIVE && player.lifeSequence() == lifeSequence
-                && !place.equals(player.stronghold());
     }
 
     private static boolean counts(RoundSnapshot round, UUID playerId, int lifeSequence, String advancement) {

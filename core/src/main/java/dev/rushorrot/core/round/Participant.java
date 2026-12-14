@@ -19,9 +19,9 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
                           MonsterWallet wallet,
                           long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
                           WitchRecord witch, Sortie sortie, boolean shelterWaived, Trophies trophies,
-                          PlayerSkin skin, MonsterKills monsterKills, StrongholdPlace stronghold) {
+                          PlayerSkin skin, MonsterKills monsterKills, Deeds deeds) {
     public Participant {
-        Objects.requireNonNull(monsterKills);
+        Objects.requireNonNull(monsterKills); Objects.requireNonNull(deeds);
         Objects.requireNonNull(threat); Objects.requireNonNull(witch); Objects.requireNonNull(sortie);
         Objects.requireNonNull(trophies);
         Objects.requireNonNull(wallet); Objects.requireNonNull(role);
@@ -130,17 +130,14 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     }
 
     /**
-     * The skin, the kill tally and the stronghold found that the round's records keep, carried over to a participant
-     * rebuilt for a new identity.
+     * The skin, the kill tally and the round's deeds (本轮事迹) that the round's records keep, carried over to a
+     * participant rebuilt for a new identity.
      */
     Participant withRecordOf(Participant from) {
-        return copy(c -> { c.skin = from.skin; c.monsterKills = from.monsterKills; c.stronghold = from.stronghold; });
+        return copy(c -> { c.skin = from.skin; c.monsterKills = from.monsterKills; c.deeds = from.deeds; });
     }
 
-    /** The stronghold this participant found this round, if any; a newer find replaces it, across lives and roles. */
-    public Optional<StrongholdPlace> strongholdFound() { return Optional.ofNullable(stronghold); }
-
-    Participant withStronghold(StrongholdPlace value) { return copy(c -> c.stronghold = value); }
+    Participant withDeeds(Deeds value) { return copy(c -> c.deeds = value); }
 
     /** The skin seen as this participant entered; an unknown one never forgets a skin already seen. */
     Participant withSkinSeen(PlayerSkin value) { return value == null ? this : copy(c -> c.skin = value); }
@@ -331,7 +328,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         public HumanThreat threat = HumanThreat.NONE; public Map<UUID, Long> huntLocks = Map.of();
         public WitchRecord witch = WitchRecord.NONE; public Sortie sortie = Sortie.NONE;
         public boolean shelterWaived; public Trophies trophies = Trophies.NONE;
-        public PlayerSkin skin; public MonsterKills monsterKills = MonsterKills.NONE; public StrongholdPlace stronghold;
+        public PlayerSkin skin; public MonsterKills monsterKills = MonsterKills.NONE; public Deeds deeds = Deeds.NONE;
 
         private Draft(UUID id, String name) {
             this.id = id; this.name = name;
@@ -346,14 +343,14 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
             wallet = from.wallet;
             lifeHumanNanos = from.lifeHumanNanos; entering = from.entering; threat = from.threat;
             huntLocks = from.huntLocks; witch = from.witch; sortie = from.sortie; shelterWaived = from.shelterWaived;
-            trophies = from.trophies; skin = from.skin; monsterKills = from.monsterKills; stronghold = from.stronghold;
+            trophies = from.trophies; skin = from.skin; monsterKills = from.monsterKills; deeds = from.deeds;
         }
 
         private Participant build() {
             return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
                     revivalCharges, monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
                     wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
-                    shelterWaived, trophies, skin, monsterKills, stronghold);
+                    shelterWaived, trophies, skin, monsterKills, deeds);
         }
     }
 }

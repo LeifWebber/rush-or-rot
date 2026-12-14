@@ -456,13 +456,14 @@ public final class LobbyRuntimeGameTest {
             final var traderHeard = new java.util.concurrent.atomic.AtomicLong();
             if (iteration == 0) {
                 // A totem holder spends its emeralds on revival supplies from the wandering trader
-                // (docs/plan/流浪商人与绿宝石.md); an administrator makes sure there are enough.
+                // (docs/plan/流浪商人与绿宝石.md); an administrator makes sure there are enough. Only the five open to every
+                // buyer: the rest wait for deeds this fixture's hunter never did (TraderTotemFixtures checks those).
                 var steps = new java.util.ArrayList<java.util.function.Consumer<java.util.function.Consumer<dev.rushorrot.round.RoundSession.Reply>>>();
                 steps.add(reply -> f.session.admin().adminEmeralds(f.round().roundId(), hunter.profile.id(), hunter.participant().lifeSequence(),
                         hunter.participant().wallet().emeralds(), 200, "gametest", "复生补给测试", reply));
                 for (var offer : java.util.List.of(dev.rushorrot.core.round.ShopOffer.BONUS_CHEST, dev.rushorrot.core.round.ShopOffer.LONGER_BLESSING,
-                        dev.rushorrot.core.round.ShopOffer.OAK_LOGS, dev.rushorrot.core.round.ShopOffer.COAL,
-                        dev.rushorrot.core.round.ShopOffer.SHIELD))
+                        dev.rushorrot.core.round.ShopOffer.OAK_LOGS, dev.rushorrot.core.round.ShopOffer.BREAD,
+                        dev.rushorrot.core.round.ShopOffer.BELL))
                     steps.add(reply -> f.session.requestShopPurchase(f.round().roundId(), hunter.profile.id(), hunter.participant().lifeSequence(),
                             hunter.participant().monsterDeploymentSequence(), offer,
                             hunter.participant().wallet().nextPrice(f.round().rules(), offer), reply));
@@ -609,13 +610,12 @@ public final class LobbyRuntimeGameTest {
                         var inventory = hunter.player.getInventory();
                         // What the previous life kept, and in the first cycle what it bought from the witch; never role controls.
                         var expected = new java.util.HashMap<>(kept.getOrDefault(hunter.profile.id(), java.util.Map.of()));
-                        if (iteration == 0) { expected.merge(Items.OAK_LOG, 5, Integer::sum); expected.merge(Items.COAL, 8, Integer::sum); expected.merge(Items.SHIELD, 1, Integer::sum); }
+                        if (iteration == 0) { expected.merge(Items.OAK_LOG, 5, Integer::sum); expected.merge(Items.BREAD, 8, Integer::sum); expected.merge(Items.BELL, 1, Integer::sum); }
                         // The cycle's one kill earned the totem this revival spent, and the killed human's head.
                         f.test.assertValueEqual(hunter.participant().trophies().carriedBy(hunter.participant().lifeSequence()).size(), 1,
                                 "Each cycle's kill gives one head");
                         expected.merge(Items.PLAYER_HEAD, 1, Integer::sum);
                         f.test.assertValueEqual(carried(inventory), expected, "Revival brings back exactly the kept belongings, the bought supplies and the head");
-                        if (iteration == 0) f.test.assertTrue(hunter.player.getOffhandItem().is(Items.SHIELD), "The bought shield waits in the off hand");
                         if (iteration > 0) {
                             f.test.assertValueEqual(compasses(inventory), keptCompasses.get(hunter.profile.id()),
                                     "A life a monster player ended left nothing new to point back at; held compasses come back");

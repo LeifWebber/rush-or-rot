@@ -20,8 +20,9 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Delivers the revival supplies bought from the witch (docs/plan/复生补给与女巫说明.md 2): the carried goods go into the
- * body the profile adapter builds for the revived life, the bonus chest is set down where that body lands.
+ * Delivers the revival supplies bought from the wandering trader (docs/plan/复生补给解锁与商人对话.md 1.3): the carried
+ * goods go into the body the profile adapter builds for the revived life, armour onto it where its slot is free; the
+ * 要塞指针 takes the hotbar after them ({@link StrongholdCompass#give}); the bonus chest is set down where that body lands.
  */
 public final class RevivalSupplies {
     /** How far from the landing spot the chest may stand, horizontally. */
@@ -38,28 +39,70 @@ public final class RevivalSupplies {
     public static void fill(ServerPlayer player, Participant life, java.util.List<ItemStack> leftovers) {
         for (var entry : life.witch().supplyOf(life.lifeSequence()).entrySet()) {
             var offer = entry.getKey();
-            // Landing supplies wait for the landing.
-            if (offer.landing()) continue;
-            var stack = bundle(offer);
-            stack.setCount(stack.getCount() * entry.getValue());
-            if (offer == ShopOffer.SHIELD && player.getItemBySlot(EquipmentSlot.OFFHAND).isEmpty())
-                player.setItemSlot(EquipmentSlot.OFFHAND, stack);
-            else give(player, stack, leftovers);
+            // Landing supplies wait for the landing; the compass for the hotbar, after the 遗落之地.
+            if (offer.landing() || offer == ShopOffer.STRONGHOLD_COMPASS) continue;
+            for (var stack : stacks(offer, entry.getValue())) {
+                var slot = wornIn(offer, stack);
+                if (slot != null && player.getItemBySlot(slot).isEmpty()) player.setItemSlot(slot, stack);
+                else give(player, stack, leftovers);
+            }
         }
     }
 
-    /** What one purchase of a carried supply puts into the revived body; the witch's shelf shows the same stack. */
+    /**
+     * What {@code purchases} of a carried supply put into the body, as native stacks: one purchase's goods times the
+     * purchases, split at the item's stack size, so goods that never stack (a bed) come one per purchase.
+     */
+    static java.util.List<ItemStack> stacks(ShopOffer offer, int purchases) {
+        var one = bundle(offer);
+        int total = Math.multiplyExact(one.getCount(), purchases), max = one.getMaxStackSize();
+        var stacks = new java.util.ArrayList<ItemStack>();
+        for (int left = total; left > 0; left -= max) stacks.add(one.copyWithCount(Math.min(max, left)));
+        return stacks;
+    }
+
+    /** Where the body wears a supply when that slot is free: armour in its own slot, the shield in the off hand. */
+    private static EquipmentSlot wornIn(ShopOffer offer, ItemStack stack) {
+        if (offer == ShopOffer.SHIELD) return EquipmentSlot.OFFHAND;
+        var equippable = stack.get(net.minecraft.core.component.DataComponents.EQUIPPABLE);
+        return equippable != null && equippable.slot().isArmor() ? equippable.slot() : null;
+    }
+
+    /**
+     * What one purchase of a carried supply puts into the revived body; the wandering trader's shelf shows the same
+     * stack. The 要塞指针's shelf icon is a plain compass: the one delivered is built with its targets at the revival.
+     */
     public static ItemStack bundle(ShopOffer offer) {
         return switch (offer) {
-            case IRON_BUCKET -> new ItemStack(Items.BUCKET);
+            case STRONGHOLD_COMPASS -> new ItemStack(Items.COMPASS);
             case OAK_LOGS -> new ItemStack(Items.OAK_LOG, 5);
-            case COAL -> new ItemStack(Items.COAL, 8);
-            case IRON_PICKAXE -> new ItemStack(Items.IRON_PICKAXE);
-            case SHIELD -> new ItemStack(Items.SHIELD);
-            case ARROWS -> new ItemStack(Items.ARROW, 8);
-            case FLINT_AND_STEEL -> new ItemStack(Items.FLINT_AND_STEEL);
-            case BELL -> new ItemStack(Items.BELL);
             case BREAD -> new ItemStack(Items.BREAD, 8);
+            case BELL -> new ItemStack(Items.BELL);
+            case COAL -> new ItemStack(Items.COAL, 8);
+            case IRON_BUCKET -> new ItemStack(Items.BUCKET);
+            case SHIELD -> new ItemStack(Items.SHIELD);
+            case IRON_SWORD -> new ItemStack(Items.IRON_SWORD);
+            case IRON_AXE -> new ItemStack(Items.IRON_AXE);
+            case IRON_PICKAXE -> new ItemStack(Items.IRON_PICKAXE);
+            case IRON_HELMET -> new ItemStack(Items.IRON_HELMET);
+            case IRON_CHESTPLATE -> new ItemStack(Items.IRON_CHESTPLATE);
+            case IRON_LEGGINGS -> new ItemStack(Items.IRON_LEGGINGS);
+            case IRON_BOOTS -> new ItemStack(Items.IRON_BOOTS);
+            case BOW -> new ItemStack(Items.BOW);
+            case ARROWS -> new ItemStack(Items.ARROW, 8);
+            case DIAMOND_SWORD -> new ItemStack(Items.DIAMOND_SWORD);
+            case DIAMOND_AXE -> new ItemStack(Items.DIAMOND_AXE);
+            case DIAMOND_PICKAXE -> new ItemStack(Items.DIAMOND_PICKAXE);
+            case DIAMOND_HELMET -> new ItemStack(Items.DIAMOND_HELMET);
+            case DIAMOND_CHESTPLATE -> new ItemStack(Items.DIAMOND_CHESTPLATE);
+            case DIAMOND_LEGGINGS -> new ItemStack(Items.DIAMOND_LEGGINGS);
+            case DIAMOND_BOOTS -> new ItemStack(Items.DIAMOND_BOOTS);
+            case OBSIDIAN -> new ItemStack(Items.OBSIDIAN, 10);
+            case FIRE_CHARGE -> new ItemStack(Items.FIRE_CHARGE);
+            case GOLDEN_HELMET -> new ItemStack(Items.GOLDEN_HELMET);
+            case BLAZE_ROD -> new ItemStack(Items.BLAZE_ROD);
+            case ENDER_PEARL -> new ItemStack(Items.ENDER_PEARL);
+            case BED -> new ItemStack(Items.BED.pick(net.minecraft.world.item.DyeColor.WHITE));
             default -> throw new IllegalArgumentException("Not a carried revival supply: " + offer);
         };
     }

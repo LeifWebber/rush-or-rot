@@ -471,7 +471,7 @@ public final class RoundRuntime {
             if (profiles != null) profiles.onDisconnect(player);
         });
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
-            if (!(entity instanceof ServerPlayer player)) return;
+            if (!(entity instanceof ServerPlayer player)) { dev.rushorrot.revival.DeedTracking.died(entity, source); return; }
             // Taken for every death, like the credit below, so that the next one never reads this one's.
             var epitaph = dev.rushorrot.death.DeathNarration.takeEpitaph(player);
             // Read before the credit, which forgets them: who else took part in a deployed monster's fall.
@@ -691,6 +691,20 @@ public final class RoundRuntime {
     public static Optional<RoundSnapshot> snapshot(MinecraftServer server) {
         var session = SESSIONS.get(server);
         return session == null ? Optional.empty() : session.snapshot();
+    }
+
+    /**
+     * Reports that {@code player} did {@code note} (本轮事迹, docs/plan/复生补给解锁与商人对话.md 1.1), when it is a living,
+     * verified human body in a round world whose life the round holds as an active human; anyone else's report is
+     * dropped. Returns whether the deed is queued ({@link RoundSession#deed}). Never told to the player.
+     */
+    public static boolean deed(ServerPlayer player, dev.rushorrot.core.round.Deeds.Note note) {
+        var session = SESSIONS.get(player.level().getServer());
+        if (session == null || !RoundWorldBundle.owns(player.level()) || !PlayerProfiles.verifiedRoundBody(player)) return false;
+        var round = session.snapshot().orElse(null);
+        var life = round == null ? null : round.participants().get(player.getUUID());
+        if (life == null || !life.online() || life.role() != ParticipantRole.HUMAN_ACTIVE) return false;
+        return session.deed(round.roundId(), player.getUUID(), life.lifeSequence(), note);
     }
 
     public static boolean mutationPending(MinecraftServer server) {

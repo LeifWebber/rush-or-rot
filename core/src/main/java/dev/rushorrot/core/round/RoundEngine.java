@@ -577,24 +577,37 @@ public final class RoundEngine {
         return proposal(eventId, "THREAT_MILESTONE", before, before.phase(), before.remainingPhaseNanos(), players, before.result(), false);
     }
 
+    /** Event type of {@link #proposeDeed}. */
+    public static final String DEED = "DEED";
+
     /**
-     * A human life stood inside a stronghold centred on {@code place}; it becomes the one this participant found,
-     * replacing any earlier find. Like {@link #proposeThreatMilestone}, a stale report (another life, not an active
-     * human) or a find already recorded leaves the round untouched instead of failing, so repeating it is harmless.
+     * {@code playerId}'s life {@code expectedLifeSequence} did {@code note} (本轮事迹, docs/plan/复生补给解锁与商人对话.md
+     * 1.1): a deed joins the round's deeds, a structure reached replaces the one of its kind recorded before. Like
+     * {@link #proposeThreatMilestone}, a stale report (another life, not an active human) or a deed already recorded
+     * leaves the participants untouched instead of failing, so repeating it is harmless; the platform asks
+     * {@link #deedChanges} first and only proposes one that changes the round. Only a stale round id is refused.
      */
-    public RoundTransition proposeStrongholdFound(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,
-            StrongholdPlace place) {
-        Objects.requireNonNull(place);
+    public RoundTransition proposeDeed(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence, Deeds.Note note) {
+        Objects.requireNonNull(note);
         RoundSnapshot before = capture();
         requirePhase(before, RoundPhase.RUNNING, RoundPhase.RESCUE);
-        if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale stronghold round");
+        if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale deed round");
         Participant player = requirePlayer(before, playerId);
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
-        if (player.role() == ParticipantRole.HUMAN_ACTIVE && player.lifeSequence() == expectedLifeSequence
-                && !place.equals(player.stronghold())) {
-            players.put(playerId, player.withStronghold(place));
-        }
-        return proposal(eventId, "STRONGHOLD_FOUND", before, before.phase(), before.remainingPhaseNanos(), players, before.result(), false);
+        if (deedChanges(before, playerId, expectedLifeSequence, note)) players.put(playerId, player.withDeeds(player.deeds().with(note)));
+        return proposal(eventId, DEED, before, before.phase(), before.remainingPhaseNanos(), players, before.result(), false);
+    }
+
+    /**
+     * Whether {@code note} would change {@code round}: a live round, {@code playerId} the active human living
+     * {@code lifeSequence}, and not recorded yet. A monster out on a sortie, a body in the camp or another life never
+     * records a deed.
+     */
+    public static boolean deedChanges(RoundSnapshot round, UUID playerId, int lifeSequence, Deeds.Note note) {
+        var player = round.participants().get(playerId);
+        return (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE) && round.result() == null
+                && player != null && player.role() == ParticipantRole.HUMAN_ACTIVE && player.lifeSequence() == lifeSequence
+                && player.deeds().with(note) != player.deeds();
     }
 
     /** Event type of {@link #proposeEndPortalEntry}. */
@@ -604,7 +617,7 @@ public final class RoundEngine {
      * {@code playerId} entered the round's End from its overworld through the End portal centred on {@code place}
      * (末地传送门公布). The change and what the platform says about it are {@link EndPortalReveal#enter} on this
      * transition's {@code before}: the platform recomputes that {@link EndPortalReveal.Entry} from the committed
-     * transition. Like {@link #proposeStrongholdFound}, an entry that means nothing (not a valid human, a round no
+     * transition. Like {@link #proposeDeed}, an entry that means nothing (not a valid human, a round no
      * longer live) leaves the round untouched instead of failing; only a stale round id is refused.
      */
     public RoundTransition proposeEndPortalEntry(UUID eventId, UUID roundId, UUID playerId, EndPortalPlace place) {
@@ -840,6 +853,8 @@ public final class RoundEngine {
             if (player.revivalEntitled()) throw new Refusal.Exception(Refusal.REVIVAL_FIRST, REVIVAL_FIRST);
             throw new IllegalStateException("复生补给只卖给持有复生图腾的怪物。");
         }
+        // A locked supply is laid out but never sold: its unlock is something this participant did as a human this round.
+        if (!offer.unlocked(player.deeds())) throw new IllegalStateException(offer.title() + "还没有解锁。");
         return monsterProposal(eventId, "SHOP_PURCHASE_" + offer.name(), before, player.withWallet(
                 player.wallet().buy(before.rules(), player.monsterRole(), offer, expectedPrice)));
     }

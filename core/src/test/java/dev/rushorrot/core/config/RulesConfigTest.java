@@ -157,7 +157,10 @@ class RulesConfigTest {
             assertTrue(offer.priceKey().startsWith(family + "price.") && offer.limitKey().startsWith(family + "limit."), offer.priceKey());
             assertTrue(rules.combatValues().containsKey(offer.priceKey()) && rules.combatValues().containsKey(offer.limitKey()));
         }
-        assertEquals(35, rules.intValue("emerald.price.bonusChest"), "Revival supplies keep their former prices");
+        assertEquals(28, rules.intValue("emerald.price.bonusChest"), "docs/plan/复生补给解锁与商人对话.md 1.2");
+        assertThrows(IllegalArgumentException.class, () -> rules.with("emerald.limit.ironChestplate", 2.0), "Armour is delivered once");
+        assertThrows(IllegalArgumentException.class, () -> rules.with("emerald.limit.strongholdCompass", 2.0), "So is the compass");
+        assertDoesNotThrow(() -> rules.with("emerald.limit.bed", 4.0), "Beds are handed out one per purchase");
         assertFalse(rules.combatValues().containsKey("coin.price.bonusChest"), "The coin keys of revival supplies are gone");
         assertTrue(rules.combatValues().keySet().stream().noneMatch(key -> key.startsWith("coin.head")));
 

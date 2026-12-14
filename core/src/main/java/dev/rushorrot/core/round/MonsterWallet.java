@@ -253,10 +253,13 @@ public record MonsterWallet(int coins, boolean roleChosen,
     /** Whether any revival supply waits for the human life the altar starts next. */
     public boolean revivalSupplied() { return order.keySet().stream().anyMatch(ShopOffer::revival); }
 
-    /** Whether the emeralds still buy a revival supply the wandering trader stocks this round and has not sold out. */
-    public boolean affordsRevivalSupply(RulesConfig rules) {
-        for (var offer : ShopOffer.values())
-            if (offer.revival() && !soldOut(rules, offer) && nextPrice(rules, offer) <= emeralds) return true;
+    /**
+     * Whether the emeralds still buy a revival supply that {@code deeds} unlock and that has not sold out; a locked one
+     * is never for sale, whatever it costs.
+     */
+    public boolean affordsRevivalSupply(RulesConfig rules, Deeds deeds) {
+        for (var offer : Emeralds.REVIVAL_SHELF)
+            if (offer.unlocked(deeds) && !soldOut(rules, offer) && nextPrice(rules, offer) <= emeralds) return true;
         return false;
     }
 

@@ -8,6 +8,8 @@ import java.util.Optional;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.server.MinecraftServer;
@@ -34,8 +36,11 @@ public final class WaypointCompass {
     public enum Kind {
         /** 遗落之地 (docs/plan/遗落之地.md): where the owner's previous human life fell. */
         FALLEN("ror_fallen_compass", " 的遗落之地", " 倒下的地方"),
-        /** 要塞指针 (docs/plan/要塞指针.md): the stronghold the owner found this round. */
-        STRONGHOLD("ror_stronghold_compass", " 的要塞指针", " 找到的要塞");
+        /**
+         * 要塞指针 (docs/plan/复生补给解锁与商人对话.md 2): the stronghold and the nether fortress the owner reached this
+         * round, one needle for both; built by {@link #strongholdCompass}, never by {@link #stack}.
+         */
+        STRONGHOLD("ror_stronghold_compass", " 的要塞指针", " 到过的要塞");
 
         private final String key, name, lore;
 
@@ -43,6 +48,69 @@ public final class WaypointCompass {
     }
 
     private WaypointCompass() {}
+
+    /** A 要塞指针's two targets: where it points in the overworld and in the nether, each empty while unknown. */
+    public record Targets(Optional<GlobalPos> stronghold, Optional<GlobalPos> fortress) {
+        /** The target in {@code dimension}, if this compass has one there. */
+        public Optional<GlobalPos> in(ResourceKey<Level> dimension) {
+            return stronghold.filter(at -> at.dimension().equals(dimension)).or(() -> fortress.filter(at -> at.dimension().equals(dimension)));
+        }
+    }
+
+    private static final String STRONGHOLD_TARGET = "stronghold", FORTRESS_TARGET = "fortress";
+
+    /**
+     * A 要塞指针 for {@code owner} holding both {@code targets}, its needle on the one in {@code dimension} (the level the
+     * holder stands in); with no target there it points nowhere and the vanilla needle spins. The holder's level changes
+     * rewrite the needle ({@link #retarget}); one on the ground or in a chest keeps it.
+     */
+    public static ItemStack strongholdCompass(String owner, Targets targets, ResourceKey<Level> dimension) {
+        var stack = new ItemStack(Items.COMPASS);
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal(owner + Kind.STRONGHOLD.name).withStyle(Style.EMPTY.withItalic(false)));
+        stack.set(DataComponents.LODESTONE_TRACKER, new LodestoneTracker(targets.in(dimension), false));
+        var held = new CompoundTag();
+        targets.stronghold().ifPresent(at -> held.put(STRONGHOLD_TARGET, GlobalPos.CODEC.encodeStart(NbtOps.INSTANCE, at).getOrThrow()));
+        targets.fortress().ifPresent(at -> held.put(FORTRESS_TARGET, GlobalPos.CODEC.encodeStart(NbtOps.INSTANCE, at).getOrThrow()));
+        var tag = new CompoundTag();
+        tag.put(Kind.STRONGHOLD.key, held);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        var lore = new java.util.ArrayList<String>();
+        if (targets.fortress().isPresent()) lore.add("在下界指向 " + Notices.key(owner) + " 到过的下界要塞");
+        if (targets.stronghold().isPresent()) lore.add("在主世界指向 " + Notices.key(owner) + Kind.STRONGHOLD.lore);
+        return ItemText.lore(stack, lore);
+    }
+
+    /** Both targets of a 要塞指针; empty for any other stack. */
+    public static Optional<Targets> targets(ItemStack stack) {
+        if (!is(Kind.STRONGHOLD, stack)) return Optional.empty();
+        var held = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getCompoundOrEmpty(Kind.STRONGHOLD.key);
+        return Optional.of(new Targets(read(held, STRONGHOLD_TARGET), read(held, FORTRESS_TARGET)));
+    }
+
+    private static Optional<GlobalPos> read(CompoundTag held, String key) {
+        var tag = held.get(key);
+        return tag == null ? Optional.empty() : GlobalPos.CODEC.parse(NbtOps.INSTANCE, tag).result();
+    }
+
+    /**
+     * After {@code player} changed level: every 要塞指针 it carries (backpack, armour slots, off hand and the stack on its
+     * cursor) points at its target in the new level, or nowhere when it has none there. Compasses on the ground or in a
+     * container are left as they are.
+     */
+    public static void retarget(ServerPlayer player) {
+        var dimension = player.level().dimension();
+        var inventory = player.getInventory();
+        for (int slot = 0; slot < inventory.getContainerSize(); slot++) retarget(inventory.getItem(slot), dimension);
+        retarget(player.containerMenu.getCarried(), dimension);
+    }
+
+    /** One compass's needle onto its target in {@code dimension}, or nowhere; any other stack is left alone. */
+    static void retarget(ItemStack stack, ResourceKey<Level> dimension) {
+        var targets = targets(stack).orElse(null);
+        if (targets == null) return;
+        var needle = new LodestoneTracker(targets.in(dimension), false);
+        if (!needle.equals(stack.get(DataComponents.LODESTONE_TRACKER))) stack.set(DataComponents.LODESTONE_TRACKER, needle);
+    }
 
     /** Named for its owner: anyone may end up holding it, and a player may carry several. */
     public static ItemStack stack(Kind kind, String owner, GlobalPos at) {

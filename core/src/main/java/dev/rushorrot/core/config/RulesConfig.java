@@ -222,19 +222,40 @@ public record RulesConfig(
             Map.entry("emerald.starter.star5", 80.0),
             // Emeralds held that open the wandering trader's totem trade: four native stacks.
             Map.entry("emerald.totemThreshold", 256.0),
-            // Revival supplies (docs/plan/复生补给与女巫说明.md), the wandering trader's for emeralds; longer blessings,
-            // bread, coal and arrows keep one price (ShopOffer.flatPrice).
-            Map.entry("emerald.price.bonusChest", 35.0), Map.entry("emerald.limit.bonusChest", 1.0),
-            Map.entry("emerald.price.longerBlessing", 30.0), Map.entry("emerald.limit.longerBlessing", 3.0),
-            Map.entry("emerald.price.ironBucket", 15.0), Map.entry("emerald.limit.ironBucket", 1.0),
-            Map.entry("emerald.price.oakLogs", 10.0), Map.entry("emerald.limit.oakLogs", 3.0),
-            Map.entry("emerald.price.ironPickaxe", 35.0), Map.entry("emerald.limit.ironPickaxe", 1.0),
-            Map.entry("emerald.price.shield", 35.0), Map.entry("emerald.limit.shield", 1.0),
-            Map.entry("emerald.price.arrows", 20.0), Map.entry("emerald.limit.arrows", 3.0),
-            Map.entry("emerald.price.flintAndSteel", 35.0), Map.entry("emerald.limit.flintAndSteel", 1.0),
-            Map.entry("emerald.price.bell", 15.0), Map.entry("emerald.limit.bell", 1.0),
+            // Revival supplies (docs/plan/复生补给解锁与商人对话.md 1.2), the wandering trader's for emeralds, in his shelf's
+            // order. Bread, coal, arrows, fire charges, ender pearls, beds and longer blessings keep one price
+            // (ShopOffer.flatPrice); every other one doubles per purchase. Prices are multiples of four but the compass's.
+            Map.entry("emerald.price.strongholdCompass", 1.0), Map.entry("emerald.limit.strongholdCompass", 1.0),
+            Map.entry("emerald.price.oakLogs", 8.0), Map.entry("emerald.limit.oakLogs", 3.0),
             Map.entry("emerald.price.bread", 20.0), Map.entry("emerald.limit.bread", 3.0),
-            Map.entry("emerald.price.coal", 20.0), Map.entry("emerald.limit.coal", 3.0));
+            Map.entry("emerald.price.bell", 16.0), Map.entry("emerald.limit.bell", 1.0),
+            Map.entry("emerald.price.longerBlessing", 20.0), Map.entry("emerald.limit.longerBlessing", 3.0),
+            Map.entry("emerald.price.bonusChest", 28.0), Map.entry("emerald.limit.bonusChest", 1.0),
+            Map.entry("emerald.price.coal", 20.0), Map.entry("emerald.limit.coal", 3.0),
+            Map.entry("emerald.price.ironBucket", 16.0), Map.entry("emerald.limit.ironBucket", 1.0),
+            Map.entry("emerald.price.shield", 36.0), Map.entry("emerald.limit.shield", 1.0),
+            Map.entry("emerald.price.ironSword", 24.0), Map.entry("emerald.limit.ironSword", 1.0),
+            Map.entry("emerald.price.ironAxe", 28.0), Map.entry("emerald.limit.ironAxe", 1.0),
+            Map.entry("emerald.price.ironPickaxe", 36.0), Map.entry("emerald.limit.ironPickaxe", 1.0),
+            Map.entry("emerald.price.ironHelmet", 16.0), Map.entry("emerald.limit.ironHelmet", 1.0),
+            Map.entry("emerald.price.ironChestplate", 28.0), Map.entry("emerald.limit.ironChestplate", 1.0),
+            Map.entry("emerald.price.ironLeggings", 24.0), Map.entry("emerald.limit.ironLeggings", 1.0),
+            Map.entry("emerald.price.ironBoots", 16.0), Map.entry("emerald.limit.ironBoots", 1.0),
+            Map.entry("emerald.price.bow", 24.0), Map.entry("emerald.limit.bow", 1.0),
+            Map.entry("emerald.price.arrows", 20.0), Map.entry("emerald.limit.arrows", 3.0),
+            Map.entry("emerald.price.diamondSword", 40.0), Map.entry("emerald.limit.diamondSword", 1.0),
+            Map.entry("emerald.price.diamondAxe", 48.0), Map.entry("emerald.limit.diamondAxe", 1.0),
+            Map.entry("emerald.price.diamondPickaxe", 52.0), Map.entry("emerald.limit.diamondPickaxe", 1.0),
+            Map.entry("emerald.price.diamondHelmet", 36.0), Map.entry("emerald.limit.diamondHelmet", 1.0),
+            Map.entry("emerald.price.diamondChestplate", 64.0), Map.entry("emerald.limit.diamondChestplate", 1.0),
+            Map.entry("emerald.price.diamondLeggings", 56.0), Map.entry("emerald.limit.diamondLeggings", 1.0),
+            Map.entry("emerald.price.diamondBoots", 32.0), Map.entry("emerald.limit.diamondBoots", 1.0),
+            Map.entry("emerald.price.obsidian", 40.0), Map.entry("emerald.limit.obsidian", 1.0),
+            Map.entry("emerald.price.fireCharge", 8.0), Map.entry("emerald.limit.fireCharge", 2.0),
+            Map.entry("emerald.price.goldenHelmet", 20.0), Map.entry("emerald.limit.goldenHelmet", 1.0),
+            Map.entry("emerald.price.blazeRod", 32.0), Map.entry("emerald.limit.blazeRod", 3.0),
+            Map.entry("emerald.price.enderPearl", 24.0), Map.entry("emerald.limit.enderPearl", 6.0),
+            Map.entry("emerald.price.bed", 16.0), Map.entry("emerald.limit.bed", 3.0));
 
     /**
      * Absolute bounty (docs/plan/悬赏分档与追猎强度.md): killing a monster player scores 2, milestones dominate.
@@ -434,9 +455,9 @@ public record RulesConfig(
         // A bow upgrade bought past the top level would be paid for and change nothing.
         if (offerLimitedBy(key).flatMap(dev.rushorrot.core.round.BowArm::of).isPresent() && value > dev.rushorrot.core.round.BowArm.MAX_LEVEL - 1)
             throw new IllegalArgumentException("专武每个方向最多升 " + (dev.rushorrot.core.round.BowArm.MAX_LEVEL - 1) + " 次: " + key);
-        // Revival supplies delivered once per life: a second purchase would be paid for and never handed out.
-        if (java.util.Set.of("emerald.limit.bonusChest", "emerald.limit.ironBucket", "emerald.limit.ironPickaxe", "emerald.limit.shield").contains(key)
-                && value > 1) throw new IllegalArgumentException("只交付一次的复生补给限购只能为 1: " + key);
+        // Revival supplies delivered once per life: a second purchase would be paid for and never handed out. The bed
+        // never stacks either, but each purchase is handed out as a bed of its own.
+        if (OnceDelivered.KEYS.contains(key) && value > 1) throw new IllegalArgumentException("只交付一次的复生补给限购只能为 1: " + key);
         if (key.equals("emerald.limit.longerBlessing") && value > LONGER_BLESSING_STEPS)
             throw new IllegalArgumentException("延长庇护的档数不能超过上限能容纳的 " + LONGER_BLESSING_STEPS + " 档: " + key);
         if (key.startsWith("coin.potionBox.") && key.endsWith("Permille") && value > 1000)
@@ -447,6 +468,18 @@ public record RulesConfig(
         if (key.equals(dev.rushorrot.core.round.TotemExpiry.RADIUS_KEY) && (value <= 0 || value != Math.rint(value) || value > 30_000_000)) {
             throw new IllegalArgumentException("图腾判定半径必须是不超过 30000000 的正整数格数: " + key);
         }
+    }
+
+    /**
+     * The limit keys of the revival supplies delivered once per life ({@link #validateCombatValue}); a holder class, so
+     * it is ready before any rules built during this class's own initialisation are validated.
+     */
+    private static final class OnceDelivered {
+        static final java.util.Set<String> KEYS = java.util.stream.Stream.of(
+            "bonusChest", "ironBucket", "shield", "strongholdCompass",
+            "ironSword", "ironAxe", "ironPickaxe", "ironHelmet", "ironChestplate", "ironLeggings", "ironBoots",
+            "bow", "diamondSword", "diamondAxe", "diamondPickaxe", "diamondHelmet", "diamondChestplate", "diamondLeggings",
+            "diamondBoots", "goldenHelmet").map(id -> "emerald.limit." + id).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
     private static java.util.Optional<dev.rushorrot.core.round.ShopOffer> offerLimitedBy(String key) {
