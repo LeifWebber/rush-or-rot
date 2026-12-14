@@ -274,6 +274,14 @@ class RoundSnapshotCodecTest {
         ByteBuffer.wrap(corrupt).putInt(at + 13, 1);
         var error = assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt));
         assertInstanceOf(java.io.IOException.class, error.getCause());
+        // A coin fund still owed beside a revival totem: no participant is ever written so, and decoding must not pay
+        // it out unasked. The charges follow the role, two flags, two longs and the life.
+        var funded = bytes.clone();
+        int chargesAt = indexOf(funded, "MONSTER_LOBBY".getBytes(java.nio.charset.StandardCharsets.UTF_8)) + "MONSTER_LOBBY".length() + 2 + 16 + 4;
+        assertEquals(0, ByteBuffer.wrap(funded).getInt(chargesAt));
+        ByteBuffer.wrap(funded).putInt(chargesAt, 1);
+        var paid = assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(funded));
+        assertInstanceOf(java.io.IOException.class, paid.getCause());
     }
 
     private static int indexOf(byte[] bytes, byte[] part) {
@@ -492,6 +500,22 @@ class RoundSnapshotCodecTest {
             ByteBuffer.wrap(corrupt).putInt(countAt, count);
             assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt), String.valueOf(count));
         }
+        // More of one supply than any rules sell: the revival would hand each out as its own stacks.
+        int breadAt = indexOf(bytes, "bread".getBytes(java.nio.charset.StandardCharsets.UTF_8)) + "bread".length();
+        assertEquals(2, ByteBuffer.wrap(bytes).getInt(breadAt));
+        byte[] most = bytes.clone(), tooMany = bytes.clone();
+        ByteBuffer.wrap(most).putInt(breadAt, RulesConfig.MAX_OFFER_LIMIT);
+        assertEquals(RulesConfig.MAX_OFFER_LIMIT, RoundSnapshotCodec.decode(most).participants().get(KILLER).merchant().count(2, ShopOffer.BREAD));
+        ByteBuffer.wrap(tooMany).putInt(breadAt, RulesConfig.MAX_OFFER_LIMIT + 1);
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(tooMany));
+        // The same bound on the paid order the revival turns into the record; sortie goods are not held to it.
+        var w = MonsterWallet.EMPTY;
+        java.util.function.Function<Map<ShopOffer, Integer>, MonsterWallet> ordering = order -> new MonsterWallet(w.coins(),
+                w.roleChosen(), w.bought(), order, w.active(), w.gear(), w.activeGear(), w.nextGearSerial(), w.sortieDamage(),
+                w.parked(), w.parkedGear(), w.creeperTicket(), w.sortieInvestment(), w.emeralds(), w.sortieGather(), w.stored(), w.dues());
+        assertEquals(RulesConfig.MAX_OFFER_LIMIT, ordering.apply(Map.of(ShopOffer.BED, RulesConfig.MAX_OFFER_LIMIT)).order().get(ShopOffer.BED));
+        assertThrows(IllegalArgumentException.class, () -> ordering.apply(Map.of(ShopOffer.BED, RulesConfig.MAX_OFFER_LIMIT + 1)));
+        assertEquals(RulesConfig.MAX_KEY_LIMIT, ordering.apply(Map.of(ShopOffer.TRIAL_KEY, RulesConfig.MAX_KEY_LIMIT)).order().get(ShopOffer.TRIAL_KEY));
         // Supplies with no life they belong to.
         int lifeAt = countAt - 1 - 4;
         assertEquals(2, ByteBuffer.wrap(bytes).getInt(lifeAt));

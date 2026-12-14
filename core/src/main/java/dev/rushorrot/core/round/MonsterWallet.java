@@ -226,6 +226,11 @@ public record MonsterWallet(int coins, boolean roleChosen,
                 || emeralds < 0 || parkedGear < 0 || parkedGear > 0 && parked.isEmpty()) {
             throw new IllegalArgumentException("Invalid monster wallet");
         }
+        // The revival turns these into the merchant record's supplies, which holds no more of one (MerchantRecord).
+        if (order.entrySet().stream().anyMatch(paid -> paid.getKey().revival()
+                && paid.getValue() > dev.rushorrot.core.config.RulesConfig.MAX_OFFER_LIMIT)) {
+            throw new IllegalArgumentException("More of a revival supply than any rules sell");
+        }
         if (active.keySet().stream().anyMatch(ShopOffer::key)) {
             throw new IllegalArgumentException("Vault keys are never carried into a sortie");
         }

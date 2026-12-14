@@ -1,5 +1,6 @@
 package dev.rushorrot.core.round;
 
+import dev.rushorrot.core.config.RulesConfig;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
@@ -44,7 +45,9 @@ public record MerchantRecord(boolean witchGuideSeen, boolean witchTotemTalk, boo
     public MerchantRecord {
         var copy = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
         Objects.requireNonNull(supply).forEach((offer, count) -> {
-            if (!Objects.requireNonNull(offer).revival() || count == null || count < 0) throw new IllegalArgumentException("Invalid revival supply");
+            // No rules sell more of one supply (RulesConfig), and the revival hands them out a stack at a time.
+            if (!Objects.requireNonNull(offer).revival() || count == null || count < 0 || count > RulesConfig.MAX_OFFER_LIMIT)
+                throw new IllegalArgumentException("Invalid revival supply");
             if (count > 0) copy.put(offer, count);
         });
         supply = Map.copyOf(copy);

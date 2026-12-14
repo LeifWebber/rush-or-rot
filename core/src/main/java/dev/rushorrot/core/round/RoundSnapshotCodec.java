@@ -195,6 +195,8 @@ public final class RoundSnapshotCodec {
         });
         // The participant drops a sortie its role and body cannot hold.
         if (!p.sortie().equals(sortie)) throw new IOException("Sortie the participant cannot hold");
+        // It also pays out a coin fund it finds beside a revival totem; no snapshot was written with both.
+        if (!p.wallet().equals(wallet)) throw new IOException("A coin fund waiting beside a revival totem");
         return p;
     }
 

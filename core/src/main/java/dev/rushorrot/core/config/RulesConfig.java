@@ -151,6 +151,8 @@ public record RulesConfig(
 
     /** The most vault keys of one kind a sortie window may buy, and their default limit: one stack in the backpack. */
     public static final int MAX_KEY_LIMIT = 64;
+    /** The most purchases any other offer's limit may allow; a stored count beyond it was never bought. */
+    public static final int MAX_OFFER_LIMIT = 8;
 
     /** Monster coin economy; an offer's price doubles with each one still held unused (MonsterWallet#bought) unless it is flat-priced. */
     private static final Map<String, Double> COIN_DEFAULTS = Map.ofEntries(
@@ -454,7 +456,8 @@ public record RulesConfig(
         // The doubling ladder caps how far a price may climb; flat-priced vault keys are bounded by a stack of keys instead.
         if (offerLimitedBy(key).filter(dev.rushorrot.core.round.ShopOffer::key).isPresent()) {
             if (value > MAX_KEY_LIMIT) throw new IllegalArgumentException("钥匙限购不能超过 " + MAX_KEY_LIMIT + ": " + key);
-        } else if (offerLimitedBy(key).isPresent() && value > 8) throw new IllegalArgumentException("购买上限不能超过 8: " + key);
+        } else if (offerLimitedBy(key).isPresent() && value > MAX_OFFER_LIMIT)
+            throw new IllegalArgumentException("购买上限不能超过 " + MAX_OFFER_LIMIT + ": " + key);
         // A bow upgrade bought past the top level would be paid for and change nothing.
         if (offerLimitedBy(key).flatMap(dev.rushorrot.core.round.BowArm::of).isPresent() && value > dev.rushorrot.core.round.BowArm.MAX_LEVEL - 1)
             throw new IllegalArgumentException("专武每个方向最多升 " + (dev.rushorrot.core.round.BowArm.MAX_LEVEL - 1) + " 次: " + key);
