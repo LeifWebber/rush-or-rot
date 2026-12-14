@@ -88,6 +88,9 @@ public final class SkeletonArmsGameTest {
                     "Other players see the upgraded bow glint");
             test.assertFalse(player.getMainHandItem().has(net.minecraft.core.component.DataComponents.ENCHANTMENT_GLINT_OVERRIDE),
                     "The authoritative bow carries no glint");
+            for (var arm : List.of(ShopOffer.ARMS_ASSAULT, ShopOffer.ARMS_STEADY, ShopOffer.ARMS_HEAVY))
+                test.assertTrue(dev.rushorrot.lobby.MonsterShop.goods(arm, dev.rushorrot.core.config.RulesConfig.defaults(),
+                        dev.rushorrot.core.round.MonsterRole.SKELETON).hasFoil(), "The witch's shelf shows " + arm + " as a glinting bow");
         });
         SkeletonArmsFixtures.fullDrawShot(test, sequence, f, 25, shot -> {
             test.assertTrue(Math.abs(shot.speed() - FULL_DRAW_SPEED) <= FULL_DRAW_SPEED * SPEED_TOLERANCE,
