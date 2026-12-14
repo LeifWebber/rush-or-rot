@@ -68,9 +68,14 @@ public final class MerchantDialog {
         }
     }
 
-    /** One player's open talk: the pages it claimed, and whether a claim is on its way. */
+    /**
+     * One player's open talk: the round and life it was decided for, the pages it claimed, and whether a claim is on its
+     * way. The server never hears of a dialog closed with ESC, so one stays here until the next talk replaces it or the
+     * player leaves; {@link #clicked} answers only the page last sent, and {@link #claim} only for the life it was shown to.
+     */
     private static final class Reading {
         final UUID roundId;
+        final int life;
         final Merchant merchant;
         final MerchantTalk.Talk talk;
         final Set<Integer> claimed = new HashSet<>();
@@ -78,8 +83,8 @@ public final class MerchantDialog {
         int page;
         boolean claiming;
 
-        Reading(UUID roundId, Merchant merchant, MerchantTalk.Talk talk) {
-            this.roundId = roundId; this.merchant = merchant; this.talk = talk;
+        Reading(UUID roundId, int life, Merchant merchant, MerchantTalk.Talk talk) {
+            this.roundId = roundId; this.life = life; this.merchant = merchant; this.talk = talk;
         }
     }
 
@@ -88,7 +93,10 @@ public final class MerchantDialog {
     private MerchantDialog() {}
 
     // Clicks only ever answer a talk this class has shown, so registering on first use is early enough.
-    static { DialogClicks.register(ACTIONS, MerchantDialog::clicked); }
+    static {
+        DialogClicks.register(ACTIONS, MerchantDialog::clicked);
+        dev.rushorrot.player.PlayerDisconnects.register((player, server, cause) -> READING.remove(player.getUUID()));
+    }
 
     /** What a right click on {@code merchant} decided for {@code buyer}: a talk, or a screen straight away. */
     static void visit(ServerPlayer player, CampTrades.Buyer buyer, Merchant merchant, MerchantTalk.Visit visit) {
@@ -104,7 +112,7 @@ public final class MerchantDialog {
     /** Shows {@code talk}'s first page and records its memo, if any: a talk opened counts as read. */
     static void show(ServerPlayer player, CampTrades.Buyer buyer, Merchant merchant, MerchantTalk.Talk talk) {
         var round = buyer.round();
-        READING.put(player.getUUID(), new Reading(round.roundId(), merchant, talk));
+        READING.put(player.getUUID(), new Reading(round.roundId(), buyer.participant().lifeSequence(), merchant, talk));
         talk.memo().ifPresent(memo -> buyer.access().session().requestMerchantMemo(round.roundId(), buyer.participant().id(),
                 memo, reply -> {}));
         page(player, 0);
@@ -127,14 +135,15 @@ public final class MerchantDialog {
         int index;
         try { index = Integer.parseInt(action.substring(slash + 1)); } catch (NumberFormatException ignored) { return; }
         if (index < 0 || index >= reading.talk.pages().size()) return;
+        // Only what the page last sent offers: its own button, and the way back to an earlier page still to be read. A
+        // click from any other page (an older dialog, a client making one up) changes nothing.
         switch (action.substring(0, slash)) {
-            case "page" -> { if (!reading.claimed.contains(index)) page(player, index); }
+            case "page" -> { if (index < reading.page && !reading.claimed.contains(index)) page(player, index); }
             case "do" -> {
-                var page = reading.talk.pages().get(index);
-                if (page.payout().isPresent() && !reading.claimed.contains(index)) return;
+                if (index != reading.page || reading.talk.pages().get(index).payout().isPresent()) return;
                 then(player, reading, index);
             }
-            case "claim" -> claim(player, reading, index);
+            case "claim" -> { if (index == reading.page) claim(player, reading, index); }
             default -> {}
         }
     }
@@ -145,7 +154,10 @@ public final class MerchantDialog {
         if (payout == null || reading.claiming || reading.claimed.contains(index)) return;
         var buyer = CampTrades.buyer(player).filter(b -> b.access().eligible(player)
                 && b.round().roundId().equals(reading.roundId) && CampTrades.near(player, reading.merchant.function)).orElse(null);
-        if (buyer == null || buyer.access().busy(buyer.participant().id())) { end(player, reading.merchant.refused); return; }
+        // A page shown to an earlier life names that life's payout; this life's is told by its own talk.
+        if (buyer == null || buyer.participant().lifeSequence() != reading.life || buyer.access().busy(buyer.participant().id())) {
+            end(player, reading.merchant.refused); return;
+        }
         var p = buyer.participant();
         reading.claiming = true;
         buyer.access().session().requestMerchantClaim(reading.roundId, p.id(), p.lifeSequence(), p.monsterDeploymentSequence(),

@@ -1168,6 +1168,13 @@ public final class LobbyRuntimeGameTest {
             fund = payout.amount();
             test.assertTrue(payout.claim() == Claim.STARTER_FUND && fund == monster.participant().wallet().dues().starterCoins(),
                     "The page hands over the waiting fund: " + payout);
+            // A button of a page that is not on screen (an older dialog, a client making one up) is not answered.
+            MerchantTalkFixtures.click(monster.player, "do/" + (pages.size() - 1));
+            MerchantTalkFixtures.click(monster.player, "claim/" + at);
+            MerchantTalkFixtures.click(monster.player, "page/" + at);
+            var still = MerchantTalkFixtures.open(this, monster.player, "After buttons of other pages");
+            test.assertTrue(still.page() == 0 && !still.claiming() && !dev.rushorrot.lobby.MonsterShop.isShop(monster.player),
+                    "Only the page on screen is answered: page " + still.page());
             for (int i = 0; i < at; i++) MerchantTalkFixtures.click(monster.player, "do/" + i);
             test.assertTrue(MerchantTalkFixtures.lastTitle(monster).contains("（" + (at + 1) + "/"), "Paged to the fund");
             MerchantTalkFixtures.click(monster.player, "claim/" + at);

@@ -282,10 +282,13 @@ public final class MonsterShop {
 
     /**
      * The moment the totem was bought (3.1): her shop closes, and her talk for a monster that now holds one follows,
-     * decided on the committed record the purchase left.
+     * decided on the committed record the purchase left. The commit usually closed her shop already: it serves no
+     * totem holder ({@link CampTrades#onCommitted}). A buyer that opened another screen while the purchase was being
+     * committed keeps that screen; the same talk waits for its next right click on her.
      */
     private static void totemBought(ServerPlayer player) {
         if (isShop(player)) player.closeContainer();
+        else if (player.containerMenu != player.inventoryMenu) return;
         var buyer = CampTrades.buyer(player).filter(b -> b.access().eligible(player)).orElse(null);
         if (buyer == null || !buyer.participant().revivalEntitled()) return;
         MerchantDialog.visit(player, buyer, MerchantDialog.Merchant.WITCH, WitchTalk.afterTotemBought(buyer.participant()));
