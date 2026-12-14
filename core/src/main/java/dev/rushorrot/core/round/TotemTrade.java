@@ -62,16 +62,17 @@ public final class TotemTrade {
     /**
      * Whether the witch's stock can still put a totem in a monster's hands: something in {@code stock}, and a monster of
      * {@code players}, in camp or out on a sortie it can return from, whose totem spending reached
-     * {@link #spendThreshold} and that has {@link #PRICE} at hand, the coin fund still waiting at the witch included. A
-     * round whose last human is gone keeps its rescue open on this as on a held totem; the trade itself still asks
-     * {@link #availability} when that monster comes to buy.
+     * {@link #spendThreshold} and that holds {@link #PRICE} in its wallet. A coin fund still waiting at the witch is not
+     * in hand and does not count (docs/plan/复生补给解锁与商人对话.md 6, the requirement owner's decision): a monster that
+     * never went to claim it keeps no rescue open. A round whose last human is gone keeps its rescue open on this as on
+     * a held totem; the trade itself still asks {@link #availability} when that monster comes to buy.
      */
     public static boolean rescueInStock(RulesConfig rules, int stock, Collection<Participant> players) {
         Objects.requireNonNull(rules); Objects.requireNonNull(players);
         int threshold = spendThreshold(rules);
         return stock > 0 && players.stream().anyMatch(p -> p.role().isMonster()
                 && p.merchant().totemSpend() >= threshold
-                && (long) p.wallet().coins() + p.wallet().dues().starterCoins() >= PRICE);
+                && p.wallet().coins() >= PRICE);
     }
 
     /** Whether {@code playerId} could trade for a totem in {@code round} as committed; the engine decides by the same. */

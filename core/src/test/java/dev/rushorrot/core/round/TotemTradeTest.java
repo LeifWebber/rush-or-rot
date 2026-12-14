@@ -225,13 +225,16 @@ class TotemTradeTest {
         assertEquals(RoundPhase.RUNNING, engine.view().phase());
     }
 
-    @Test void theCoinFundStillOwedPaysTheRescue() {
+    @Test void onlyCoinsInHandPayTheRescue() {
         var owed = MonsterWallet.EMPTY.becameMonster(1, 8, 28);
-        assertTrue(TotemTrade.rescueInStock(RULES, 1, List.of(camp(buyer, 0, owed, THRESHOLD))), "It can claim the fund first");
+        assertFalse(TotemTrade.rescueInStock(RULES, 1, List.of(camp(buyer, 0, owed, THRESHOLD))),
+                "A coin fund still waiting at the witch is not in hand");
+        var claimed = owed.claim(Claim.STARTER_FUND);
+        assertTrue(TotemTrade.rescueInStock(RULES, 1, List.of(camp(buyer, 0, claimed, THRESHOLD))), "Claimed, it is");
         assertFalse(TotemTrade.rescueInStock(RULES, 1, List.of(camp(buyer, 0, MonsterWallet.EMPTY.becameMonster(1, 0, 28), THRESHOLD))),
                 "Emeralds do not pay the witch");
-        assertFalse(TotemTrade.rescueInStock(RULES, 0, List.of(camp(buyer, 0, owed, THRESHOLD))), "Nothing in stock");
-        assertFalse(TotemTrade.rescueInStock(RULES, 1, List.of(camp(buyer, 0, owed, THRESHOLD - 1))), "Short of the spending");
+        assertFalse(TotemTrade.rescueInStock(RULES, 0, List.of(camp(buyer, 0, claimed, THRESHOLD))), "Nothing in stock");
+        assertFalse(TotemTrade.rescueInStock(RULES, 1, List.of(camp(buyer, 0, claimed, THRESHOLD - 1))), "Short of the spending");
     }
 
     @Test void aBuyerOutOnASortieCountsToo() {
