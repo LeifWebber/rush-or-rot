@@ -101,7 +101,11 @@ class WitchTalkTest {
         assertTrue(text(none.pages().getFirst()).getFirst().startsWith("我这里只卖"));
         var later = talk(WitchTalk.afterTotemBought(monster(1, wallet(0, 0, new Dues(1, 0, 0, 40, 0)), seen(Memo.WITCH_TOTEM_TALK))));
         assertEquals(new Payout(Claim.REBATE, 20), later.pages().getFirst().payout().orElseThrow(), "Not the first time: 3.5");
-        assertEquals(new Visit.Opens(Screen.WITCH_EXCHANGE), WitchTalk.afterTotemBought(monster(1, BROKE, seen(Memo.WITCH_TOTEM_TALK))));
+        // Not the first time and nothing spent this life (the spending was earlier lives'): the same single page, never
+        // her exchange unannounced.
+        var laterNone = talk(WitchTalk.afterTotemBought(monster(1, BROKE, seen(Memo.WITCH_TOTEM_TALK))));
+        assertEquals(none.pages(), laterNone.pages());
+        assertEquals(new Button("好啊，怎么个换法？", new Then.Open(Screen.WITCH_EXCHANGE)), laterNone.pages().getFirst().button());
         assertThrows(IllegalArgumentException.class, () -> WitchTalk.afterTotemBought(monster(0, BROKE, MerchantRecord.NONE)));
     }
 

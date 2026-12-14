@@ -47,14 +47,16 @@ public final class WitchTalk {
     }
 
     /**
-     * What follows the moment {@code player} bought a totem from her (3.1): her shop closes, and the same as a right click
-     * would bring up comes instead, except that her talk to a first-time totem holder skips its first page, which asks
-     * about the totem just bought.
+     * What follows the moment {@code player} bought a totem from her (3.1): her shop closes and a talk always comes
+     * instead. Her talk to a totem holder without its first page (which asks about the totem just bought), the first
+     * time this round, and again whenever this life spent nothing with her so that no rebate is owed: its page for a
+     * holder that spent nothing leads to her exchange. Otherwise the rebate owed (3.5).
      */
     public static Visit afterTotemBought(Participant player) {
         requireCampMonster(player);
         if (!player.revivalEntitled()) throw new IllegalArgumentException("No totem was bought");
-        if (!player.merchant().witchTotemTalk()) return new Visit.Dialog(totemTalk(player.wallet().dues().rebate(), true));
+        int rebate = player.wallet().dues().rebate();
+        if (!player.merchant().witchTotemTalk() || rebate == 0) return new Visit.Dialog(totemTalk(rebate, true));
         return visit(player);
     }
 
