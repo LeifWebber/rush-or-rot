@@ -133,14 +133,16 @@ public final class MonsterShop {
             "升为**史诗拘魂袋**：可收编唤魔者、劫掠兽、猪灵蛮兵、旋风人、恶魂、恼鬼、凋灵、监守者、远古守卫者"};
 
     /**
-     * A bow upgrade's icon: a bow counting the level the purchase reaches. A bow takes damage, and vanilla refuses a
-     * stack that both takes damage and stacks (ItemStack.validateComponents), so this one is made unbreakable in the
-     * sense of having no durability at all; it is only ever shown on the shelf.
+     * A bow upgrade's icon: a glinting bow counting the level the purchase reaches. It glints as the upgraded bow does
+     * on the sortie ({@link dev.rushorrot.monster.MonsterBowDisplay}), apart from a plain bow. A bow takes damage, and
+     * vanilla refuses a stack that both takes damage and stacks (ItemStack.validateComponents), so this one is made
+     * unbreakable in the sense of having no durability at all; it is only ever shown on the shelf.
      */
     private static ItemStack armsIcon(int level) {
         var bow = new ItemStack(Items.BOW);
         bow.remove(DataComponents.MAX_DAMAGE);
         bow.remove(DataComponents.DAMAGE);
+        bow.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         return counted(bow, Math.min(level, BowArm.MAX_LEVEL));
     }
 
