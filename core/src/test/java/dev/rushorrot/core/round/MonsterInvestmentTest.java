@@ -27,15 +27,15 @@ class MonsterInvestmentTest {
 
     @Test void onlyWornVaultGearCountsItsKey() {
         var wallet = zombie(100)
-                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
-                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
+                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.HEAD, Set.of(MonsterRole.ZOMBIE), "helmet")
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.MAINHAND, Set.of(MonsterRole.SKELETON), "bow")
                 // An unopened key waits in the camp and never counts.
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OMINOUS_KEY, 8);
-        assertEquals(3, wallet.gear().getFirst().paid());
+        assertEquals(4, wallet.gear().getFirst().paid());
         var deployed = wallet.deploy(RULES, MonsterRole.ZOMBIE);
-        assertEquals(3_000, deployed.sortieInvestment());
+        assertEquals(4_000, deployed.sortieInvestment());
         assertEquals(1, deployed.gear().size(), "the skeleton's bow stays in the camp");
     }
 
@@ -87,15 +87,15 @@ class MonsterInvestmentTest {
 
         var parked = bought.deploy(RULES, MonsterRole.ZOMBIE).park("zombie-body")
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 16)
-                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.HEAD, Set.of(MonsterRole.ZOMBIE), "helmet");
         var resumed = parked.deploy(RULES, MonsterRole.ZOMBIE);
-        assertEquals(8_000 + 16_000 + 3_000, resumed.sortieInvestment());
+        assertEquals(8_000 + 16_000 + 4_000, resumed.sortieInvestment());
         var cancelled = resumed.cancelDeploy(RULES);
         assertEquals(8_000, cancelled.sortieInvestment());
         assertEquals(1, cancelled.ordered(ShopOffer.ADULT_EGG));
         // The egg and the helmet went back with their ladder intact, so trying again counts the same.
-        assertEquals(27_000, cancelled.deploy(RULES, MonsterRole.ZOMBIE).sortieInvestment());
+        assertEquals(28_000, cancelled.deploy(RULES, MonsterRole.ZOMBIE).sortieInvestment());
     }
 
     @Test void theInvestmentLastsUntilTheNextFreshDeployment() {
@@ -103,7 +103,7 @@ class MonsterInvestmentTest {
         assertEquals(8_000, deployed.park("zombie-body").sortieInvestment());
         var ended = deployed.endSortie();
         assertEquals(8_000, ended.sortieInvestment(), "a slain body is settled after its sortie ends");
-        assertEquals(8_000, ended.credit(5).spendCoins(2).becameMonster(6, 16).creditDamage(UUID.randomUUID(), 1_000, 1000, 20_000)
+        assertEquals(8_000, ended.credit(5).spendCoins(2).becameMonster(1, 8, 28).creditDamage(UUID.randomUUID(), 1_000, 1000, 20_000)
                 .chooseRole().sortieInvestment());
         assertEquals(0, ended.deploy(RULES, MonsterRole.ZOMBIE).sortieInvestment());
     }

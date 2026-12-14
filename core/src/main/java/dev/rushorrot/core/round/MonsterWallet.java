@@ -40,24 +40,26 @@ import java.util.UUID;
  * @param sortieInvestment milli-coins actually paid for what the current or most recently ended deployment carries
  *                     (issue #106), so a round-long upgrade's tenth is exact; like {@code sortieDamage} it is reset
  *                     only by the next fresh deployment, so a slain body's worth can still read it
- * @param emeralds     the camp emeralds this player holds (docs/plan/流浪商人与绿宝石.md): granted when a human dies
- *                     into the camp ({@link Emeralds#starter}) and one per monster coin spent at the witch or the creeper
- *                     booth, spent only at the wandering trader, on revival supplies and his totem trade. Never given
- *                     away; a monster's death keeps them and a revival empties them with the rest of the wallet.
- *                     Saturates at {@link Integer#MAX_VALUE}
+ * @param emeralds     the camp emeralds this player holds (docs/plan/复生补给解锁与商人对话.md 4): claimed from the
+ *                     wandering trader after a human's death ({@link Claim#DEATH_EMERALDS}), from the witch as a rebate
+ *                     ({@link Claim#REBATE}), or exchanged for coins at her ({@link #exchange}); spent only at the wandering
+ *                     trader, on revival supplies. Never given away; a monster's death keeps them and a revival empties
+ *                     them with the rest of the wallet. Saturates at {@link Integer#MAX_VALUE}
  * @param sortieGather per-human hits the skeleton's gathering skill ({@link BowSkill#GATHER}) counted in the current or
  *                     most recently ended deployment, under {@link MonsterCoins#GATHER_CAP}. Kept apart from
  *                     {@code sortieDamage} and reset with it, but never part of the monster's worth
  * @param stored       {@linkplain ShopOffer#storable carried goods and keys} put in the camp locker: they stay behind on
  *                     sorties and through a monster's death, and leave only by being taken out ({@link #moveGoods}). A
  *                     revival empties them with the rest of the wallet
+ * @param dues         what the camp's merchants owe this monster life ({@link Dues}); a revival voids it with the rest of
+ *                     the wallet
  */
 public record MonsterWallet(int coins, boolean roleChosen,
                             Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
                             Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
                             int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked, int parkedGear,
                             CreeperTicket creeperTicket, long sortieInvestment, int emeralds,
-                            Map<UUID, DamageCredit> sortieGather, Map<ShopOffer, Integer> stored) {
+                            Map<UUID, DamageCredit> sortieGather, Map<ShopOffer, Integer> stored, Dues dues) {
     /**
      * The camp locker's capacity: a native large chest. Each stored vault piece takes a slot, and each kind of stored
      * goods one slot however many of it there are ({@link #lockerUsed}).
@@ -163,7 +165,57 @@ public record MonsterWallet(int coins, boolean roleChosen,
         }
     }
 
+    /**
+     * What the camp's merchants owe one monster life (docs/plan/复生补给解锁与商人对话.md 4). Nothing a death grants enters
+     * the wallet by itself: it waits here until the player claims it from the merchant face to face.
+     *
+     * @param stars           the bounty stars the human died with, which the merchants name when they hand the money over;
+     *                        0 only when nothing was ever granted by a death
+     * @param starterCoins    the coin fund ({@link MonsterCoins#starter}) waiting at the witch; never granted to a human that
+     *                        died holding a revival totem, and never left waiting beside one ({@link Participant})
+     * @param starterEmeralds the emeralds of the human life just lost ({@link Emeralds#starter}), waiting at the trader
+     * @param spent           monster coins this life spent at the witch and the creeper booth: what her rebate is reckoned
+     *                        on. Her totem trade and the coin exchange are not spending. Saturates at
+     *                        {@link Integer#MAX_VALUE}
+     * @param rebated         rebate emeralds this life already claimed, never above what {@code spent} earns
+     */
+    public record Dues(int stars, int starterCoins, int starterEmeralds, int spent, int rebated) {
+        public static final Dues NONE = new Dues(0, 0, 0, 0, 0);
+
+        public Dues {
+            if (stars < 0 || stars > Bounty.MAX_STARS || starterCoins < 0 || starterEmeralds < 0 || spent < 0 || rebated < 0
+                    || rebated > spent / Emeralds.COINS_PER_EMERALD || stars == 0 && (starterCoins > 0 || starterEmeralds > 0)) {
+                throw new IllegalArgumentException("Invalid merchant dues");
+            }
+        }
+
+        /** The rebate the witch still owes: one emerald per {@link Emeralds#COINS_PER_EMERALD} coins spent, odd ones dropped. */
+        public int rebate() { return spent / Emeralds.COINS_PER_EMERALD - rebated; }
+
+        /** How much of {@code claim} waits. */
+        public int owed(Claim claim) {
+            return switch (Objects.requireNonNull(claim)) {
+                case STARTER_FUND -> starterCoins;
+                case DEATH_EMERALDS -> starterEmeralds;
+                case REBATE -> rebate();
+            };
+        }
+
+        Dues paid(Claim claim) {
+            return switch (claim) {
+                case STARTER_FUND -> new Dues(stars, 0, starterEmeralds, spent, rebated);
+                case DEATH_EMERALDS -> new Dues(stars, starterCoins, 0, spent, rebated);
+                case REBATE -> new Dues(stars, starterCoins, starterEmeralds, spent, rebated + rebate());
+            };
+        }
+
+        Dues spending(int coins) {
+            return new Dues(stars, starterCoins, starterEmeralds, (int) Math.min(Integer.MAX_VALUE, (long) spent + coins), rebated);
+        }
+    }
+
     public MonsterWallet {
+        Objects.requireNonNull(dues);
         bought = counts(bought); order = counts(order); active = counts(active); stored = counts(stored);
         gear = List.copyOf(gear); activeGear = List.copyOf(activeGear);
         sortieDamage = Map.copyOf(sortieDamage);
@@ -193,6 +245,16 @@ public record MonsterWallet(int coins, boolean roleChosen,
         for (var piece : pieces) {
             if (piece.worn() && !worn.add(piece.slot())) throw new IllegalArgumentException("Two worn pieces in one slot");
         }
+    }
+
+    /** A wallet the merchants owe nothing. */
+    public MonsterWallet(int coins, boolean roleChosen, Map<ShopOffer, Integer> bought, Map<ShopOffer, Integer> order,
+                         Map<ShopOffer, Integer> active, List<GearPiece> gear, List<GearPiece> activeGear,
+                         int nextGearSerial, Map<UUID, DamageCredit> sortieDamage, String parked, int parkedGear,
+                         CreeperTicket creeperTicket, long sortieInvestment, int emeralds,
+                         Map<UUID, DamageCredit> sortieGather, Map<ShopOffer, Integer> stored) {
+        this(coins, roleChosen, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage, parked, parkedGear,
+                creeperTicket, sortieInvestment, emeralds, sortieGather, stored, Dues.NONE);
     }
 
     /** A wallet with nothing but vault gear in the locker, as kept before the locker took goods. */
@@ -253,16 +315,6 @@ public record MonsterWallet(int coins, boolean roleChosen,
     /** Whether any revival supply waits for the human life the altar starts next. */
     public boolean revivalSupplied() { return order.keySet().stream().anyMatch(ShopOffer::revival); }
 
-    /**
-     * Whether the emeralds still buy a revival supply that {@code deeds} unlock and that has not sold out; a locked one
-     * is never for sale, whatever it costs.
-     */
-    public boolean affordsRevivalSupply(RulesConfig rules, Deeds deeds) {
-        for (var offer : Emeralds.REVIVAL_SHELF)
-            if (offer.unlocked(deeds) && !soldOut(rules, offer) && nextPrice(rules, offer) <= emeralds) return true;
-        return false;
-    }
-
     /** The balance {@code currency} is paid from: coins at the witch, emeralds at the wandering trader. */
     public int balance(ShopOffer.Currency currency) {
         return switch (currency) {
@@ -276,12 +328,12 @@ public record MonsterWallet(int coins, boolean roleChosen,
                                List<GearPiece> newGear, List<GearPiece> newActiveGear, int serial,
                                Map<UUID, DamageCredit> damage) {
         return new MonsterWallet(newCoins, chosen, newBought, newOrder, newActive, newGear, newActiveGear,
-                serial, damage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, sortieGather, stored);
+                serial, damage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, sortieGather, stored, dues);
     }
 
     private MonsterWallet withEmeralds(int total) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, total, sortieGather, stored);
+                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, total, sortieGather, stored, dues);
     }
 
     /** {@code amount} more emeralds, saturating at {@link Integer#MAX_VALUE}. */
@@ -297,24 +349,54 @@ public record MonsterWallet(int coins, boolean roleChosen,
         return withEmeralds(emeralds - amount);
     }
 
-    /** The witch's gift: one emerald for every monster coin spent ({@link Emeralds#GIFT_PER_COIN}). */
-    private MonsterWallet gift(int coinsSpent) {
-        return creditEmeralds((int) Math.min(Integer.MAX_VALUE, (long) coinsSpent * Emeralds.GIFT_PER_COIN));
+    private MonsterWallet withDues(Dues value) {
+        return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
+                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, sortieGather, stored, value);
+    }
+
+    /** {@code coins} spent at the witch or the creeper booth: what her rebate and her totem trade are reckoned on. */
+    private MonsterWallet spent(int coinsSpent) {
+        return coinsSpent == 0 ? this : withDues(dues.spending(coinsSpent));
+    }
+
+    /**
+     * Takes what {@code claim} owes into the wallet: the coin fund into the coins, the death's emeralds and the rebate into
+     * the emeralds. Refused with {@link Refusal#NOTHING_TO_CLAIM} when nothing waits. Who may claim it where is the
+     * engine's ({@link RoundEngine#proposeMerchantClaim}).
+     */
+    public MonsterWallet claim(Claim claim) {
+        int amount = dues.owed(claim);
+        if (amount == 0) throw new Refusal.Exception(Refusal.NOTHING_TO_CLAIM, "没有可领取的" + claim.title() + "。");
+        var paid = withDues(dues.paid(claim));
+        return claim == Claim.STARTER_FUND ? paid.credit(amount) : paid.creditEmeralds(amount);
+    }
+
+    /**
+     * The witch's exchange (docs/plan/复生补给解锁与商人对话.md 3.7): {@code emeralds} emeralds for
+     * {@link Emeralds#COINS_PER_EMERALD} coins each. Not spending: it earns no rebate and counts nothing toward her totem.
+     */
+    public MonsterWallet exchange(int emeraldCount) {
+        if (emeraldCount <= 0) throw new IllegalArgumentException("Invalid exchange count");
+        long price = (long) emeraldCount * Emeralds.COINS_PER_EMERALD;
+        if (coins < price) {
+            throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + price + "，现有 " + coins + "。");
+        }
+        return spendCoins((int) price).creditEmeralds(emeraldCount);
     }
 
     private MonsterWallet withInvestment(long investment) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, investment, emeralds, sortieGather, stored);
+                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, investment, emeralds, sortieGather, stored, dues);
     }
 
     private MonsterWallet withGather(Map<UUID, DamageCredit> gather) {
         return new MonsterWallet(coins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, gather, stored);
+                nextGearSerial, sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, gather, stored, dues);
     }
 
     private MonsterWallet withTicket(int newCoins, CreeperTicket ticket, long investment) {
         return new MonsterWallet(newCoins, roleChosen, bought, order, active, gear, activeGear,
-                nextGearSerial, sortieDamage, parked, parkedGear, ticket, investment, emeralds, sortieGather, stored);
+                nextGearSerial, sortieDamage, parked, parkedGear, ticket, investment, emeralds, sortieGather, stored, dues);
     }
 
     public MonsterWallet credit(int amount) {
@@ -331,11 +413,11 @@ public record MonsterWallet(int coins, boolean roleChosen,
     }
 
     /**
-     * Every new monster life starts with the coin fund, and the emeralds of the human life just lost; revival already
-     * emptied the previous wallet.
+     * Every new monster life is owed the coin fund and the emeralds of the human life just lost, by the {@code stars} it
+     * died with; neither enters the wallet until claimed ({@link #claim}). Revival already emptied the previous wallet.
      */
-    public MonsterWallet becameMonster(int starter, int starterEmeralds) {
-        var wallet = credit(starter).creditEmeralds(starterEmeralds).useCreeperTicket();
+    public MonsterWallet becameMonster(int stars, int starter, int starterEmeralds) {
+        var wallet = useCreeperTicket().withDues(new Dues(stars, starter, starterEmeralds, 0, 0));
         return wallet.with(wallet.coins, false, bought, order, active, gear, activeGear, nextGearSerial, sortieDamage);
     }
 
@@ -375,7 +457,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         if (creeperTicket.unlocked()) throw new IllegalStateException("已经持有苦力怕出击资格。");
         if (price < 0) throw new IllegalArgumentException("苦力怕解锁价格不能为负数。");
         if (coins < price) throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + price + "，现有 " + coins + "。");
-        return withTicket(coins - price, CreeperTicket.PLAIN, sortieInvestment).gift(price);
+        return withTicket(coins - price, CreeperTicket.PLAIN, sortieInvestment).spent(price);
     }
 
     /**
@@ -389,7 +471,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         if (coins < price) throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + price + "，现有 " + coins + "。");
         long investment = hasParkedBody()
                 ? Math.addExact(sortieInvestment, Math.multiplyExact(price, 1000L)) : sortieInvestment;
-        return withTicket(coins - price, CreeperTicket.CHARGED, investment).gift(price);
+        return withTicket(coins - price, CreeperTicket.CHARGED, investment).spent(price);
     }
 
     /** Lightning charges an unlocked creeper for free, as it powers a native one; any other ticket is unchanged. */
@@ -430,30 +512,29 @@ public record MonsterWallet(int coins, boolean roleChosen,
         if (price != expectedPrice) throw new IllegalStateException("价格已变化，请重新选择交易。");
         var newBought = add(bought, offer, 1);
         var newOrder = offer.permanent() ? order : add(order, offer, 1);
-        // Revival supplies are the wandering trader's, paid in emeralds with no gift; everything else is the witch's,
-        // paid in coins, and she gives an emerald back for each one.
+        // Revival supplies are the wandering trader's, paid in emeralds; everything else is the witch's, paid in coins and
+        // counted as spending toward her rebate.
         if (offer.currency() == ShopOffer.Currency.EMERALDS) {
             if (emeralds < price) {
                 throw new Refusal.Exception(Refusal.NOT_ENOUGH_EMERALDS, "绿宝石不足：需要 " + price + "，现有 " + emeralds + "。");
             }
             return new MonsterWallet(coins, roleChosen, newBought, newOrder, active, gear, activeGear, nextGearSerial,
-                    sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds - price, sortieGather, stored);
+                    sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds - price, sortieGather, stored, dues);
         }
         if (coins < price) throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + price + "，现有 " + coins + "。");
         return new MonsterWallet(coins - price, roleChosen, newBought, newOrder, active, gear, activeGear, nextGearSerial,
-                sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, sortieGather, stored).gift(price);
+                sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, sortieGather, stored, dues).spent(price);
     }
 
     /**
-     * Pays the wandering trader {@link TotemTrade#PRICE} emerald for a revival totem from his stock; the emeralds that
-     * made the monster eligible stay for revival supplies. Whether the trade is open to this monster at all is the
-     * engine's ({@link TotemTrade#availability}).
+     * Pays the witch {@link TotemTrade#PRICE} coin for a revival totem from her stock. Not spending: it earns no rebate.
+     * Whether the trade is open to this monster at all is the engine's ({@link TotemTrade#availability}).
      */
     public MonsterWallet tradeTotem() {
-        if (emeralds < TotemTrade.PRICE) {
-            throw new Refusal.Exception(Refusal.NOT_ENOUGH_EMERALDS, "绿宝石不足：需要 " + TotemTrade.PRICE + "，现有 " + emeralds + "。");
+        if (coins < TotemTrade.PRICE) {
+            throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + TotemTrade.PRICE + "，现有 " + coins + "。");
         }
-        return withEmeralds(emeralds - TotemTrade.PRICE);
+        return spendCoins(TotemTrade.PRICE);
     }
 
     /**
@@ -520,7 +601,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
 
     private MonsterWallet withGoods(Map<ShopOffer, Integer> newOrder, Map<ShopOffer, Integer> newStored) {
         return new MonsterWallet(coins, roleChosen, bought, newOrder, active, gear, activeGear, nextGearSerial,
-                sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, sortieGather, newStored);
+                sortieDamage, parked, parkedGear, creeperTicket, sortieInvestment, emeralds, sortieGather, newStored, dues);
     }
 
     /** Applies one camp {@link GearMove} to the piece {@code serial}. */
@@ -690,7 +771,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         if (Objects.requireNonNull(body).isEmpty()) throw new IllegalArgumentException("Empty parked body");
         return new MonsterWallet(coins, roleChosen, bought, order, Map.of(), gear, List.of(),
                 nextGearSerial, sortieDamage, body, Math.addExact(parkedGear, activeGear.size()), creeperTicket,
-                sortieInvestment, emeralds, sortieGather, stored);
+                sortieInvestment, emeralds, sortieGather, stored, dues);
     }
 
     /**
@@ -706,7 +787,7 @@ public record MonsterWallet(int coins, boolean roleChosen,
         order.forEach((offer, count) -> { if (!offer.permanent()) waiting.put(offer, count); });
         stored.forEach((offer, count) -> waiting.merge(offer, count, Integer::sum));
         return new MonsterWallet(coins, roleChosen, waiting, order, Map.of(), gear, List.of(), nextGearSerial, sortieDamage,
-                "", 0, creeperTicket, sortieInvestment, emeralds, sortieGather, stored);
+                "", 0, creeperTicket, sortieInvestment, emeralds, sortieGather, stored, dues);
     }
 
     /**

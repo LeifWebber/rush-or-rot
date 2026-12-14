@@ -35,7 +35,7 @@ public enum LobbyFunction {
     ROLE_CREEPER("role_creeper", "苦力怕展位", MonsterRole.CREEPER),
     MERCHANT("merchant", "女巫商人", Set.of(MODEL, CLICK), 1, Integer.MAX_VALUE, true, Fallback.MODEL, null),
     /**
-     * Where a monster trades emeralds for its revival totem and supplies (design 流浪商人与绿宝石 6). Belongs beside the
+     * Where a monster holding a revival totem trades emeralds for revival supplies (design 流浪商人与绿宝石 6). Belongs beside the
      * altar rather than in the courtyard: kept within {@link LobbyPlanValidator#TRADER_REACH} of every altar, else a
      * reminder; a pack without one gets a stand-in beside the altar landing ({@link FallbackSites#trader}).
      */

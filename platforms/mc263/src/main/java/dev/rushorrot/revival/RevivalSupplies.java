@@ -37,7 +37,7 @@ public final class RevivalSupplies {
      * body stands in the wild (the body is still in camp here).
      */
     public static void fill(ServerPlayer player, Participant life, java.util.List<ItemStack> leftovers) {
-        for (var entry : life.witch().supplyOf(life.lifeSequence()).entrySet()) {
+        for (var entry : life.merchant().supplyOf(life.lifeSequence()).entrySet()) {
             var offer = entry.getKey();
             // Landing supplies wait for the landing; the compass for the hotbar, after the 遗落之地.
             if (offer.landing() || offer == ShopOffer.STRONGHOLD_COMPASS) continue;
@@ -166,7 +166,7 @@ public final class RevivalSupplies {
     }
 
     /** Whether {@code life}'s supplies hold anything bought at all. */
-    public static boolean any(Participant life) { return !life.witch().supplyOf(life.lifeSequence()).isEmpty(); }
+    public static boolean any(Participant life) { return !life.merchant().supplyOf(life.lifeSequence()).isEmpty(); }
 
-    public static int count(Participant life, ShopOffer offer) { return life.witch().count(life.lifeSequence(), offer); }
+    public static int count(Participant life, ShopOffer offer) { return life.merchant().count(life.lifeSequence(), offer); }
 }

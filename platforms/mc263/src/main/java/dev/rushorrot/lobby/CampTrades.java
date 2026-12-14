@@ -32,9 +32,9 @@ import net.minecraft.world.item.trading.MerchantOffers;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The native trading screen both camp merchants share (docs/plan/流浪商人与绿宝石.md): the witch's sortie goods for
- * monster coins ({@link MonsterShop}) and the wandering trader's revival totem and supplies for emeralds
- * ({@link TraderShop}). Each merchant is a {@link Shelf}: what it stocks, what it is paid with and how it speaks; the
+ * The native trading screen both camp merchants share (docs/plan/流浪商人与绿宝石.md): the witch's revival totem and
+ * sortie goods for monster coins and her exchange ({@link MonsterShop}), and the wandering trader's revival supplies
+ * for emeralds ({@link TraderShop}). Each merchant is a {@link Shelf}: what it stocks, what it is paid with and how it speaks; the
  * menu, the request on taking a result, the answer and the refresh after a commit are this class's, once for both.
  *
  * <p>The payment slots take only projections. Taking a result commits the trade durably instead of handing out an
@@ -86,6 +86,20 @@ public final class CampTrades {
     /** {@code sound} as a merchant makes it beside {@code player}, heard by everyone near, as a native trade is. */
     static void sound(ServerPlayer player, SoundEvent sound) {
         player.level().playSound(null, player.getX(), player.getY(), player.getZ(), sound, SoundSource.NEUTRAL, 1, 1);
+    }
+
+    /**
+     * {@code sound} as the merchant of {@code function} calls across the camp, for {@code player} alone: from the nearest
+     * one, loud enough to reach the player, or where the player stands when the camp has none. A trade's own sounds are
+     * heard by everyone near instead ({@link #sound}).
+     */
+    static void call(ServerPlayer player, LobbyFunction function, SoundEvent sound) {
+        var from = nearest(player, function).orElse(player.position().add(0, -1.6, 0));
+        // A positioned sound carries max(volume, 1) × 16 blocks; at half that range the merchant is still clearly heard.
+        float volume = (float) Math.max(1, Math.sqrt(player.position().distanceToSqr(from)) / 8);
+        player.connection.send(new net.minecraft.network.protocol.game.ClientboundSoundPacket(
+                net.minecraft.core.Holder.direct(sound), SoundSource.NEUTRAL,
+                from.x, from.y + 1.6, from.z, volume, 1f, player.getRandom().nextLong()));
     }
 
     /** Whether {@code player} has either merchant's screen open. */

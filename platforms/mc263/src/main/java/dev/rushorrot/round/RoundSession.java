@@ -973,14 +973,30 @@ public final class RoundSession implements AutoCloseable {
                 lifeSequence, deploymentSequence, offer, price), reply, "已购买" + offer.title() + "。");
     }
 
-    /** The wandering trader's revival totem trade (issue #110); never a {@link dev.rushorrot.core.round.ShopOffer}. */
+    /** The witch's revival totem trade (issue #110); never a {@link dev.rushorrot.core.round.ShopOffer}. */
     public void requestTotemTrade(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, Consumer<Reply> reply) {
         requestAction(() -> engine.proposeTotemTrade(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence),
-                reply, "已从流浪商人处换得复生图腾。");
+                reply, "已从女巫处换得复生图腾。");
     }
 
-    public void requestWitchGuideSeen(UUID roundId, UUID playerId, Consumer<Reply> reply) {
-        requestAction(() -> engine.proposeWitchGuideSeen(UUID.randomUUID(), roundId, playerId), reply, "女巫的碎碎念已读。");
+    /** A merchant's once-a-round talk opened ({@link dev.rushorrot.core.round.RoundEngine#proposeMerchantMemo}). */
+    public void requestMerchantMemo(UUID roundId, UUID playerId, dev.rushorrot.core.round.MerchantRecord.Memo memo,
+            Consumer<Reply> reply) {
+        requestAction(() -> engine.proposeMerchantMemo(UUID.randomUUID(), roundId, playerId, memo), reply, "对话已记下。");
+    }
+
+    /** Money a merchant owes, claimed face to face ({@link dev.rushorrot.core.round.RoundEngine#proposeMerchantClaim}). */
+    public void requestMerchantClaim(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence,
+            dev.rushorrot.core.round.Claim claim, Consumer<Reply> reply) {
+        requestAction(() -> engine.proposeMerchantClaim(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence,
+                claim), reply, "已领取" + claim.title() + "。");
+    }
+
+    /** The witch's coins-for-emeralds exchange ({@link dev.rushorrot.core.round.RoundEngine#proposeEmeraldExchange}). */
+    public void requestEmeraldExchange(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, int emeralds,
+            Consumer<Reply> reply) {
+        requestAction(() -> engine.proposeEmeraldExchange(UUID.randomUUID(), roundId, playerId, lifeSequence,
+                deploymentSequence, emeralds), reply, "已兑换 " + emeralds + " 颗绿宝石。");
     }
 
     public void requestRevivalSupplyLanded(UUID roundId, UUID playerId, int lifeSequence, Consumer<Reply> reply) {

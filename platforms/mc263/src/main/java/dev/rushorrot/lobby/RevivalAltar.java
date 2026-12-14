@@ -222,7 +222,7 @@ public final class RevivalAltar {
     private void deliver(RoundSnapshot round, RoundSession session) {
         if (session.state() != RoundSession.State.OPEN) return;
         for (var life : round.participants().values()) {
-            if (life.role() != dev.rushorrot.core.round.ParticipantRole.HUMAN_ACTIVE || !life.witch().landingPending(life.lifeSequence())
+            if (life.role() != dev.rushorrot.core.round.ParticipantRole.HUMAN_ACTIVE || !life.merchant().landingPending(life.lifeSequence())
                     || arrivals.containsKey(life.id())) continue;
             var player = server.getPlayerList().getPlayer(life.id());
             if (player == null || LobbyWorld.isLobby(player.level()) || PlayerProfiles.isLocked(player)
@@ -243,8 +243,8 @@ public final class RevivalAltar {
 
     /** "图腾之力庇护", with its length once a longer one was bought. */
     private static String blessingText(int bought) {
-        return "图腾之力庇护" + (bought > 0 ? " " + MonsterShop.clock(Math.min(dev.rushorrot.core.round.WitchRecord.MAX_BLESSING_MILLIS,
-                dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * bought)) : "");
+        return "图腾之力庇护" + (bought > 0 ? " " + MonsterShop.clock(Math.min(dev.rushorrot.core.round.MerchantRecord.MAX_BLESSING_MILLIS,
+                dev.rushorrot.core.round.MerchantRecord.BLESSING_MILLIS + dev.rushorrot.core.round.MerchantRecord.BLESSING_STEP_MILLIS * bought)) : "");
     }
 
     /** {@code seat}: the altar seat the player occupies, or null on a pad; it says how to cancel. */
@@ -261,8 +261,7 @@ public final class RevivalAltar {
                     BossEvent.BossBarColor.YELLOW, BossEvent.BossBarOverlay.PROGRESS);
             dev.rushorrot.notice.StatusBars.show(player, dev.rushorrot.notice.StatusBars.Slot.PERSONAL, rite.bar);
             play(player, SoundEvents.BEACON_POWER_SELECT, .8f, 1f);
-            if (!supplied && wallet.affordsRevivalSupply(round.rules(), monster == null ? dev.rushorrot.core.round.Deeds.NONE : monster.deeds()))
-                traderCalls(player, wallet.emeralds(), seat);
+            if (monster != null) merchantsCall(player, round, monster, seat);
         }
         rite.dwell++;
         rite.bar.setProgress(Math.max(0, 1 - (float) rite.dwell / DWELL_TICKS));
@@ -284,17 +283,24 @@ public final class RevivalAltar {
     }
 
     /**
-     * Every time a monster with emeralds to spare and no revival supply bought starts the rite, the wandering trader
-     * calls it back (docs/plan/流浪商人与绿宝石.md). The rite runs on regardless: stepping off is how the player answers
-     * him. Only this player hears him, from where he stands, so the sound points the way. {@code seat}: the altar seat
-     * the player occupies, or null on a pad.
+     * The moment the rite starts, a monster is reminded of what waits at a merchant or what its money still buys
+     * (docs/plan/复生补给解锁与商人对话.md 7; {@link dev.rushorrot.core.lobby.AltarReminder}). The rite runs on regardless:
+     * stepping off is how the player answers. Only this player hears the call, from the merchant it is about, so the sound
+     * points the way: the witch for her rebate or her exchange, the wandering trader otherwise. {@code seat}: the altar
+     * seat the player occupies, or null on a pad.
      */
-    private static void traderCalls(ServerPlayer player, int emeralds, Seat seat) {
+    private static void merchantsCall(ServerPlayer player, RoundSnapshot round, dev.rushorrot.core.round.Participant monster, Seat seat) {
         var away = seat == null ? "走下祭坛" : seat instanceof Seat.Bed ? "下床" : "起身";
-        // A notice outranks the rite's own line and replaces an older one, such as the coins just earned.
-        dev.rushorrot.notice.Notices.hint(player, "流浪商人：剩下的 " + dev.rushorrot.notice.Notices.key(emeralds) + " 颗"
-                + dev.rushorrot.notice.Notices.EMERALDS + "，复生后可就带不走了～ " + away + "来我这买点补给？");
-        TraderShop.call(player, SoundEvents.WANDERING_TRADER_AMBIENT);
+        dev.rushorrot.core.lobby.AltarReminder.of(round.rules(), monster, away).ifPresent(reminder -> {
+            // A notice outranks the rite's own line and replaces an older one, such as the coins just earned.
+            dev.rushorrot.notice.Notices.hint(player, reminder.text());
+            boolean witch = switch (reminder.kind()) {
+                case WITCH_OWES, SUPPLY_AFTER_EXCHANGE -> true;
+                case TRADER_OWES, BOTH_OWE, SUPPLY_AFFORDED -> false;
+            };
+            if (witch) CampTrades.call(player, dev.rushorrot.core.lobby.plan.LobbyFunction.MERCHANT, SoundEvents.WITCH_AMBIENT);
+            else CampTrades.call(player, dev.rushorrot.core.lobby.plan.LobbyFunction.TRADER, SoundEvents.WANDERING_TRADER_AMBIENT);
+        });
     }
 
     /** The revived body has loaded into the formal world: the client plays its own totem animation. */
@@ -316,7 +322,7 @@ public final class RevivalAltar {
      */
     private void bless(ServerPlayer player, RoundSnapshot round, dev.rushorrot.core.round.Participant life) {
         blessed.add(List.of(round.roundId(), life.id(), life.lifeSequence()));
-        int ticks = (int) (life.witch().blessingMillis(life.lifeSequence()) / 50);
+        int ticks = (int) (life.merchant().blessingMillis(life.lifeSequence()) / 50);
         blessingEnds.put(player.getUUID(), player.level().getGameTime() + ticks);
         player.addEffect(new MobEffectInstance(MobEffects.REGENERATION, ticks, 1));
         player.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, ticks, 3));

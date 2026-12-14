@@ -6,7 +6,7 @@ import dev.rushorrot.core.round.MonsterWallet;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.ShopOffer;
-import dev.rushorrot.core.round.WitchRecord;
+import dev.rushorrot.core.round.MerchantRecord;
 import dev.rushorrot.gametest.MonsterRoleGameTest;
 import java.util.ArrayList;
 import java.util.Map;
@@ -29,7 +29,7 @@ public final class RevivalSuppliesGameTest {
             for (int slot = 0; slot < 36; slot++) player.getInventory().setItem(slot, new ItemStack(Items.COBBLESTONE, 64));
             var life = Participant.of(player.getUUID(), "Revived", d -> {
                 d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 2;
-                d.witch = WitchRecord.NONE.supplied(2, Map.of(ShopOffer.SHIELD, 1, ShopOffer.BREAD, 1, ShopOffer.COAL, 3, ShopOffer.ARROWS, 2, ShopOffer.BED, 2));
+                d.merchant = MerchantRecord.NONE.supplied(2, Map.of(ShopOffer.SHIELD, 1, ShopOffer.BREAD, 1, ShopOffer.COAL, 3, ShopOffer.ARROWS, 2, ShopOffer.BED, 2));
             });
             var leftovers = new ArrayList<ItemStack>();
             RevivalSupplies.fill(player, life, leftovers);
@@ -56,7 +56,7 @@ public final class RevivalSuppliesGameTest {
             player.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
             var life = Participant.of(player.getUUID(), "Revived", d -> {
                 d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = 2;
-                d.witch = WitchRecord.NONE.supplied(2, Map.of(ShopOffer.IRON_HELMET, 1, ShopOffer.DIAMOND_CHESTPLATE, 1,
+                d.merchant = MerchantRecord.NONE.supplied(2, Map.of(ShopOffer.IRON_HELMET, 1, ShopOffer.DIAMOND_CHESTPLATE, 1,
                         ShopOffer.GOLDEN_HELMET, 1, ShopOffer.IRON_BOOTS, 1, ShopOffer.BED, 3, ShopOffer.STRONGHOLD_COMPASS, 1));
             });
             var leftovers = new ArrayList<ItemStack>();

@@ -80,13 +80,12 @@ class ArrivalTextTest {
     }
 
     @Test void coinReasonsFollowTheCommit() {
-        assertEquals(Optional.of("阵亡奖励"), ArrivalText.coinReason("DEATH_BATCH", false));
-        assertEquals(Optional.of("启动资金"), ArrivalText.coinReason("DEATH_BATCH", true));
-        assertEquals("女巫：你生前悬赏 ★★★★☆，这 **22** 枚怪物币拿去当启动资金～ 另外那 **64** 颗绿宝石是人类的钱，我不稀罕，留着找流浪商人吧。",
-                ArrivalText.startupFund(4, 22, 64));
-        assertEquals(Optional.empty(), ArrivalText.coinReason("MONSTER_DAMAGE_COINS", false));
-        assertEquals(Optional.of("管理员发放"), ArrivalText.coinReason("ADMIN_COINS", false));
-        assertEquals(Optional.of("奖励"), ArrivalText.coinReason("TOTEM_PICKUP", false));
+        assertEquals(Optional.of("阵亡奖励"), ArrivalText.coinReason("DEATH_BATCH"));
+        assertEquals("系统：根据你之前作为人类时的悬赏等级，奖励你 **68** 枚怪物币~", ArrivalText.starterFundSettled(68));
+        assertEquals("女巫：我这可能有你需要的东西哦，要来看看嘛？", ArrivalText.WITCH_BECKONS);
+        assertEquals(Optional.empty(), ArrivalText.coinReason("MONSTER_DAMAGE_COINS"));
+        assertEquals(Optional.of("管理员发放"), ArrivalText.coinReason("ADMIN_COINS"));
+        assertEquals(Optional.of("奖励"), ArrivalText.coinReason("TOTEM_PICKUP"));
     }
 
     private static Title death(Death death, boolean kept, boolean totem) {

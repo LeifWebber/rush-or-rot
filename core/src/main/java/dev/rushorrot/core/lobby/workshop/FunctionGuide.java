@@ -67,7 +67,7 @@ public final class FunctionGuide {
             case ROLE_SKELETON -> "怪物右键选择化身骷髅";
             case ROLE_CREEPER -> "怪物右键选择化身苦力怕";
             case MERCHANT -> "怪物右键女巫，用怪物币买出击增强";
-            case TRADER -> "怪物右键流浪商人，用绿宝石换复生图腾和复生补给";
+            case TRADER -> "怪物右键流浪商人，用绿宝石换复生补给";
             case VAULT -> "怪物手持试炼钥匙右键，开出一件装备";
             case OMINOUS_VAULT -> "怪物手持不祥试炼钥匙右键，开出一件装备";
             case LOCKER -> "怪物把这次不想带的宝库装备、出击物资和钥匙存进去";

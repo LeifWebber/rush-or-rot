@@ -322,7 +322,7 @@ public final class StrongholdCompassGameTest {
         var players = new LinkedHashMap<UUID, Participant>();
         players.put(client.id(), Participant.of(client.id(), client.name(), d -> {
             d.role = role; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = life; d.deeds = found;
-            if (bought) d.witch = WitchRecord.NONE.supplied(life, Map.of(ShopOffer.STRONGHOLD_COMPASS, 1));
+            if (bought) d.merchant = MerchantRecord.NONE.supplied(life, Map.of(ShopOffer.STRONGHOLD_COMPASS, 1));
         }));
         return new RoundSnapshot(id, 1, 12345, 1, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE, 0, 0, players, false, false, null);
     }

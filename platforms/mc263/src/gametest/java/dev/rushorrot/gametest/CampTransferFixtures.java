@@ -33,6 +33,25 @@ final class CampTransferFixtures {
         int[] balances = new int[2];
         ItemEntity[] floor = new ItemEntity[1];
         int[] dropped = new int[1];
+        // The slain human's coins and emeralds wait at the merchants (docs/plan/复生补给解锁与商人对话.md 4): it fetches
+        // both through their guides first, then comes back to where it stood.
+        net.minecraft.world.phys.Vec3[] stood = new net.minecraft.world.phys.Vec3[1];
+        sequence.thenExecute(() -> {
+            receiver.player = receiver.current();
+            stood[0] = receiver.player.position();
+            f.test.assertTrue(receiver.participant().wallet().dues().starterCoins() > 0
+                    && receiver.participant().wallet().dues().starterEmeralds() > 0, "Both wait for the slain human");
+            f.clickWitch(receiver);
+        });
+        MerchantTalkFixtures.talkThrough(sequence, f, receiver, "The slain human's witch guide");
+        sequence.thenExecute(() -> f.clickTrader(receiver));
+        MerchantTalkFixtures.talkThrough(sequence, f, receiver, "The slain human's trader guide");
+        sequence.thenExecute(() -> {
+            receiver.player.closeContainer();
+            f.test.assertTrue(receiver.participant().wallet().dues().starterCoins() == 0
+                    && receiver.participant().wallet().dues().starterEmeralds() == 0, "Both were claimed");
+            HuntInputFixtures.move(receiver.player, stood[0]);
+        });
         sequence.thenExecute(() -> {
             CampKit.tick(f.server);
             balances[0] = donor.participant().wallet().coins();
@@ -115,7 +134,7 @@ final class CampTransferFixtures {
                 })
                 .thenWaitUntil(() -> f.await(!f.session.mutationPending() && receiver.participant().wallet().emeralds() > 0
                         && held(receiver.current(), CampKit::isEmerald) == receiver.participant().wallet().emeralds(),
-                        "The slain human's starting emeralds are projected in its camp inventory"))
+                        "The slain human's claimed emeralds are projected in its camp inventory"))
                 .thenExecute(() -> {
                     // Emeralds are neither dropped nor handed over: Q, Ctrl+Q, inventory Q and a drag out of the screen all bounce.
                     var player = receiver.current();

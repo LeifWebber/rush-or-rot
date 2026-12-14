@@ -507,14 +507,14 @@ final class CampGearFixtures {
     }
 
     /** The one-shot answer the player was given, once nothing covers the action bar. */
-    private static String notice(ServerPlayer player) {
+    static String notice(ServerPlayer player) {
         var hints = LobbyInteractions.get(player.level().getServer()).orElseThrow().hints(player);
         long now = System.nanoTime() / 1_000_000;
         hints.current(now);
         return hints.offered("notice", now).orElse("");
     }
 
-    private static void clearNotice(ServerPlayer player) {
+    static void clearNotice(ServerPlayer player) {
         LobbyInteractions.get(player.level().getServer()).orElseThrow().hints(player).clear("notice");
     }
 

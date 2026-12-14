@@ -7,6 +7,7 @@ import dev.rushorrot.core.combat.CombatActor;
 import dev.rushorrot.core.combat.CombatOrigin;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.hunt.PersonalHuntRequest;
+import dev.rushorrot.core.lobby.ArrivalText;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.gametest.TestClient;
 import dev.rushorrot.gametest.TestTeardown;
@@ -186,21 +187,22 @@ public final class CampArrivalsGameTest {
             f.titled(f.alice, "你被猎杀了", "你的装备会在下一次复生保留");
             test.assertValueEqual(f.sounds(f.alice, SoundEvents.SOUL_ESCAPE.value()), 1L, "A soul escapes, heard by itself alone");
             test.assertValueEqual(f.sounds(f.carol, SoundEvents.SOUL_ESCAPE.value()), 0L, "Nobody else hears it");
-            // Alice died a two-star human: the witch hands her the two-star fund in chat, in place of the coin line.
-            test.assertValueEqual(f.funds(f.alice), List.of("女巫：你生前悬赏 ★★☆☆☆，这 10 枚怪物币拿去当启动资金～ 另外那 32 颗绿宝石是人类的钱，我不稀罕，留着找流浪商人吧。"),
-                    "The witch's fund, and the emeralds from the same stars");
-            test.assertValueEqual(f.round().participants().get(f.alice.id()).wallet().coins(), 10, "Paid by the stars she died with");
-            test.assertValueEqual(f.round().participants().get(f.alice.id()).wallet().emeralds(), 32, "Emeralds by the same stars");
-            test.assertValueEqual(f.sounds(f.alice, SoundEvents.EXPERIENCE_ORB_PICKUP), 1L, "The coins chime once");
-            test.assertFalse(f.bar(f.alice).contains("怪物币"), "Not told twice: " + f.bar(f.alice));
-            test.assertTrue(f.chat(f.carol).stream().noneMatch(line -> line.contains("启动资金")), "Nobody else reads it: " + f.chat(f.carol));
+            // Alice died a two-star human without a totem: the witch calls her over in chat, where the fund waits.
+            test.assertValueEqual(f.funds(f.alice), List.of(ArrivalText.WITCH_BECKONS), "The witch calls her over");
+            var dues = f.round().participants().get(f.alice.id()).wallet().dues();
+            test.assertTrue(dues.starterCoins() == 32 && dues.starterEmeralds() == 60, "Both wait by the stars she died with: " + dues);
+            test.assertValueEqual(f.round().participants().get(f.alice.id()).wallet().coins(), 0, "Nothing is paid on arrival");
+            test.assertValueEqual(f.round().participants().get(f.alice.id()).wallet().emeralds(), 0, "Nor any emerald");
+            test.assertValueEqual(f.sounds(f.alice, SoundEvents.EXPERIENCE_ORB_PICKUP), 0L, "No coins, no chime");
+            test.assertFalse(f.bar(f.alice).contains("怪物币"), "No coin line: " + f.bar(f.alice));
+            test.assertTrue(f.funds(f.carol).isEmpty(), "Nobody else reads it: " + f.chat(f.carol));
 
             f.arrivals.take(f.report(f.bob, f.hit(f.carol, ParticipantRole.HUMAN_ACTIVE, 0), false, false));
             f.commit(f.death(f.bob, f.hit(f.carol, ParticipantRole.HUMAN_ACTIVE, 0)));
             f.ticks(1);
             f.titled(f.bob, "你被击杀了", f.carol.name() + " 击败了你 · 化身怪物复仇吧！");
-            test.assertValueEqual(f.funds(f.bob), List.of("女巫：你生前悬赏 ★☆☆☆☆，这 6 枚怪物币拿去当启动资金～ 另外那 16 颗绿宝石是人类的钱，我不稀罕，留着找流浪商人吧。"),
-                    "A one-star fund");
+            test.assertValueEqual(f.funds(f.bob), List.of(ArrivalText.WITCH_BECKONS), "A one-star fund waits too");
+            test.assertValueEqual(f.round().participants().get(f.bob.id()).wallet().dues().starterCoins(), 8, "A one-star fund");
 
             f.arrivals.take(f.report(f.dave, null, false, false));
             f.commit(f.death(f.dave, null));
@@ -218,8 +220,31 @@ public final class CampArrivalsGameTest {
             f.kill(f.alice, true, false);
             f.ticks(1);
             f.titled(f.alice, "你被猎杀了", "你的装备会在下一次复生保留");
+            test.assertTrue(f.funds(f.alice).isEmpty(), "Dying with a totem leaves no fund at the witch, so she says nothing");
             f.ticks(90);
             test.assertValueEqual(f.bar(f.alice), f.altarLine(), "The altar follows the title");
+        });
+    }
+
+    /** A totem in hand before the fund was claimed settles it at once, told in chat and never as a reward of the commit. */
+    @GameTest(maxTicks = 200)
+    public void aTotemSettlesTheWaitingFundInChat(GameTestHelper test) {
+        play(test, f -> {
+            f.arrivals.take(f.report(f.bob, null, false, false));
+            f.commit(f.death(f.bob, null));
+            f.ticks(1);
+            var monster = f.round().participants().get(f.bob.id());
+            int fund = monster.wallet().dues().starterCoins();
+            test.assertTrue(fund > 0 && monster.wallet().coins() == 0, "The fund waits at the witch: " + monster.wallet().dues());
+            int chimes = (int) f.sounds(f.bob, SoundEvents.EXPERIENCE_ORB_PICKUP);
+            f.accept(f.engine.proposeAdminGrantRevival(UUID.randomUUID(), f.id, f.bob.id(), monster.lifeSequence(), 0, 1));
+            var after = f.round().participants().get(f.bob.id());
+            test.assertTrue(after.wallet().coins() == fund && after.wallet().dues().starterCoins() == 0, "The totem settles the fund");
+            test.assertTrue(f.chat(f.bob).contains(Notices.format(ArrivalText.starterFundSettled(fund)).getString()),
+                    "Told in chat at once: " + f.chat(f.bob));
+            f.ticks(60);
+            test.assertFalse(f.bar(f.bob).contains("怪物币"), "Not told again as coins the commit paid: " + f.bar(f.bob));
+            test.assertValueEqual(f.sounds(f.bob, SoundEvents.EXPERIENCE_ORB_PICKUP), (long) chimes, "No coin chime for it");
         });
     }
 

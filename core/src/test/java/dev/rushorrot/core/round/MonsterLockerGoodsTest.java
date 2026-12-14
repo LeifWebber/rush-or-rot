@@ -117,7 +117,7 @@ class MonsterLockerGoodsTest {
     }
 
     @Test void aKeyInTheLockerOpensNoVault() {
-        var wallet = zombie(10).buy(RULES, MonsterRole.ZOMBIE, KEY, 3).moveGoods(KEY, 1, GoodsMove.STORE);
+        var wallet = zombie(10).buy(RULES, MonsterRole.ZOMBIE, KEY, 4).moveGoods(KEY, 1, GoodsMove.STORE);
         var refused = assertThrows(Refusal.Exception.class,
                 () -> wallet.openVault(RULES, KEY, GearSlot.HEAD, Set.of(MonsterRole.ZOMBIE), "helmet"));
         assertEquals(Refusal.KEYS_STORED, refused.refusal());
@@ -151,8 +151,8 @@ class MonsterLockerGoodsTest {
     }
 
     @Test void theKeyLimitCountsUnopenedKeysWhereverTheyWait() {
-        var wallet = zombie(3 * RulesConfig.MAX_KEY_LIMIT);
-        for (int i = 0; i < RulesConfig.MAX_KEY_LIMIT; i++) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, KEY, 3);
+        var wallet = zombie(4 * RulesConfig.MAX_KEY_LIMIT);
+        for (int i = 0; i < RulesConfig.MAX_KEY_LIMIT; i++) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, KEY, 4);
         wallet = wallet.moveGoods(KEY, RulesConfig.MAX_KEY_LIMIT - 1, GoodsMove.STORE);
         assertTrue(wallet.soldOut(RULES, KEY));
         var opened = wallet.openVault(RULES, KEY, GearSlot.HEAD, Set.of(MonsterRole.ZOMBIE), "helmet");
@@ -196,7 +196,7 @@ class MonsterLockerGoodsTest {
     }
 
     @Test void theEngineMovesACampMonstersGoodsAndRefusesAStoredKey() {
-        var wallet = eggs(2).credit(3).buy(RULES, MonsterRole.ZOMBIE, KEY, 3);
+        var wallet = eggs(2).credit(4).buy(RULES, MonsterRole.ZOMBIE, KEY, 4);
         var engine = engine(wallet, MonsterRole.ZOMBIE);
         var stored = engine.proposeGoodsMove(UUID.randomUUID(), round, monster, 1, 2, EGG, 2, GoodsMove.STORE);
         assertEquals("GOODS_STORED", stored.eventType());

@@ -324,7 +324,7 @@ public final class TotemDrops {
     }
 
     /**
-     * The registered totems a commit returned to the wandering trader's stock, in registry order: on a
+     * The registered totems a commit returned to the witch's stock, in registry order: on a
      * {@link RoundEngine#TOTEM_RETURN} tick, those registered before and not after (nothing else changes the registry
      * on that tick); empty for any other commit. The hook for anything else that must forget a returned totem.
      */
@@ -336,23 +336,20 @@ public final class TotemDrops {
     }
 
     /**
-     * Totems that returned to the wandering trader: their loaded entities go at once (the patrol would remove them
+     * Totems that returned to the witch: their loaded entities go at once (the patrol would remove them
      * within a second anyway, and an unloaded one when its chunk is next patrolled); the round's humans are told each
-     * totem's power is gone, and every monster, in camp or out, that the trader now holds that many more.
+     * totem's power is gone, and every monster, in camp or out, that the witch now holds that many more.
      */
     private void returnToCamp(MinecraftServer server, RoundSnapshot before, RoundSnapshot after, Map<UUID, LooseTotem> returned) {
         removeLoaded(server, returned.keySet());
         var lines = returned.values().stream().map(totem -> faded(name(after, totem.victim()))).toList();
         for (var player : RoundAudience.humans(server, after)) lines.forEach(line -> Notices.personal(player, line));
-        var stocked = stockedLine(returned.size(), dev.rushorrot.core.round.Emeralds.totemThreshold(after.rules()));
+        var stocked = dev.rushorrot.core.lobby.WitchTotemText.stocked(returned.size(),
+                dev.rushorrot.core.round.TotemTrade.spendThreshold(after.rules()));
         for (var player : RoundAudience.monsters(server, after)) Notices.personal(player, stocked);
     }
 
     static String faded(String victim) { return Notices.name(victim) + " 留下的复生图腾的图腾之力已消散"; }
-
-    static String stockedLine(int totems, int threshold) {
-        return "流浪商人那里多了 " + Notices.key(totems) + " 个复生图腾 · 身上" + Notices.EMERALDS + "满 " + Notices.key(threshold) + " 个可换取";
-    }
 
     /**
      * {@code RoundSession.totemAttendance}: which of {@code round}'s registered totems someone is near now

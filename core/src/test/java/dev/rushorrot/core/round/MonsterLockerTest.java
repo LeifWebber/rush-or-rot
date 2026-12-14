@@ -30,8 +30,8 @@ class MonsterLockerTest {
 
     /** A zombie that opened one trial vault per entry, in order. */
     private static MonsterWallet opened(GearSlot... slots) {
-        var wallet = zombie(3 * slots.length);
-        for (var ignored : slots) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        var wallet = zombie(4 * slots.length);
+        for (var ignored : slots) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4);
         for (var slot : slots) wallet = wallet.openVault(RULES, ShopOffer.TRIAL_KEY, slot,
                 slot.armor() ? ARMOUR : Set.of(MonsterRole.ZOMBIE), slot.name().toLowerCase() + wallet.nextGearSerial());
         return wallet;
@@ -48,7 +48,7 @@ class MonsterLockerTest {
     @Test void everyFreshPieceWaitsInTheBackpackEvenForABareSlot() {
         var wallet = opened(GearSlot.HEAD, GearSlot.MAINHAND, GearSlot.CHEST);
         assertTrue(wallet.gear().stream().allMatch(piece -> piece.state() == GearState.CARRIED), "nothing is put on for the monster");
-        var more = wallet.wearGear(0).credit(3).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+        var more = wallet.wearGear(0).credit(4).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
                 .openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "helmet");
         assertEquals(GearState.CARRIED, state(more.gear(), 3));
         assertEquals(GearState.WORN, state(more.gear(), 0), "the helmet worn stays on");
@@ -119,9 +119,9 @@ class MonsterLockerTest {
     }
 
     @Test void theLockerKeepsMoreThanTheSixteenCarriedPieces() {
-        var wallet = zombie(3 * 40);
+        var wallet = zombie(4 * 40);
         for (int i = 0; i < 40; i++) {
-            wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+            wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
                     .openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.FEET, ARMOUR, "boots" + i);
             if (i % 4 != 0) wallet = wallet.storeGear(i);
         }
@@ -142,7 +142,7 @@ class MonsterLockerTest {
         assertEquals(List.of(GearState.WORN, GearState.CARRIED, GearState.CARRIED),
                 deployed.activeGear().stream().map(GearPiece::state).toList(), "each piece leaves as it was");
         assertEquals(List.of(1, 3, 5), serials(deployed.gear()), "stored pieces and the skeleton's bow stay behind");
-        assertEquals(3 * 3_000, deployed.sortieInvestment(), "only the three carried keys count");
+        assertEquals(3 * 4_000, deployed.sortieInvestment(), "only the three carried keys count");
         var cancelled = deployed.cancelDeploy(RULES);
         assertEquals(wallet.gear(), cancelled.gear(), "a cancelled outing returns every piece as it was");
         assertTrue(cancelled.activeGear().isEmpty());
@@ -217,7 +217,7 @@ class MonsterLockerTest {
     @Test void atMostSixteenPiecesStayOutOfTheLocker() {
         var slots = new GearSlot[MonsterWallet.MAX_CARRIED_GEAR];
         java.util.Arrays.fill(slots, GearSlot.HEAD);
-        var full = opened(slots).credit(3).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        var full = opened(slots).credit(4).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4);
         assertEquals(MonsterWallet.MAX_CARRIED_GEAR, full.carriedGear());
         var refused = assertThrows(IllegalStateException.class,
                 () -> full.openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "helmet"));
@@ -232,9 +232,9 @@ class MonsterLockerTest {
 
     /** {@code count} more trial vaults opened in the camp, each a helmet. */
     private static MonsterWallet openMore(MonsterWallet wallet, int count) {
-        wallet = wallet.credit(3 * count);
+        wallet = wallet.credit(4 * count);
         for (int i = 0; i < count; i++) {
-            wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+            wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
                     .openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "helmet" + wallet.nextGearSerial());
         }
         return wallet;
@@ -250,7 +250,7 @@ class MonsterLockerTest {
         var full = openMore(parked, MonsterWallet.MAX_CARRIED_GEAR - 6);
         assertEquals(MonsterWallet.MAX_CARRIED_GEAR, full.carriedGear());
         assertEquals(MonsterWallet.MAX_CARRIED_GEAR - 6, full.campCarriedGear());
-        var withKey = full.credit(3).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        var withKey = full.credit(4).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4);
         assertThrows(IllegalStateException.class, () -> withKey.openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "x"),
                 "a seventeenth piece is refused though only ten are in the camp");
         int first = full.gear().getFirst().serial();
@@ -267,13 +267,13 @@ class MonsterLockerTest {
         var again = full.deploy(RULES, MonsterRole.ZOMBIE).park("zombie-body-2");
         assertEquals(MonsterWallet.MAX_CARRIED_GEAR, again.parkedGear());
         assertEquals(0, again.campCarriedGear());
-        var againWithKey = again.credit(3).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        var againWithKey = again.credit(4).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4);
         assertThrows(IllegalStateException.class, () -> againWithKey.openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "x"));
 
         var ended = again.endSortie();
         assertEquals(0, ended.parkedGear(), "a sortie's true end discards the body and its gear");
         assertEquals(0, ended.carriedGear());
-        assertEquals(1, ended.credit(3).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+        assertEquals(1, ended.credit(4).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
                 .openVault(RULES, ShopOffer.TRIAL_KEY, GearSlot.HEAD, ARMOUR, "x").carriedGear());
     }
 

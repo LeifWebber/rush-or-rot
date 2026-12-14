@@ -78,9 +78,9 @@ public final class RevivalSpilloverGameTest {
         }).thenExecute(() -> {
             client.place(test.getLevel());
             var id = UUID.randomUUID();
-            round.now = round(client, id, ParticipantRole.HUMAN_ACTIVE, 1, WitchRecord.NONE, Trophies.NONE);
-            round.camp = round(client, id, ParticipantRole.MONSTER_LOBBY, 1, WitchRecord.NONE, new Trophies(List.of(first, second), 0, List.of()));
-            round.revived = round(client, id, ParticipantRole.HUMAN_ACTIVE, 2, WitchRecord.NONE.supplied(2, Map.of(ShopOffer.COAL, 1)),
+            round.now = round(client, id, ParticipantRole.HUMAN_ACTIVE, 1, MerchantRecord.NONE, Trophies.NONE);
+            round.camp = round(client, id, ParticipantRole.MONSTER_LOBBY, 1, MerchantRecord.NONE, new Trophies(List.of(first, second), 0, List.of()));
+            round.revived = round(client, id, ParticipantRole.HUMAN_ACTIVE, 2, MerchantRecord.NONE.supplied(2, Map.of(ShopOffer.COAL, 1)),
                     new Trophies(List.of(), 2, List.of(first, second)));
             profiles.onLogin(client.player());
             profiles.tick(round.now);
@@ -152,10 +152,10 @@ public final class RevivalSpilloverGameTest {
         catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new IllegalStateException(error); }
     }
 
-    private static RoundSnapshot round(TestClient client, UUID id, ParticipantRole role, int life, WitchRecord witch, Trophies trophies) {
+    private static RoundSnapshot round(TestClient client, UUID id, ParticipantRole role, int life, MerchantRecord witch, Trophies trophies) {
         var players = new LinkedHashMap<UUID, Participant>();
         players.put(client.id(), Participant.of(client.id(), client.name(), d -> {
-            d.role = role; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = life; d.witch = witch;
+            d.role = role; d.online = true; d.joinedAtChallengeNanos = 0; d.lifeSequence = life; d.merchant = witch;
             d.trophies = trophies;
         }));
         return new RoundSnapshot(id, 1, 12345, 1, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE, 0, 0, players, false, false, null);

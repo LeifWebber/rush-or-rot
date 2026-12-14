@@ -127,7 +127,7 @@ class MonsterSessionTest {
             pump(() -> !session.mutationPending());
             request(reply -> session.requestMonsterRole(round, player, 3, 4, MonsterRole.ZOMBIE, reply));
             var broke = new AtomicReference<RoundSession.Reply>();
-            session.requestShopPurchase(round, player, 3, 4, ShopOffer.FIRE_RESISTANCE, 5, broke::set);
+            session.requestShopPurchase(round, player, 3, 4, ShopOffer.FIRE_RESISTANCE, 6, broke::set);
             pump(() -> broke.get() != null);
             assertFalse(broke.get().success(), "No coins yet");
             deploy(session, 3, 4, human);
@@ -140,12 +140,12 @@ class MonsterSessionTest {
             pump(() -> !session.mutationPending());
             assertEquals(7, session.snapshot().orElseThrow().participants().get(player).wallet().coins());
             request(reply -> session.requestMonsterReturn(round, player, 3, 5, reply));
-            request(reply -> session.requestShopPurchase(round, player, 3, 5, ShopOffer.FIRE_RESISTANCE, 5, reply));
+            request(reply -> session.requestShopPurchase(round, player, 3, 5, ShopOffer.FIRE_RESISTANCE, 6, reply));
             assertEquals(RoundSession.State.OPEN, session.state(), session.problem());
         }
         try (var session = open(path)) {
             var wallet = session.snapshot().orElseThrow().participants().get(player).wallet();
-            assertEquals(2, wallet.coins(), "Seven coins less a five-coin fire resistance");
+            assertEquals(1, wallet.coins(), "Seven coins less a six-coin fire resistance");
             assertEquals(1, wallet.ordered(ShopOffer.FIRE_RESISTANCE));
         }
     }
