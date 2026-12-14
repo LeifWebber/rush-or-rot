@@ -34,6 +34,7 @@ import time
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 REVIEWERS = ('codex', 'subagent')
+CODEX_MODEL, CODEX_EFFORT = 'gpt-6.3-astra', 'high'
 SUBAGENT_MODEL, SUBAGENT_EFFORT = 'fable', 'medium'
 FALLBACK_EXIT = 3  # Codex ran out of quota; the round now waits for a subagent review and `submit`
 MAX_ROUNDS = 3
@@ -288,10 +289,11 @@ def codex_review(root, reviewer_dir, head, fresh_brief, delta_brief, session, ar
     problems = []
     for label, brief, resumed in attempts:
         out_dir = reviewer_dir / f'{label}-{time.strftime("%Y%m%d-%H%M%S")}'
-        result = run_codex(brief, root, out_dir, args.timeout, resumed, args.model, args.effort)
+        result = run_codex(brief, root, out_dir, args.timeout, resumed,
+                           args.model or CODEX_MODEL, args.effort or CODEX_EFFORT)
         body, problem = (None, result['failure']) if result['failure'] else verify_review(result['text'], head)
         if body:
-            saved = {'reviewer': 'codex', 'detail': f'Codex CLI，{args.model or "默认模型"}，只读沙箱', 'head': head,
+            saved = {'reviewer': 'codex', 'detail': f'Codex CLI，{args.model or CODEX_MODEL}，只读沙箱', 'head': head,
                      'body': body, 'mode': label, 'session': result['session']}
             cached.write_text(json.dumps(saved, ensure_ascii=False, indent=2))
             return saved
@@ -497,8 +499,8 @@ def main():
     reviewing = commands.add_parser('review', help='让评审者评审当前分支的 PR，并把结果贴成 PR 评论')
     reviewing.add_argument('--reviewer', choices=REVIEWERS, default='codex',
                            help='codex：Codex CLI（默认，额度用尽时自动改用 subagent）；subagent：编排者的内置 subagent')
-    reviewing.add_argument('--model', help=f'评审者的模型（codex 默认用它自己的配置；subagent 默认 {SUBAGENT_MODEL}）')
-    reviewing.add_argument('--effort', help=f'评审者的推理强度（codex 默认用它自己的配置；subagent 默认 {SUBAGENT_EFFORT}）')
+    reviewing.add_argument('--model', help=f'评审者的模型（codex 默认 {CODEX_MODEL}；subagent 默认 {SUBAGENT_MODEL}）')
+    reviewing.add_argument('--effort', help=f'评审者的推理强度（codex 默认 {CODEX_EFFORT}；subagent 默认 {SUBAGENT_EFFORT}）')
     reviewing.add_argument('--timeout', default='60m', help='Codex 评审的时限，如 45m、2h（默认 60m）')
     reviewing.add_argument('--fresh', action='store_true', help='复审时不续用上一轮的 Codex 会话，换全新的评审者')
     reviewing.add_argument('--extra-round', action='store_true',
