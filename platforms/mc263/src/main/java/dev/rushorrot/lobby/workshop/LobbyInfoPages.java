@@ -5,6 +5,7 @@ import dev.rushorrot.core.lobby.plan.PackCredits;
 import dev.rushorrot.core.lobby.plan.PackLook;
 import dev.rushorrot.core.lobby.plan.PackManifest;
 import dev.rushorrot.dialog.DialogClicks;
+import dev.rushorrot.dialog.DialogText;
 import dev.rushorrot.lobby.pack.PackIcons;
 import java.util.ArrayList;
 import java.util.List;
@@ -178,7 +179,7 @@ final class LobbyInfoPages {
     private static DialogBody icon(PackLook look, String caption) {
         var stack = new ItemStack(PackIcons.item(look));
         if (look.glint()) stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
-        return new ItemBody(ItemStackTemplate.fromNonEmptyStack(stack), Optional.of(new PlainMessage(note(caption), WIDTH - 24)), false, false, 16, 16);
+        return new ItemBody(ItemStackTemplate.fromNonEmptyStack(stack), Optional.of(DialogText.beside(note(caption), WIDTH - 24)), false, false, 16, 16);
     }
 
     private static DialogBody text(List<Component> lines) {

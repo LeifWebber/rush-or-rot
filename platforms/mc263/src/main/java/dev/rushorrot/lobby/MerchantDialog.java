@@ -4,6 +4,7 @@ import dev.rushorrot.core.lobby.MerchantTalk;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.dialog.DialogClicks;
+import dev.rushorrot.dialog.DialogText;
 import dev.rushorrot.disguise.MonsterSkin;
 import dev.rushorrot.notice.Notices;
 import dev.rushorrot.notice.Replies;
@@ -229,7 +230,7 @@ public final class MerchantDialog {
         var body = new ArrayList<DialogBody>(page.blocks().stream().map(MerchantDialog::element).toList());
         page.payout().ifPresent(given -> {
             body.add(element(new MerchantTalk.Divider()));
-            body.add(new ItemBody(item(given.icon()), Optional.of(new PlainMessage(Component.literal(given.count()), WIDTH - 18)),
+            body.add(new ItemBody(item(given.icon()), Optional.of(DialogText.beside(Component.literal(given.count()), WIDTH - 18)),
                     false, true, 16, 16));
             body.add(element(new MerchantTalk.Divider()));
         });
@@ -254,7 +255,7 @@ public final class MerchantDialog {
             case MerchantTalk.Divider ignored -> new PlainMessage(Component.literal(" ".repeat(RULE_SPACES))
                     .withStyle(style -> style.withStrikethrough(true).withColor(RULE_COLOR)), WIDTH);
             case MerchantTalk.Paragraph paragraph -> paragraph.icon()
-                    .<DialogBody>map(icon -> new ItemBody(item(icon), Optional.of(new PlainMessage(lines(paragraph.lines()), WIDTH - 18)),
+                    .<DialogBody>map(icon -> new ItemBody(item(icon), Optional.of(DialogText.beside(lines(paragraph.lines()), WIDTH - 18)),
                             false, true, 16, 16))
                     .orElseGet(() -> new PlainMessage(lines(paragraph.lines()), WIDTH));
         };
