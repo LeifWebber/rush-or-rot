@@ -25,6 +25,7 @@ import net.minecraft.network.chat.contents.ObjectContents;
 import net.minecraft.network.chat.contents.objects.AtlasSprite;
 import net.minecraft.network.chat.contents.objects.PlayerSprite;
 import net.minecraft.network.protocol.common.ClientboundShowDialogPacket;
+import net.minecraft.server.dialog.DialogAction;
 import net.minecraft.server.dialog.MultiActionDialog;
 import net.minecraft.server.dialog.body.ItemBody;
 import net.minecraft.server.dialog.body.PlainMessage;
@@ -67,6 +68,9 @@ public final class MerchantDialogGameTest {
                 var buttons = sent.actions().stream().map(button -> button.button().label().getString()).toList();
                 test.assertValueEqual(buttons.getLast(), page.button().label(), "The page's own button comes last");
                 test.assertValueEqual(buttons.contains("上一页"), i > 0, "Every page but the first goes back");
+                // Vanilla's waiting screen ignores the clear that ends a talk, so no page may send the player there.
+                test.assertValueEqual(sent.common().afterAction(), DialogAction.NONE,
+                        talk.title() + " page " + (i + 1) + " stays until the server answers");
             }
         }
         // The guide's faces, page by page: the three booths' monsters, the piglin aside, the three again by the fund.

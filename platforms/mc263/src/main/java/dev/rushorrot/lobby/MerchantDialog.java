@@ -221,8 +221,6 @@ public final class MerchantDialog {
         if (previous >= 0) buttons.add(button("上一页", "page/" + previous));
         boolean payout = page.payout().isPresent();
         buttons.add(button(page.button().label(), (payout ? "claim/" : "do/") + index));
-        // A page that turns, claims or goes back waits for the server's answer; the last one's own button closes it.
-        boolean waits = payout || page.button().then() instanceof MerchantTalk.Then.Next;
         var title = Component.empty();
         String text = talk.title() + (pages.size() > 1 ? "（" + (index + 1) + "/" + pages.size() + "）" : "");
         if (merchant == Merchant.WITCH) title.append(runes("hex ")).append(text).append(runes(" hex"));
@@ -234,8 +232,11 @@ public final class MerchantDialog {
                     false, true, 16, 16));
             body.add(element(new MerchantTalk.Divider()));
         });
+        // Every button is answered by the server (the next page, a clear, or a shop), so the page stays until then. Not
+        // WAIT_FOR_RESPONSE: vanilla's waiting screen ignores a clear, so a claim that closes the talk (or is refused)
+        // would leave the player there until its back button shows, five seconds on.
         var common = new CommonDialogData(title, Optional.of(Component.literal(talk.title())), true, false,
-                waits ? DialogAction.WAIT_FOR_RESPONSE : DialogAction.CLOSE, body, List.of());
+                DialogAction.NONE, body, List.of());
         return new MultiActionDialog(common, buttons, Optional.empty(), buttons.size());
     }
 
