@@ -118,22 +118,13 @@ public final class RoundRuntime {
         dev.rushorrot.world.RoundWorldRouting.registerFormalOverworld(RoundRuntime::formalOverworld);
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             if (!RushOrRotProperties.competitionEnabled()) return;
-            // Before anything opens the round database, its profiles or checkpoints: a store of another schema would stop
-            // the competition, so it and everything naming its rounds move aside and the competition starts over.
-            try {
-                dev.rushorrot.storage.IncompatibleCompetitionData.discardIfIncompatible(server.getWorldPath(LevelResource.ROOT),
-                        java.time.Clock.systemDefaultZone()).ifPresent(discarded -> {
-                    LOGGER.warn("{}", discarded.notice());
-                    DISCARD_NOTES.put(server, discarded.notice());
-                });
-            } catch (dev.rushorrot.storage.IncompatibleCompetitionData.IncompleteDiscardException failure) {
-                LOGGER.error("丢弃不兼容版本的比赛数据失败：{}", failure.getMessage(), failure);
-            } catch (Exception failure) {
-                // The database could not be read at all: damage is the round session's to report; nothing moved.
-                LOGGER.error("无法读取比赛数据库的存储格式版本，没有丢弃任何数据", failure);
-            }
+            // Before anything opens the round database, its profiles or checkpoints: data this build cannot use would
+            // stop the competition, so it and everything naming its rounds move aside and the competition starts over.
+            discardUnusable(server, false);
             var recovery = new dev.rushorrot.storage.FullCheckpoint(server.getWorldPath(LevelResource.ROOT)).restore();
             if (!recovery.message().isEmpty()) LOGGER.warn("{}", recovery.message());
+            // The restore has had its chance to repair the database; whatever still cannot be read goes the same way.
+            if (discardUnusable(server, true)) recovery = dev.rushorrot.storage.FullCheckpoint.Recovery.none();
             var lobby = LobbyWorld.open(server);
             var profiles = new PlayerProfiles(server, server.getWorldPath(LevelResource.ROOT).resolve("rush_or_rot/profiles"),
                     lobby::holdingLevel, () -> lobby.ready() ? lobby.landingSpot(dev.rushorrot.core.lobby.plan.Landing.CENTRAL).position() : lobby.holdingSpawn());
@@ -647,6 +638,30 @@ public final class RoundRuntime {
                                 .then(Commands.argument("slot", IntegerArgumentType.integer(1, 36))
                                         .executes(context -> readBook(context.getSource(), IntegerArgumentType.getInteger(context, "slot") - 1)))),
                         SESSIONS::get, RoundRuntime::manualBook)));
+    }
+
+    /**
+     * Moves competition data this start cannot use aside (see {@link dev.rushorrot.storage.UnusableCompetitionData});
+     * {@code anyCause} is the pass after the checkpoint restore, which also takes a database that cannot be read. True
+     * when something moved. A move that fails is logged and the start goes on: the round session then reports it.
+     */
+    private static boolean discardUnusable(MinecraftServer server, boolean anyCause) {
+        var root = server.getWorldPath(LevelResource.ROOT);
+        var clock = java.time.Clock.systemDefaultZone();
+        try {
+            var discarded = anyCause
+                    ? dev.rushorrot.storage.UnusableCompetitionData.discardIfUnreadable(root, clock,
+                            failure -> LOGGER.error("比赛数据库无法读取，将备份后重新开始比赛", failure))
+                    : dev.rushorrot.storage.UnusableCompetitionData.discardIfIncompatible(root, clock);
+            discarded.ifPresent(moved -> {
+                LOGGER.warn("{}", moved.logLine());
+                DISCARD_NOTES.put(server, moved.notice());
+            });
+            return discarded.isPresent();
+        } catch (Exception failure) {
+            LOGGER.error("丢弃无法使用的比赛数据失败：{}", failure.getMessage(), failure);
+            return false;
+        }
     }
 
     private static int status(CommandSourceStack source) {

@@ -103,7 +103,8 @@ public final class RoundSnapshotCodec {
         try {
             var in = new DataInputStream(new ByteArrayInputStream(bytes));
             if (in.readInt() != MAGIC) throw new IOException("Unsupported snapshot format");
-            if (in.readInt() != SCHEMA) throw new IOException("Unsupported snapshot schema");
+            int schema = in.readInt();
+            if (schema != SCHEMA) throw new UnsupportedSnapshotSchemaException(schema, SCHEMA);
             UUID id = readUuid(in);
             long sequence = in.readLong(), seed = in.readLong(), version = in.readLong();
             RulesConfig rules = base.withDifficulty(Difficulty.valueOf(readText(in, 64)));
@@ -136,6 +137,8 @@ public final class RoundSnapshotCodec {
             if (remaining < 0) throw new IOException("Invalid remaining phase time");
             return new RoundSnapshot(id, sequence, seed, version, rules, phase, pause, challenge, remaining,
                     players, clean, uncertain, result, new RoundCommons(looseTotems, witchTotemStock, endPortals), adminPaused, joinOrder);
+        } catch (UnsupportedSnapshotSchemaException otherVersion) {
+            throw otherVersion;
         } catch (IOException | IllegalArgumentException invalid) {
             throw new IllegalArgumentException("Invalid round snapshot", invalid);
         }

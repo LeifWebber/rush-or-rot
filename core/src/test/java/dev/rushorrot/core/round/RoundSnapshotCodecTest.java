@@ -45,8 +45,10 @@ class RoundSnapshotCodecTest {
         for (int schema : new int[] {RoundSnapshotCodec.SCHEMA - 1, RoundSnapshotCodec.SCHEMA + 1}) {
             byte[] other = bytes.clone();
             ByteBuffer.wrap(other).putInt(4, schema);
-            var error = assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(other), String.valueOf(schema));
-            assertEquals("Unsupported snapshot schema", error.getCause().getMessage());
+            // Told apart from damage: a start-up moves an old save aside instead of stopping on it.
+            var error = assertThrows(UnsupportedSnapshotSchemaException.class, () -> RoundSnapshotCodec.decode(other), String.valueOf(schema));
+            assertEquals(schema, error.stored());
+            assertEquals(RoundSnapshotCodec.SCHEMA, error.supported());
         }
     }
 
