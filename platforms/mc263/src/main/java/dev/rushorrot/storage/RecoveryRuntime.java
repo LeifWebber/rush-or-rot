@@ -299,9 +299,10 @@ public final class RecoveryRuntime implements AutoCloseable {
                 if (found.candidates().isEmpty()) {
                     stage = Stage.IDLE;
                     String reason = found.failures().isEmpty() ? "" : found.failures().getFirst();
-                    failure(requester, "无法自动恢复：没有通过核验的本轮保存点。" + (reason.isEmpty() ? "" : " 原因：" + reason)
+                    failure(requester, "没有找到可以恢复的本轮存档。",
+                            "无法自动恢复：没有通过核验的本轮保存点。" + (reason.isEmpty() ? "" : " 原因：" + reason)
                             + "。可修复存储后重试，或执行 /ror admin close-recovery 放弃故障轮并开始新轮。");
-                    report(new Progress.Unavailable("没有通过核验的本轮保存点" + (reason.isEmpty() ? "。" : "：" + reason)));
+                    report(new Progress.Unavailable("这一轮没有找到完好、能用的存档。"));
                 } else {
                     candidate = found.candidates().getFirst();
                     ticket = UUID.randomUUID(); expires = System.nanoTime() + TimeUnit.MINUTES.toNanos(2); stage = Stage.OFFER;
@@ -360,8 +361,8 @@ public final class RecoveryRuntime implements AutoCloseable {
             if (stage == Stage.SEARCH) {
                 stage = Stage.IDLE;
                 while (error.getCause() instanceof Exception cause) error = cause;
-                failure(requester, "无法自动恢复：保存点检查失败：" + error.getMessage());
-                report(new Progress.Unavailable("保存点检查失败：" + error.getMessage()));
+                failure(requester, "检查存档时出错，没能恢复。", "无法自动恢复：保存点检查失败：" + error.getMessage(), error);
+                report(new Progress.Unavailable("检查存档时出错。"));
             } else failed(error, stage == Stage.APPLY || stage == Stage.VERIFY);
         }
         return busy(server);
@@ -371,8 +372,8 @@ public final class RecoveryRuntime implements AutoCloseable {
         while (error.getCause() != null) error = error.getCause();
         session.onlineRecoveryFailed(error);
         stage = Stage.IDLE; ticket = null;
-        failure(requester, "本次无法自动恢复：" + error.getMessage());
-        report(new Progress.Failed(String.valueOf(error.getMessage()), tryOlder));
+        failure(requester, "这次没能恢复到存档。", "本次无法自动恢复：" + error.getMessage(), error);
+        report(new Progress.Failed("恢复存档时出错。", tryOlder));
         if (tryOlder) {
             rejected.add(candidate.id());
             say(requester, "正在自动尝试其他较早保存点；如果可用，会再次展示回退时间供确认。");
@@ -412,6 +413,15 @@ public final class RecoveryRuntime implements AutoCloseable {
     private static void say(CommandSourceStack source, String message) { source.sendSuccess(() -> Component.literal(message), false); }
     private static int failure(CommandSourceStack source, String message) {
         source.sendFailure(Component.literal(dev.rushorrot.core.book.SafeBookText.literal(message, 2048))); return 0;
+    }
+
+    /**
+     * A recovery that did not work, told to whoever asked: a player (from the panel or by command) reads {@code plain};
+     * the console, which is where the files can be repaired, reads {@code technical}. The log always has both.
+     */
+    private static void failure(CommandSourceStack source, String plain, String technical, Throwable... error) {
+        if (error.length > 0) LOGGER.warn("{}", technical, error[0]); else LOGGER.warn("{}", technical);
+        if (source != null) failure(source, source.getPlayer() == null ? technical : plain);
     }
 
     @Override public void close() throws Exception {

@@ -118,7 +118,10 @@ public final class RoundSession implements AutoCloseable {
     private final String modVersion;
     private State state = State.OPENING;
     private RoundEngine engine;
+    /** The failure or startup note in full, for the log and the diagnostic status: exception text and commands included. */
     private String problem = "";
+    /** Why the session last failed, in a sentence for people in game; meaningful only while {@link State#FAILED}. */
+    private String failureSummary = "";
     private boolean stopping;
     private boolean unsupportedPhase;
     private boolean adaptersReady;
@@ -308,6 +311,8 @@ public final class RoundSession implements AutoCloseable {
 
     public State state() { return state; }
     public String problem() { return problem; }
+    /** Why the session failed, for people in game: no exception text, commands or file names. Read it only while FAILED. */
+    public String failureSummary() { return failureSummary; }
     public Optional<RoundSnapshot> snapshot() {
         return engine == null ? Optional.empty() : Optional.of(engine.committed());
     }
@@ -512,7 +517,7 @@ public final class RoundSession implements AutoCloseable {
     public String startupRecoveryMessage() {
         if (!startupRecoveryMessage.isEmpty()) return startupRecoveryMessage;
         return engine != null && engine.committed().phase() == RoundPhase.RECOVERY_REQUIRED
-                ? "服务器异常退出，当前没有可用于自动续局的完整保存点；已保留对局和档案，请等待管理员处理。" : "";
+                ? "服务器意外关闭，这一轮没有可以接着打的存档；对局和玩家档案都已保留。" : "";
     }
 
     public void adapterFailure(String reason, Throwable error) { fail(reason, error); }
@@ -1796,6 +1801,7 @@ public final class RoundSession implements AutoCloseable {
         Throwable cause = error;
         while (cause instanceof CompletionException && cause.getCause() != null) cause = cause.getCause();
         problem = prefix + "：" + (cause == null ? "未知错误" : cause.getMessage()) + "。" + StorageFailure.advice(error);
+        failureSummary = StorageFailure.plain(error);
         state = State.FAILED;
         diagnostics.accept(problem, cause);
         // Critical events stay queued as they were; a player's request will not be proposed in this session.

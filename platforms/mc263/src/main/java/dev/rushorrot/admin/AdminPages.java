@@ -56,6 +56,7 @@ public final class AdminPages {
     /**
      * What the main page shows.
      *
+     * @param round       the committed round; null only beside a fault, when this start could not load one
      * @param view        the round as the engine sees it now (timers advanced), {@code round} when unknown
      * @param fault       what needs an operator, if anything
      * @param note        a note on how this round came to be (a resume from a checkpoint), empty when none
@@ -73,7 +74,7 @@ public final class AdminPages {
     public static MultiActionDialog main(Main state) {
         var round = state.round();
         var lines = new ArrayList<String>();
-        lines.add("第 " + round.sequence() + " 轮 · " + phase(round.phase()));
+        if (round != null) lines.add("第 " + round.sequence() + " 轮 · " + phase(round.phase()));
         if (state.fault().isPresent()) return faultMain(state, lines);
         var view = state.view();
         if (timed(round.phase())) lines.add("阶段剩余 " + Notices.secondsCeil(view.remainingPhaseNanos()) + " 秒");
@@ -112,7 +113,8 @@ public final class AdminPages {
         }
         if (fault.recheckable()) buttons.add(button("重新核验存储", "recheck"));
         if (fault.retryableWorld()) buttons.add(button("重试世界准备", "retry-world"));
-        if (fault.kind().needsOperator()) buttons.add(button("管理审计…", "audit/current/1"));
+        // The audit is the current round's; with none loaded there is nothing to show.
+        if (fault.kind().needsOperator() && state.round() != null) buttons.add(button("管理审计…", "audit/current/1"));
         buttons.add(button("刷新", "main"));
         boolean reasons = fault.recheckable() || fault.retryableWorld();
         return dialog("怪猎速通管理面板 · 需要处理", lines, reasons ? List.of(reasonInput()) : List.of(), buttons);

@@ -85,7 +85,7 @@ class FullCheckpointTest {
         byte[] original = Files.readAllBytes(database);
         var result = checkpoints.restore();
         assertFalse(result.restored());
-        assertTrue(result.message().contains("损坏"), result.message());
+        assertTrue(result.message().contains("存档文件已损坏"), result.message());
         assertEquals("live-world", Files.readString(world()));
         assertArrayEquals(original, Files.readAllBytes(database));
         assertFalse(Files.exists(root.resolve("rush_or_rot/full-checkpoints/restoring")));
@@ -170,7 +170,7 @@ class FullCheckpointTest {
         UUID next = UUID.randomUUID();
         try (var store = new SqliteRoundStore(database, "test")) { commit(store, snapshot(next, 0, false, null), -1); }
         var result = checkpoints.restore();
-        assertFalse(result.restored()); assertTrue(result.message().contains("跨轮"), result.message());
+        assertFalse(result.restored()); assertTrue(result.message().contains("不是这一轮的"), result.message());
         assertEquals(next, SqliteRoundStore.inspectLatest(database).orElseThrow().roundId());
     }
 
@@ -247,15 +247,15 @@ class FullCheckpointTest {
                 900, 0, Map.of(player, excluded), false, false, null);
         try (var store = new SqliteRoundStore(database, "test")) { commit(store, latest, 0); }
         var result = checkpoints.restore();
-        assertFalse(result.restored()); assertTrue(result.message().contains("资格取消"), result.message());
+        assertFalse(result.restored()); assertTrue(result.message().contains("被取消资格"), result.message());
         assertEquals(ParticipantRole.DISQUALIFIED, SqliteRoundStore.inspectLatest(database).orElseThrow().participants().get(player).role());
     }
 
     @Test void noCheckpointAndMissingDatabaseExplainWhyRecoveryIsBlocked() throws Exception {
         checkpoints.begin();
-        assertTrue(checkpoints.restore().message().contains("尚未形成"));
+        assertTrue(checkpoints.restore().message().contains("还没来得及存档"));
         save(); Files.delete(database);
-        assertTrue(checkpoints.restore().message().contains("数据库缺失"));
+        assertTrue(checkpoints.restore().message().contains("比赛数据不见了"));
     }
 
     private Path save() throws Exception {

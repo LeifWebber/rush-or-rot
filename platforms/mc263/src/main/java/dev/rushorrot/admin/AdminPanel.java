@@ -49,9 +49,14 @@ public final class AdminPanel {
         commands = adminCommands; sessions = roundSessions;
     }
 
-    /** Opens the main panel for an operator of level 3 or more; false when the panel cannot serve this player. */
+    /**
+     * Opens the main panel for an operator of level 3 or more; false when the panel cannot serve this player. Without a
+     * loaded round it still opens on the fault that explains why, never falling back to the diagnostic status.
+     */
     public static boolean open(ServerPlayer player) {
-        if (!admin(player) || session(player) == null || session(player).snapshot().isEmpty()) return false;
+        if (!admin(player) || session(player) == null || commands == null) return false;
+        var server = player.level().getServer();
+        if (session(player).snapshot().isEmpty() && commands.fault(server).isEmpty()) return false;
         main(player);
         return true;
     }
@@ -66,11 +71,13 @@ public final class AdminPanel {
     private static void main(ServerPlayer player) {
         var session = session(player);
         var round = session == null ? null : session.snapshot().orElse(null);
-        if (round == null || commands == null) { clear(player); return; }
+        if (session == null || commands == null) { clear(player); return; }
         var server = player.level().getServer();
+        var fault = commands.fault(server);
+        if (round == null && fault.isEmpty()) { clear(player); return; }
         var recovery = RecoveryRuntime.offer(server).isPresent() ? AdminPages.Recovery.OFFERED
                 : RecoveryRuntime.searching(server) ? AdminPages.Recovery.SEARCHING : AdminPages.Recovery.NONE;
-        send(player, AdminPages.main(new AdminPages.Main(round, session.view().orElse(round), commands.fault(server),
+        send(player, AdminPages.main(new AdminPages.Main(round, session.view().orElse(round), fault,
                 session.startupRecoveryMessage(), recovery, owner(player))));
     }
 

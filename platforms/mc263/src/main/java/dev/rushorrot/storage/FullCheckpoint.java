@@ -28,6 +28,19 @@ import java.util.concurrent.TimeUnit;
 
 /** Immutable full save points. Restore runs before formal worlds, profiles or SQLite are opened. */
 public final class FullCheckpoint {
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("ror-full-checkpoint");
+    private static final java.time.format.DateTimeFormatter SAVED_AT =
+            java.time.format.DateTimeFormatter.ofPattern("M 月 d 日 HH:mm").withZone(java.time.ZoneId.systemDefault());
+
+    /**
+     * What the start-up restore did. {@code message} reaches the operator panel and the status as it is, so it is told in
+     * the panel's own words ("存档"), never with an exception; why a restore failed goes to the log instead.
+     */
+    /** A checkpoint's files are not what it saved: the one failure the operators are told by name. */
+    static final class DamagedCheckpointException extends IOException {
+        DamagedCheckpointException(String message) { super(message); }
+    }
+
     public record Recovery(boolean restored, String message) {
         public static Recovery none() { return new Recovery(false, ""); }
     }
@@ -219,32 +232,34 @@ public final class FullCheckpoint {
                 Path database = root.resolve(RoundStoragePaths.DATABASE);
                 if (!Files.exists(database, LinkOption.NOFOLLOW_LINKS)) {
                     return Files.exists(directory.resolve("latest"))
-                            ? new Recovery(false, "比赛数据库缺失，已保留保存点并关闭参赛入口") : Recovery.none();
+                            ? new Recovery(false, "这一轮的比赛数据不见了，没法从存档接着打；存档已保留。") : Recovery.none();
                 }
                 current = SqliteRoundStore.inspectLatest(database).orElse(null);
                 if (current == null || current.cleanShutdown()) return Recovery.none();
                 if (current.phase() != RoundPhase.RUNNING || current.result() != null) {
-                    return new Recovery(false, "异常退出时对局不处于可续玩的进行中阶段，已保留原状态等待管理员处理");
+                    return new Recovery(false, "服务器意外关闭时这一轮不在挑战中，没法从存档接着打。");
                 }
-                if (!Files.exists(directory.resolve("latest"))) return new Recovery(false, "崩溃前尚未形成完整保存点，无法自动续局");
+                if (!Files.exists(directory.resolve("latest"))) return new Recovery(false, "服务器意外关闭前，这一轮还没来得及存档，没法自动接着打。");
             }
             UUID id = readPointer(interrupted ? transaction : directory.resolve("latest"));
             Image image = verify(id);
             if (current != null && (!current.roundId().equals(image.round().roundId())
                     || current.sequence() != image.round().sequence() || current.version() < image.round().version()
                     || !current.rules().equals(image.round().rules()))) {
-                return new Recovery(false, "完整保存点不属于当前对局或规则已改变，禁止跨轮回退");
+                return new Recovery(false, "找到的存档不是这一轮的，或者规则已经变了，没有使用。");
             }
             if (current != null && current.participants().values().stream().anyMatch(player -> retainIdentity(player.role())
                     && (image.round().participants().get(player.id()) == null
                         || image.round().participants().get(player.id()).role() != player.role()))) {
-                return new Recovery(false, "完整保存点早于玩家身份转换、退出或资格取消决策，已保留最新身份并等待处理");
+                return new Recovery(false, "找到的存档比玩家最近一次变身、退出或被取消资格还早，没有使用，玩家保持现在的身份。");
             }
             apply(image);
-            return new Recovery(true, "已从完整保存点恢复本轮（" + java.time.Instant.ofEpochMilli(image.savedAt())
-                    + "）；停服期间不计时，成绩标记待核验");
+            return new Recovery(true, "已从 " + SAVED_AT.format(java.time.Instant.ofEpochMilli(image.savedAt()))
+                    + " 的存档接着打这一轮；停服期间不计时，本轮成绩需要管理员复核。");
         } catch (Exception error) {
-            return new Recovery(false, "完整保存点恢复失败，留在大厅等待处理：" + error.getMessage());
+            LOGGER.error("启动时从完整保存点恢复失败", error);
+            return new Recovery(false, error instanceof DamagedCheckpointException
+                    ? "存档文件已损坏，没法用它恢复这一轮，所有人留在营地。" : "从存档恢复这一轮失败，所有人留在营地。");
         }
     }
 
@@ -352,7 +367,7 @@ public final class FullCheckpoint {
             checked(source, false);
             requireRegular(source);
             if (Files.size(source) != Long.parseLong(manifest.getProperty(key + ".size"))
-                    || !digest(source).equals(manifest.getProperty(key + ".sha256"))) throw new IOException("保存点文件损坏或缺失：" + name);
+                    || !digest(source).equals(manifest.getProperty(key + ".sha256"))) throw new DamagedCheckpointException("保存点文件损坏或缺失：" + name);
         }
         Path data = saved.resolve("data");
         checked(data, true);
@@ -484,7 +499,7 @@ public final class FullCheckpoint {
     private static UUID readPointer(Path pointer) throws IOException {
         checked(pointer, false);
         requireRegular(pointer);
-        if (Files.size(pointer) > 64) throw new IOException("保存点指针损坏");
+        if (Files.size(pointer) > 64) throw new DamagedCheckpointException("保存点指针损坏");
         return canonicalUuid(Files.readString(pointer).strip());
     }
     private static void requireRegular(Path file) throws IOException {

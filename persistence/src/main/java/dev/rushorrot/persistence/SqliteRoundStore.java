@@ -138,7 +138,14 @@ public final class SqliteRoundStore implements AutoCloseable {
         // A read-only store settles nothing, so the version it would record is never written.
         try (var store = new SqliteRoundStore(database, DEFAULT_BUSY_TIMEOUT_MILLIS, true, "inspection")) {
             store.checkIntegrity();
-            return store.latest().map(data -> RoundSnapshotCodec.decode(data.payload()));
+            var latest = store.latest();
+            if (latest.isEmpty()) return Optional.empty();
+            var snapshot = RoundSnapshotCodec.decode(latest.get().payload());
+            // The same test a round session makes when it opens the store: what passes here, it opens.
+            if (!snapshot.roundId().equals(latest.get().roundId()) || snapshot.version() != latest.get().version()) {
+                throw new SQLException("Latest round snapshot does not match its labels");
+            }
+            return Optional.of(snapshot);
         }
     }
 
