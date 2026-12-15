@@ -560,6 +560,17 @@ public final class AdminCommandGameTest {
                 "A level-3 operator can recheck storage but not decide the round: " + adminFrozen);
         test.assertTrue(labels(dev.rushorrot.admin.AdminPages.main(new dev.rushorrot.admin.AdminPages.Main(waiting, waiting, faults.get(2), "",
                 dev.rushorrot.admin.AdminPages.Recovery.NONE, false))).contains("重试世界准备"), "A world failure offers a retry");
+        // A start that could not open the competition data has no round, yet the panel still opens and says so plainly.
+        var unavailable = dev.rushorrot.admin.AdminFaults.of(dev.rushorrot.round.RoundSession.State.FAILED, "服务器没有权限写入比赛数据。",
+                null, "", Optional.empty(), false);
+        test.assertTrue(unavailable.map(f -> f.kind() == dev.rushorrot.admin.AdminFaults.Kind.UNAVAILABLE).orElse(false),
+                "A failure before any round loaded is its own fault: " + unavailable);
+        var unavailablePage = dev.rushorrot.admin.AdminPages.main(new dev.rushorrot.admin.AdminPages.Main(null, null, unavailable, "",
+                dev.rushorrot.admin.AdminPages.Recovery.NONE, true));
+        dialogs.add(unavailablePage);
+        test.assertTrue(labels(unavailablePage).equals(java.util.List.of("刷新")) && text(unavailablePage).contains("重启服务器")
+                && !text(unavailablePage).contains("recheck") && !text(unavailablePage).contains(" 轮 · "),
+                "No round, so nothing to recover, recheck or audit; a restart is the answer: " + labels(unavailablePage) + " " + text(unavailablePage));
         long now = System.currentTimeMillis();
         dialogs.add(dev.rushorrot.admin.AdminPages.recoverSearching());
         dialogs.add(dev.rushorrot.admin.AdminPages.recoverOffer(now - 400_000, 1, UUID.randomUUID().toString(), now));

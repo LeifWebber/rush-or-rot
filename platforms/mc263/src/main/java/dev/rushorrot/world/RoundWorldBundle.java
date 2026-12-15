@@ -55,6 +55,7 @@ import xyz.nucleoid.fantasy.mixin.MinecraftServerAccess;
  * No getChunk/getChunkFuture, worker-thread world edits, deletion, or development world reuse.
  */
 public final class RoundWorldBundle implements AutoCloseable {
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("ror-round-worlds");
     public static void verifyCheckpoint(Path root, RoundSnapshot round) throws java.io.IOException {
         var manifest = RoundWorldManifest.read(root, RoundWorldPaths.manifest(root, round.roundId()));
         manifest.requireSnapshot(round);
@@ -540,6 +541,7 @@ public final class RoundWorldBundle implements AutoCloseable {
             Throwable cause = error;
             while (cause.getCause() != null) cause = cause.getCause();
             failure = "CLOSING: " + cause.getMessage();
+            LOGGER.error("本轮世界关闭失败：{}", failure, error);
             state = State.CLOSE_FAILED;
             closeCompletion.completeExceptionally(error);
         }
@@ -637,6 +639,8 @@ public final class RoundWorldBundle implements AutoCloseable {
         while ((cause instanceof java.util.concurrent.CompletionException
                 || cause instanceof java.util.concurrent.ExecutionException) && cause.getCause() != null) cause = cause.getCause();
         failure = state + ": " + cause.getMessage() + "。" + StorageFailure.advice(error);
+        // The panel only says the worlds are not ready; the cause is for whoever reads the log.
+        LOGGER.error("本轮世界准备失败：{}", failure, error);
         state = State.FAILED;
         releaseTickets(null);
     }

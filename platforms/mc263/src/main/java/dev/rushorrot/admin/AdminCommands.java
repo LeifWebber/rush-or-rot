@@ -228,14 +228,40 @@ public final class AdminCommands {
 
     // ---- Round flow ----------------------------------------------------------------------------------------------
 
+    /**
+     * A player reads the competition's state in plain words; the console, where the files and the log are, reads the
+     * diagnostic status with its ids, versions and raw causes.
+     */
     private int inspect(CommandSourceStack source, boolean rules) {
         var session = session(source);
         if (session == null) return 0;
-        say(source, session.status());
+        boolean console = source.getPlayer() == null;
+        say(source, console ? session.status() : plainStatus(source.getServer()));
         if (rules) {
             session.snapshot().ifPresent(r -> say(source, "当轮规则（难度随本轮保存，其余数值由当前模组版本决定）：\n" + r.rules().displayText()));
-        } else worldFailure.apply(source.getServer()).ifPresent(f -> say(source, "世界准备故障：" + safe(f)));
+        } else if (console) worldFailure.apply(source.getServer()).ifPresent(f -> say(source, "世界准备故障：" + safe(f)));
         return 1;
+    }
+
+    /**
+     * The competition's state in a line anyone in game understands: the round, its stage and time, or what is wrong in
+     * the operator panel's own words. Never ids, versions, internal names or exception text.
+     */
+    public String plainStatus(MinecraftServer server) {
+        var session = sessions.apply(server);
+        if (session == null) return "这台服务器没有开启比赛。";
+        var fault = fault(server);
+        if (fault.isPresent()) return fault.get().headline();
+        return switch (session.state()) {
+            case OPENING -> "比赛正在准备，请稍候。";
+            case CLOSED -> "比赛已经停止。";
+            // FAILED and RECHECKING are always faults, answered above.
+            case OPEN, FAILED, RECHECKING -> session.view().map(round -> {
+                boolean live = round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE;
+                return "第 " + round.sequence() + " 轮 · " + AdminPages.phase(round.phase())
+                        + (live ? " · 用时 " + Notices.clock(round.challengeMillis()) + (round.adminPaused() ? "（已暂停）" : "") : "");
+            }).orElse("比赛正在准备，请稍候。");
+        };
     }
 
     public int current(CommandSourceStack source, AdminAction action, String reason) {

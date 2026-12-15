@@ -664,8 +664,11 @@ public final class RoundRuntime {
         }
     }
 
+    /** {@code /ror}: a player reads the state in plain words, the console the diagnostic {@link #status(MinecraftServer)}. */
     private static int status(CommandSourceStack source) {
-        source.sendSuccess(() -> Component.literal(status(source.getServer())), false);
+        var server = source.getServer();
+        String text = source.getPlayer() == null ? status(server) : ADMIN.plainStatus(server);
+        source.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }
 
@@ -675,6 +678,7 @@ public final class RoundRuntime {
         return session == null ? "" : session.startupRecoveryMessage();
     }
 
+    /** The diagnostic status, for the console, logs and tests: ids, versions and raw causes included. */
     public static String status(MinecraftServer server) {
         var session = SESSIONS.get(server);
         var worlds = WORLDS.get(server);
