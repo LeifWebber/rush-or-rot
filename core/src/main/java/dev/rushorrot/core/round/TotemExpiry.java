@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * When a registered loose totem nobody takes returns to the wandering trader (issue #110), every source alike.
+ * When a registered loose totem nobody takes returns to the witch (issue #110), every source alike.
  * All times are challenge time, which stands still during a rescue, a pause or while no human is online; that is
  * accepted. With {@code age} the challenge time since the drop:
  * <ul>
@@ -17,7 +17,7 @@ import java.util.Objects;
  * </ul>
  */
 public final class TotemExpiry {
-    /** Challenge milliseconds a loose totem lies before it may return to the wandering trader. */
+    /** Challenge milliseconds a loose totem lies before it may return to the witch. */
     public static final String EXPIRE_KEY = "totem.expireMillis";
     /** Blocks around a loose totem within which the platform counts a player as near it; core never reads it. */
     public static final String RADIUS_KEY = "totem.attendDistance";
@@ -57,7 +57,7 @@ public final class TotemExpiry {
         KEEP,
         /** Expired, and someone is near: it stays, remembering this challenge time. */
         ATTENDED,
-        /** Expired and left alone, or past the extension's cap: it returns to the wandering trader. */
+        /** Expired and left alone, or past the extension's cap: it returns to the witch. */
         RETURN
     }
 

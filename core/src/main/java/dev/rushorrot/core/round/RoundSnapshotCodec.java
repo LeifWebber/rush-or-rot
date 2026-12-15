@@ -34,7 +34,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 39;
+    static final int SCHEMA = 41;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -71,7 +71,7 @@ public final class RoundSnapshotCodec {
             // The round's own state; what names participants follows them.
             writeResult(out, snapshot.result());
             out.writeBoolean(snapshot.adminPaused());
-            out.writeInt(snapshot.commons().traderTotemStock());
+            out.writeInt(snapshot.commons().witchTotemStock());
             writeLooseTotems(out, snapshot.commons().looseTotems());
             // The order participants entered play, which the locator bar's colours follow.
             out.writeInt(snapshot.joinOrder().size());
@@ -120,8 +120,8 @@ public final class RoundSnapshotCodec {
             }
             RoundResult result = readResult(in);
             boolean adminPaused = in.readBoolean();
-            int traderTotemStock = in.readInt();
-            if (traderTotemStock < 0) throw new IOException("Invalid trader totem stock");
+            int witchTotemStock = in.readInt();
+            if (witchTotemStock < 0) throw new IOException("Invalid witch totem stock");
             var looseTotems = readLooseTotems(in);
             int entered = in.readInt();
             if (entered < 0 || entered > players.size()) throw new IOException("Invalid join order count");
@@ -135,7 +135,7 @@ public final class RoundSnapshotCodec {
             if (in.available() != 0) throw new IOException("Trailing snapshot data");
             if (remaining < 0) throw new IOException("Invalid remaining phase time");
             return new RoundSnapshot(id, sequence, seed, version, rules, phase, pause, challenge, remaining,
-                    players, clean, uncertain, result, new RoundCommons(looseTotems, traderTotemStock, endPortals), adminPaused, joinOrder);
+                    players, clean, uncertain, result, new RoundCommons(looseTotems, witchTotemStock, endPortals), adminPaused, joinOrder);
         } catch (IOException | IllegalArgumentException invalid) {
             throw new IllegalArgumentException("Invalid round snapshot", invalid);
         }
@@ -158,12 +158,12 @@ public final class RoundSnapshotCodec {
         out.writeLong(p.lifeHumanNanos());
         if (present(out, !p.threat().equals(HumanThreat.NONE))) writeThreat(out, p.threat());
         if (present(out, !p.huntLocks().isEmpty())) writeHuntLocks(out, p.huntLocks());
-        if (present(out, !p.witch().equals(WitchRecord.NONE))) writeWitch(out, p.witch());
+        if (present(out, !p.merchant().equals(MerchantRecord.NONE))) writeMerchant(out, p.merchant());
         if (present(out, !p.sortie().equals(Sortie.NONE))) writeSortie(out, p.sortie());
         out.writeBoolean(p.shelterWaived());
         if (present(out, p.skin() != null)) writeSkin(out, p.skin());
         if (present(out, !p.monsterKills().equals(MonsterKills.NONE))) writeMonsterKills(out, p.monsterKills());
-        if (present(out, p.stronghold() != null)) writeStronghold(out, p.stronghold());
+        if (present(out, !p.deeds().equals(Deeds.NONE))) writeDeeds(out, p.deeds());
     }
 
     /** Field for field the counterpart of {@link #writeParticipant}; a part flagged present must not be its default. */
@@ -179,22 +179,24 @@ public final class RoundSnapshotCodec {
         long lifeHumanNanos = in.readLong();
         HumanThreat threat = in.readBoolean() ? notDefault(readThreat(in), HumanThreat.NONE, "threat") : HumanThreat.NONE;
         Map<UUID, Long> huntLocks = in.readBoolean() ? readHuntLocks(in) : Map.of();
-        WitchRecord witch = in.readBoolean() ? notDefault(readWitch(in), WitchRecord.NONE, "witch record") : WitchRecord.NONE;
+        MerchantRecord merchant = in.readBoolean() ? notDefault(readMerchant(in), MerchantRecord.NONE, "merchant record") : MerchantRecord.NONE;
         Sortie sortie = in.readBoolean() ? notDefault(readSortie(in), Sortie.NONE, "sortie") : Sortie.NONE;
         boolean shelterWaived = in.readBoolean();
         PlayerSkin skin = in.readBoolean() ? readSkin(in) : null;
         MonsterKills kills = in.readBoolean() ? notDefault(readMonsterKills(in), MonsterKills.NONE, "monster kill tally") : MonsterKills.NONE;
-        StrongholdPlace stronghold = in.readBoolean() ? readStronghold(in) : null;
+        Deeds deeds = in.readBoolean() ? notDefault(readDeeds(in), Deeds.NONE, "deeds") : Deeds.NONE;
         // Not stored, so left at their defaults: a decoded participant is never entering and holds no trophies.
         var p = Participant.of(id, name, d -> {
             d.role = role; d.online = online; d.ready = ready; d.humanNanos = humanNanos; d.joinedAtChallengeNanos = joinedAt;
             d.lifeSequence = lifeSequence; d.revivalCharges = revivalCharges; d.monsterRole = monsterRole;
             d.monsterCooldownNanos = monsterCooldown; d.monsterDeploymentSequence = deploymentSequence; d.wallet = wallet;
-            d.lifeHumanNanos = lifeHumanNanos; d.threat = threat; d.huntLocks = huntLocks; d.witch = witch;
-            d.sortie = sortie; d.shelterWaived = shelterWaived; d.skin = skin; d.monsterKills = kills; d.stronghold = stronghold;
+            d.lifeHumanNanos = lifeHumanNanos; d.threat = threat; d.huntLocks = huntLocks; d.merchant = merchant;
+            d.sortie = sortie; d.shelterWaived = shelterWaived; d.skin = skin; d.monsterKills = kills; d.deeds = deeds;
         });
         // The participant drops a sortie its role and body cannot hold.
         if (!p.sortie().equals(sortie)) throw new IOException("Sortie the participant cannot hold");
+        // It also pays out a coin fund it finds beside a revival totem; no snapshot was written with both.
+        if (!p.wallet().equals(wallet)) throw new IOException("A coin fund waiting beside a revival totem");
         return p;
     }
 
@@ -248,17 +250,21 @@ public final class RoundSnapshotCodec {
         return locks;
     }
 
-    private static void writeWitch(DataOutputStream out, WitchRecord witch) throws IOException {
-        out.writeBoolean(witch.guideSeen()); out.writeInt(witch.supplyLife()); out.writeBoolean(witch.landed());
-        out.writeInt(witch.supply().size());
+    private static void writeMerchant(DataOutputStream out, MerchantRecord record) throws IOException {
+        out.writeBoolean(record.witchGuideSeen()); out.writeBoolean(record.witchTotemTalk());
+        out.writeBoolean(record.traderGuideSeen()); out.writeInt(record.totemSpend());
+        out.writeInt(record.supplyLife()); out.writeBoolean(record.landed());
+        out.writeInt(record.supply().size());
         for (var offer : ShopOffer.values()) {
-            Integer count = witch.supply().get(offer);
+            Integer count = record.supply().get(offer);
             if (count != null) { writeText(out, offer.id()); out.writeInt(count); }
         }
     }
 
-    private static WitchRecord readWitch(DataInputStream in) throws IOException {
-        boolean seen = in.readBoolean(); int life = in.readInt(); boolean landed = in.readBoolean();
+    private static MerchantRecord readMerchant(DataInputStream in) throws IOException {
+        boolean witchGuide = in.readBoolean(); boolean witchTotem = in.readBoolean(); boolean traderGuide = in.readBoolean();
+        int totemSpend = in.readInt();
+        int life = in.readInt(); boolean landed = in.readBoolean();
         int count = in.readInt();
         if (count < 0 || count > ShopOffer.values().length) throw new IOException("Invalid revival supply count");
         var supply = new EnumMap<ShopOffer, Integer>(ShopOffer.class);
@@ -266,8 +272,8 @@ public final class RoundSnapshotCodec {
             String id = readText(in, 128); int value = in.readInt();
             if (supply.put(ShopOffer.fromId(id), value) != null) throw new IOException("Duplicate revival supply");
         }
-        try { return new WitchRecord(seen, life, supply, landed); }
-        catch (IllegalArgumentException invalid) { throw new IOException("Invalid witch record", invalid); }
+        try { return new MerchantRecord(witchGuide, witchTotem, traderGuide, totemSpend, life, supply, landed); }
+        catch (IllegalArgumentException invalid) { throw new IOException("Invalid merchant record", invalid); }
     }
 
     /**
@@ -317,13 +323,32 @@ public final class RoundSnapshotCodec {
         return new MonsterKills(in.readInt(), in.readLong());
     }
 
-    /** The stronghold found this round. */
-    private static void writeStronghold(DataOutputStream out, StrongholdPlace place) throws IOException {
+    /** The round's deeds (本轮事迹): every deed but the places by id, then the stronghold and the nether fortress reached. */
+    private static void writeDeeds(DataOutputStream out, Deeds deeds) throws IOException {
+        out.writeInt(deeds.done().size());
+        for (var deed : deeds.done()) writeText(out, deed.id());
+        if (present(out, deeds.stronghold() != null)) writePlace(out, deeds.stronghold());
+        if (present(out, deeds.fortress() != null)) writePlace(out, deeds.fortress());
+    }
+
+    private static Deeds readDeeds(DataInputStream in) throws IOException {
+        int count = in.readInt();
+        if (count < 0 || count > Deed.values().length) throw new IOException("Invalid deed count");
+        var done = java.util.EnumSet.noneOf(Deed.class);
+        for (int i = 0; i < count; i++) {
+            if (!done.add(Deed.fromId(readText(in, 64)))) throw new IOException("Duplicate deed");
+        }
+        StructurePlace stronghold = in.readBoolean() ? readPlace(in) : null;
+        StructurePlace fortress = in.readBoolean() ? readPlace(in) : null;
+        return new Deeds(done, stronghold, fortress);
+    }
+
+    private static void writePlace(DataOutputStream out, StructurePlace place) throws IOException {
         out.writeInt(place.x()); out.writeInt(place.y()); out.writeInt(place.z());
     }
 
-    private static StrongholdPlace readStronghold(DataInputStream in) throws IOException {
-        return new StrongholdPlace(in.readInt(), in.readInt(), in.readInt());
+    private static StructurePlace readPlace(DataInputStream in) throws IOException {
+        return new StructurePlace(in.readInt(), in.readInt(), in.readInt());
     }
 
     private static void writeResult(DataOutputStream out, RoundResult result) throws IOException {
@@ -527,6 +552,9 @@ public final class RoundSnapshotCodec {
         out.writeInt(wallet.emeralds());
         out.writeInt(wallet.parkedGear());
         writeCredits(out, wallet.sortieGather());
+        var dues = wallet.dues();
+        out.writeByte(dues.stars()); out.writeInt(dues.starterCoins()); out.writeInt(dues.starterEmeralds());
+        out.writeInt(dues.spent()); out.writeInt(dues.rebated());
     }
 
     private static void writeCredits(DataOutputStream out, java.util.Map<UUID, MonsterWallet.DamageCredit> credits) throws IOException {
@@ -608,8 +636,12 @@ public final class RoundSnapshotCodec {
         int emeralds = in.readInt();
         int parkedGear = in.readInt();
         var gathered = readCredits(in);
+        MonsterWallet.Dues dues;
+        try { dues = new MonsterWallet.Dues(in.readByte(), in.readInt(), in.readInt(), in.readInt(), in.readInt()); }
+        catch (IllegalArgumentException invalid) { throw new IOException("Invalid merchant dues", invalid); }
         return new MonsterWallet(coins, chosen, counts.get(0), counts.get(1), counts.get(2),
-                gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, emeralds, gathered, counts.get(3));
+                gear.get(0), gear.get(1), serial, damage, parked, parkedGear, ticket, investment, emeralds, gathered, counts.get(3),
+                dues);
     }
 
     /** A creeper ticket's stable stored code, independent of the enum's declaration order. */

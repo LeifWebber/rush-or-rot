@@ -147,19 +147,21 @@ class RoundSnapshotCodecTest {
         }
     }
 
-    @Test void emeraldsTheTradersStockAndPlacedTotemsRoundTrip() {
+    @Test void emeraldsTheWitchsStockAndPlacedTotemsRoundTrip() {
         var rules = RulesConfig.defaults();
         var wallet = MonsterWallet.EMPTY.credit(80).creditEmeralds(100).chooseRole().unlockCreeper(35)
                 .buy(rules, MonsterRole.CREEPER, ShopOffer.POISON, 8);
-        assertEquals(143, wallet.emeralds());
+        assertEquals(100, wallet.emeralds(), "Spending gives no emerald back by itself");
+        assertEquals(43, wallet.dues().spent());
         var totems = new java.util.LinkedHashMap<UUID, LooseTotem>();
         totems.put(new UUID(1, 0), byKiller(2, 800_000));
         totems.put(new UUID(2, 0), byKiller(1, 100).attendedAt(500_000));
         var current = withStock(withTotems(totems, wallet), 3);
         var decoded = RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(current));
         assertEquals(current, decoded);
-        assertEquals(3, decoded.traderTotemStock());
-        assertEquals(143, decoded.participants().get(VICTIM).wallet().emeralds());
+        assertEquals(3, decoded.witchTotemStock());
+        assertEquals(100, decoded.participants().get(VICTIM).wallet().emeralds());
+        assertEquals(43, decoded.participants().get(VICTIM).wallet().dues().spent());
     }
 
     private static RoundSnapshot withStock(RoundSnapshot base, int stock) {
@@ -195,17 +197,17 @@ class RoundSnapshotCodecTest {
         var guide = Participant.of(VICTIM, "Victim", d -> {
             d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
             d.lifeSequence = 2;
-        }).withWitch(WitchRecord.NONE.withGuideSeen());
+        }).withMerchant(MerchantRecord.NONE.with(MerchantRecord.Memo.WITCH_GUIDE));
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(VICTIM, guide), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         var decoded = RoundSnapshotCodec.decode(bytes);
         assertEquals(snapshot, decoded);
-        assertTrue(decoded.participants().get(VICTIM).witch().guideSeen(), "The seen guide alone is remembered");
+        assertTrue(decoded.participants().get(VICTIM).merchant().witchGuideSeen(), "The seen guide alone is remembered");
 
-        // The record is the seen flag, the supply life, the landed flag and an empty supply count, last in the
-        // participant: clearing the flag leaves a record flagged present that holds nothing.
-        int seenAt = bytes.length - roundTail(snapshot) - AFTER_WITCH - (1 + 4 + 1 + 4);
+        // The record is three talk flags, the totem spending, the supply life, the landed flag and an empty supply count,
+        // last in the participant: clearing the flag leaves a record flagged present that holds nothing.
+        int seenAt = bytes.length - roundTail(snapshot) - AFTER_WITCH - (1 + 1 + 1 + 4 + 4 + 1 + 4);
         assertEquals(1, bytes[seenAt]);
         byte[] corrupt = bytes.clone();
         corrupt[seenAt] = 0;
@@ -241,6 +243,7 @@ class RoundSnapshotCodecTest {
             copyText(in, out); // The parked body.
             copy(in, out, 1 + 8 + 4 + 4); // Ticket, investment, emeralds, parked gear.
             for (int n = copyInt(in, out); n > 0; n--) copy(in, out, 16 + 8 + 8 + 4); // Gathered hits.
+            copy(in, out, 1 + 4 + 4 + 4 + 4); // What the merchants owe.
             copy(in, out, 8); // The life's human time.
             for (int part = 0; part < OPTIONAL_PARTS; part++) {
                 assertEquals(0, in.get(in.position()), "The rewrite walks participants with no optional part");
@@ -249,6 +252,45 @@ class RoundSnapshotCodecTest {
         }
         copy(in, out, in.remaining());
         return out.toByteArray();
+    }
+
+    /** {@code wallet} with {@code dues}, every other field kept. */
+    static MonsterWallet withDues(MonsterWallet w, MonsterWallet.Dues dues) {
+        return new MonsterWallet(w.coins(), w.roleChosen(), w.bought(), w.order(), w.active(), w.gear(), w.activeGear(),
+                w.nextGearSerial(), w.sortieDamage(), w.parked(), w.parkedGear(), w.creeperTicket(), w.sortieInvestment(),
+                w.emeralds(), w.sortieGather(), w.stored(), dues);
+    }
+
+    @Test void merchantDuesRoundTripAndRejectCorruption() {
+        // Nothing spent, so the participant keeps no merchant record for the rewrite to step over.
+        var wallet = withDues(MonsterWallet.EMPTY.credit(3), new MonsterWallet.Dues(5, 80, 128, 0, 0));
+        var snapshot = withTotems(Map.of(), wallet);
+        byte[] bytes = RoundSnapshotCodec.encode(snapshot);
+        assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
+        assertArrayEquals(bytes, rewriteWallets(bytes, KEEP), "The rewrite walks the dues too");
+        // A rebate claimed beyond what the spending earns: the dues are the stars, then four ints.
+        var corrupt = bytes.clone();
+        int at = indexOf(corrupt, new byte[] {5, 0, 0, 0, 80, 0, 0, 0, (byte) 128, 0, 0, 0, 0, 0, 0, 0, 0});
+        ByteBuffer.wrap(corrupt).putInt(at + 13, 1);
+        var error = assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt));
+        assertInstanceOf(java.io.IOException.class, error.getCause());
+        // A coin fund still owed beside a revival totem: no participant is ever written so, and decoding must not pay
+        // it out unasked. The charges follow the role, two flags, two longs and the life.
+        var funded = bytes.clone();
+        int chargesAt = indexOf(funded, "MONSTER_LOBBY".getBytes(java.nio.charset.StandardCharsets.UTF_8)) + "MONSTER_LOBBY".length() + 2 + 16 + 4;
+        assertEquals(0, ByteBuffer.wrap(funded).getInt(chargesAt));
+        ByteBuffer.wrap(funded).putInt(chargesAt, 1);
+        var paid = assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(funded));
+        assertInstanceOf(java.io.IOException.class, paid.getCause());
+    }
+
+    private static int indexOf(byte[] bytes, byte[] part) {
+        outer:
+        for (int i = 0; i + part.length <= bytes.length; i++) {
+            for (int j = 0; j < part.length; j++) if (bytes[i + j] != part[j]) continue outer;
+            return i;
+        }
+        throw new AssertionError("Not found");
     }
 
     private static MonsterWallet.GearPiece piece(int serial, MonsterWallet.GearSlot slot, MonsterWallet.GearState state) {
@@ -439,16 +481,16 @@ class RoundSnapshotCodecTest {
     }
 
     @Test void witchRecordsRoundTripAndRejectCorruption() {
-        var record = WitchRecord.NONE.withGuideSeen().supplied(2, Map.of(ShopOffer.BONUS_CHEST, 1, ShopOffer.BREAD, 2)).withLanded();
+        var record = MerchantRecord.NONE.with(MerchantRecord.Memo.WITCH_GUIDE).supplied(2, Map.of(ShopOffer.BONUS_CHEST, 1, ShopOffer.BREAD, 2)).withLanded();
         var killer = Participant.of(KILLER, "Killer", d -> {
             d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
             d.lifeSequence = 2;
-        }).withWitch(record);
+        }).withMerchant(record);
         var snapshot = new RoundSnapshot(ROUND, 1, 1, 3, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.NONE,
                 900_000, 0, Map.of(KILLER, killer), false, false, null);
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         assertEquals(snapshot, RoundSnapshotCodec.decode(bytes));
-        assertEquals(record, RoundSnapshotCodec.decode(bytes).participants().get(KILLER).witch());
+        assertEquals(record, RoundSnapshotCodec.decode(bytes).participants().get(KILLER).merchant());
         // The record ends with the supply count and the supplies.
         int countAt = bytes.length - roundTail(snapshot) - AFTER_WITCH
                 - ((4 + "bonusChest".length() + 4) + (4 + "bread".length() + 4)) - 4;
@@ -458,6 +500,22 @@ class RoundSnapshotCodecTest {
             ByteBuffer.wrap(corrupt).putInt(countAt, count);
             assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(corrupt), String.valueOf(count));
         }
+        // More of one supply than any rules sell: the revival would hand each out as its own stacks.
+        int breadAt = indexOf(bytes, "bread".getBytes(java.nio.charset.StandardCharsets.UTF_8)) + "bread".length();
+        assertEquals(2, ByteBuffer.wrap(bytes).getInt(breadAt));
+        byte[] most = bytes.clone(), tooMany = bytes.clone();
+        ByteBuffer.wrap(most).putInt(breadAt, RulesConfig.MAX_OFFER_LIMIT);
+        assertEquals(RulesConfig.MAX_OFFER_LIMIT, RoundSnapshotCodec.decode(most).participants().get(KILLER).merchant().count(2, ShopOffer.BREAD));
+        ByteBuffer.wrap(tooMany).putInt(breadAt, RulesConfig.MAX_OFFER_LIMIT + 1);
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(tooMany));
+        // The same bound on the paid order the revival turns into the record; sortie goods are not held to it.
+        var w = MonsterWallet.EMPTY;
+        java.util.function.Function<Map<ShopOffer, Integer>, MonsterWallet> ordering = order -> new MonsterWallet(w.coins(),
+                w.roleChosen(), w.bought(), order, w.active(), w.gear(), w.activeGear(), w.nextGearSerial(), w.sortieDamage(),
+                w.parked(), w.parkedGear(), w.creeperTicket(), w.sortieInvestment(), w.emeralds(), w.sortieGather(), w.stored(), w.dues());
+        assertEquals(RulesConfig.MAX_OFFER_LIMIT, ordering.apply(Map.of(ShopOffer.BED, RulesConfig.MAX_OFFER_LIMIT)).order().get(ShopOffer.BED));
+        assertThrows(IllegalArgumentException.class, () -> ordering.apply(Map.of(ShopOffer.BED, RulesConfig.MAX_OFFER_LIMIT + 1)));
+        assertEquals(RulesConfig.MAX_KEY_LIMIT, ordering.apply(Map.of(ShopOffer.TRIAL_KEY, RulesConfig.MAX_KEY_LIMIT)).order().get(ShopOffer.TRIAL_KEY));
         // Supplies with no life they belong to.
         int lifeAt = countAt - 1 - 4;
         assertEquals(2, ByteBuffer.wrap(bytes).getInt(lifeAt));
@@ -465,13 +523,13 @@ class RoundSnapshotCodecTest {
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(bytes));
     }
 
-    @Test void strongholdsRoundTripAndRejectCorruption() {
-        var found = new StrongholdPlace(1_204, 27, -660);
+    @Test void deedsRoundTripAndRejectCorruption() {
+        var fortress = new StructurePlace(-120, 70, 340);
+        var deeds = Deeds.NONE.with(Deeds.Note.of(Deed.STONE_AGE)).with(Deeds.Note.reached(Deed.NETHER_FORTRESS, fortress));
         var finder = Participant.of(KILLER, "Killer", d -> {
             d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
-            d.lifeSequence = 2;
-        })
-                .withStronghold(found);
+            d.lifeSequence = 2; d.deeds = deeds;
+        });
         var other = Participant.of(VICTIM, "Victim", d -> {
             d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
             d.lifeSequence = 1;
@@ -481,16 +539,22 @@ class RoundSnapshotCodecTest {
         byte[] bytes = RoundSnapshotCodec.encode(snapshot);
         var decoded = RoundSnapshotCodec.decode(bytes);
         assertEquals(snapshot, decoded);
-        assertEquals(java.util.Optional.of(found), decoded.participants().get(KILLER).strongholdFound());
-        assertEquals(java.util.Optional.empty(), decoded.participants().get(VICTIM).strongholdFound());
-        // The finder is the last participant, and the stronghold the last part of its record: a flag, then three coordinates.
+        assertEquals(deeds, decoded.participants().get(KILLER).deeds());
+        assertEquals(Deeds.NONE, decoded.participants().get(VICTIM).deeds());
+        // The finder is the last participant, and the fortress the last part of its record: a flag, then three coordinates.
         int placeAt = bytes.length - roundTail(snapshot) - (4 + 4 + 4);
         assertEquals(1, bytes[placeAt - 1]);
-        assertEquals(1_204, ByteBuffer.wrap(bytes).getInt(placeAt));
+        assertEquals(-120, ByteBuffer.wrap(bytes).getInt(placeAt));
+        assertEquals(0, bytes[placeAt - 2], "No stronghold reached");
         byte[] unflagged = bytes.clone();
         unflagged[placeAt - 1] = 0;
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(unflagged), "Its coordinates are left unread");
         assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(Arrays.copyOf(bytes, placeAt + 6)));
+        // The one deed's id, "stoneAge", spelt as another.
+        int idAt = placeAt - 2 - "stoneAge".length();
+        byte[] unknown = bytes.clone();
+        unknown[idAt] = 'X';
+        assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(unknown), "An unknown deed is refused");
     }
 
     private static final TotemPlace PLACE = new TotemPlace("minecraft:overworld", 1, -2, 3);
@@ -584,7 +648,8 @@ class RoundSnapshotCodecTest {
     @Test void aParticipantWithEveryPartSetRoundTrips() {
         var rules = RulesConfig.defaults();
         UUID quarry = new UUID(0, 7), ready = new UUID(0, 8);
-        var wallet = MonsterWallet.EMPTY.credit(80).chooseRole();
+        // A totem holder is owed no coin fund; what else the merchants owe goes with it.
+        var wallet = withDues(MonsterWallet.EMPTY.credit(80).chooseRole(), new MonsterWallet.Dues(4, 0, 108, 50, 10));
         var hunter = Participant.of(VICTIM, "猎手", d -> {
             d.role = ParticipantRole.MONSTER_DEPLOYED; d.online = true; d.humanNanos = 50_000;
             d.joinedAtChallengeNanos = 1_000; d.lifeSequence = 3; d.revivalCharges = 2;
@@ -592,26 +657,28 @@ class RoundSnapshotCodecTest {
             d.lifeHumanNanos = 20_000;
             d.threat = new HumanThreat(3, 1, 3, java.util.Set.of("minecraft:story/mine_diamond"), 4);
             d.huntLocks = Map.of(quarry, 45_000L, KILLER, 5_000L);
-            d.witch = WitchRecord.NONE.withGuideSeen().supplied(3, Map.of(ShopOffer.BREAD, 2)).withLanded();
+            d.merchant = new MerchantRecord(true, true, true, 173, 0, Map.of(), false)
+                    .supplied(3, Map.of(ShopOffer.BREAD, 2)).withLanded();
             d.sortie = Sortie.onto(quarry); d.shelterWaived = true;
             d.trophies = new Trophies(List.of(new Trophy(new UUID(5, 1), quarry, "Quarry", 3, "nether", 400, "墓志铭", "skin")), 2, List.of(new Trophy(new UUID(5, 2), KILLER, "Camper", 1, "end", 300, "e", "skin")));
             d.skin = new PlayerSkin("dmFsdWU=", "c2lnbmF0dXJl"); d.monsterKills = new MonsterKills(2, 800);
-            d.stronghold = new StrongholdPlace(1_204, 27, -660);
+            d.deeds = Deeds.NONE.with(Deeds.Note.reached(Deed.STRONGHOLD, new StructurePlace(1_204, 27, -660)))
+                    .with(Deeds.Note.of(Deed.PIGLIN_BARTER));
         });
         assertNotEquals(HumanThreat.NONE, hunter.threat());
         assertFalse(hunter.huntLocks().isEmpty());
-        assertNotEquals(WitchRecord.NONE, hunter.witch());
+        assertNotEquals(MerchantRecord.NONE, hunter.merchant());
         assertEquals(new Sortie(java.util.Optional.of(quarry), true, java.util.Optional.empty()), hunter.sortie(), "Held as given");
         assertTrue(hunter.shelterWaived());
         assertNotEquals(Trophies.NONE, hunter.trophies());
         assertNotNull(hunter.skin().signature());
         assertNotEquals(MonsterKills.NONE, hunter.monsterKills());
-        assertNotNull(hunter.stronghold());
+        assertNotEquals(Deeds.NONE, hunter.deeds());
         // A camp monster with a parked body, which keeps no sortie in the camp, a human out on no part, a ready lobby player.
         var camper = Participant.of(KILLER, "Camper", d -> {
             d.role = ParticipantRole.MONSTER_LOBBY; d.humanNanos = 10; d.joinedAtChallengeNanos = 0;
             d.lifeSequence = 2; d.monsterRole = MonsterRole.SKELETON; d.monsterDeploymentSequence = 1;
-        }).withWallet(MonsterWallet.EMPTY.park("parked-body"))
+        }).withWallet(withDues(MonsterWallet.EMPTY.park("parked-body"), new MonsterWallet.Dues(2, 32, 60, 9, 0)))
                 .withSkinSeen(new PlayerSkin("b2ZmbGluZQ==", null));
         assertEquals(Sortie.NONE, camper.sortie());
         var human = Participant.of(quarry, "Quarry", d -> {
@@ -629,6 +696,8 @@ class RoundSnapshotCodecTest {
         assertEquals(snapshot, decoded);
         assertEquals(hunter, decoded.participants().get(VICTIM));
         assertEquals(camper, decoded.participants().get(KILLER));
+        assertEquals(new MonsterWallet.Dues(2, 32, 60, 9, 0), decoded.participants().get(KILLER).wallet().dues());
+        assertEquals(173, decoded.participants().get(VICTIM).merchant().totemSpend());
         assertTrue(decoded.adminPaused());
         for (int cut : new int[] {1, bytes.length / 2, bytes.length - 1}) {
             assertThrows(IllegalArgumentException.class, () -> RoundSnapshotCodec.decode(Arrays.copyOf(bytes, cut)), String.valueOf(cut));

@@ -43,7 +43,7 @@ public final class CampKit {
     static final int MAX_EMERALD_STACKS = 8;
     /** Emerald stacks shown even in a crowded backpack: enough to pay any one trade. */
     private static final int MIN_EMERALD_STACKS = 2;
-    private static final String EMERALD_USAGE = "在营地右键流浪商人，换复生图腾和复生补给";
+    private static final String EMERALD_USAGE = "在营地右键流浪商人，换复生补给";
     private static final String USAGE = "ror_camp_kit_usage";
     /** The pieces a goods stack that shows fewer items than it stands for carries in itself ({@link LockerStacks#mark}). */
     private static final String PIECES = "ror_camp_kit_pieces";
@@ -185,7 +185,9 @@ public final class CampKit {
         data.putString(KEY, key);
         data.putString(USAGE, usage);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(data));
-        var lines = new ArrayList<Component>(ItemText.lines(java.util.stream.Stream.concat(java.util.stream.Stream.of(usage), details.stream()).toList()));
+        // An empty usage leaves no blank first line.
+        var lines = new ArrayList<Component>(ItemText.lines(java.util.stream.Stream.concat(
+                usage.isEmpty() ? java.util.stream.Stream.<String>empty() : java.util.stream.Stream.of(usage), details.stream()).toList()));
         stack.getOrDefault(DataComponents.LORE, ItemLore.EMPTY).lines().forEach(lines::add);
         stack.set(DataComponents.LORE, new ItemLore(lines));
         return stack;
@@ -473,10 +475,10 @@ public final class CampKit {
             var offer = entry.getKey();
             String key = ORDER + offer.id();
             if (offer.revival()) {
-                var stack = MonsterShop.goods(offer, rules, p.monsterRole());
+                var stack = MonsterShop.goods(offer, rules, p.monsterRole(), p.deeds());
                 stack.setCount(Math.min(stack.getMaxStackSize(), stack.getCount() * entry.getValue()));
-                wants.add(new Want(key, tagged(stack, key, offer.landing() ? "落地时生效"
-                        : offer == dev.rushorrot.core.round.ShopOffer.SHIELD ? "复生时放进副手" : "复生时放进背包",
+                // Only a landing supply says how it is delivered; the others no longer do.
+                wants.add(new Want(key, tagged(stack, key, offer.landing() ? "落地时生效" : "",
                         List.of("已购 ×" + Notices.key(entry.getValue()) + " · 复生后可用"))));
                 continue;
             }

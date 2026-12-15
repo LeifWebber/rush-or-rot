@@ -209,9 +209,15 @@ public final class IdentityRuntimeGameTest {
 
         /**
          * The camp kit projects the committed wallet into the backpack on its own tick, after the replacement body's
-         * profile write lands; until then an empty backpack says nothing about what the body holds.
+         * profile write lands; until then an empty backpack says nothing about what the body holds. A fresh monster's
+         * death money waits at the merchants (docs/plan/复生补给解锁与商人对话.md 4.1), so nothing in the backpack can
+         * signal the projection: once the body is ready, the projection is run on it here instead of awaited.
          */
-        boolean campReady() { return monsterReady() && coins() > 0; }
+        boolean campReady() {
+            if (!monsterReady()) return false;
+            CampKit.tick(server);
+            return true;
+        }
 
         int coins() {
             return occupied(server.getPlayerList().getPlayer(profile.id())).values().stream()
@@ -232,12 +238,16 @@ public final class IdentityRuntimeGameTest {
             test.assertTrue(player.connection.player == player,
                     "The native connection must bind the replacement monster, not the removed dead human: listed="
                             + identity(player) + ",listener=" + identity(player.connection.player) + ",dead=" + identity(dead));
-            int starter = MonsterCoins.starter(round().rules(), 1); // a one-star human: only mine_stone scored
-            test.assertValueEqual(participant().wallet().coins(), starter, "Becoming a monster pays the starter coins exactly once (" + stage + ")");
-            test.assertValueEqual(coins(), starter, "The backpack shows the committed wallet's coins (" + stage + "): " + inventory(player));
-            int emeralds = dev.rushorrot.core.round.Emeralds.starter(round().rules(), 1);
-            test.assertValueEqual(participant().wallet().emeralds(), emeralds, "Becoming a monster grants the camp emeralds exactly once (" + stage + ")");
-            test.assertValueEqual(occupied(player).values().stream().filter(CampKit::isEmerald).mapToInt(ItemStack::getCount).sum(), emeralds,
+            // A one-star human (only mine_stone scored) leaves its coin fund at the witch and its emeralds at the trader,
+            // waiting to be claimed (docs/plan/复生补给解锁与商人对话.md 4.1); nothing reaches the wallet on its own.
+            var dues = participant().wallet().dues();
+            test.assertTrue(dues.starterCoins() == MonsterCoins.starter(round().rules(), 1)
+                            && dues.starterEmeralds() == dev.rushorrot.core.round.Emeralds.starter(round().rules(), 1),
+                    "Becoming a monster leaves the death's coins and emeralds waiting exactly once (" + stage + "): " + dues);
+            test.assertTrue(participant().wallet().coins() == 0 && participant().wallet().emeralds() == 0,
+                    "Nothing is paid out before it is claimed (" + stage + ")");
+            test.assertValueEqual(coins(), 0, "The backpack shows the committed wallet's coins (" + stage + "): " + inventory(player));
+            test.assertValueEqual(occupied(player).values().stream().filter(CampKit::isEmerald).mapToInt(ItemStack::getCount).sum(), 0,
                     "The backpack shows the committed wallet's emeralds (" + stage + "): " + inventory(player));
             test.assertTrue(occupied(player).values().stream().allMatch(stack -> CampKit.isCoin(stack) || CampKit.isEmerald(stack)),
                     "Native respawn and reconnect cannot duplicate the dropped human inventory (" + stage + "): " + inventory(player));

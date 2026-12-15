@@ -81,10 +81,10 @@ class TotemReturnTest {
         assertEquals(RoundEngine.TOTEM_RETURN, returned.eventType());
         assertTrue(returned.before().looseTotems().containsKey(token), "The platform reads the returned token from the registries");
         assertFalse(returned.after().looseTotems().containsKey(token));
-        assertEquals(1, engine.view().traderTotemStock());
+        assertEquals(1, engine.view().witchTotemStock());
         assertEquals(total, TotemLedger.total(engine.view()));
         assertEquals("TICK", tick(engine).eventType(), "Returned once");
-        assertEquals(1, engine.view().traderTotemStock());
+        assertEquals(1, engine.view().witchTotemStock());
     }
 
     @Test void everySourceReturnsAlike() {
@@ -93,7 +93,7 @@ class TotemReturnTest {
         clock.seconds(EXPIRE_SECONDS);
         tick(engine);
         assertTrue(engine.view().looseTotems().isEmpty());
-        assertEquals(2, engine.view().traderTotemStock());
+        assertEquals(2, engine.view().witchTotemStock());
     }
 
     @Test void someoneNearAtExpiryExtendsItUntilThirtySecondsWithoutAnyone() {
@@ -115,7 +115,7 @@ class TotemReturnTest {
         assertTrue(engine.view().looseTotems().containsKey(token));
         clock.seconds(1);
         assertEquals(RoundEngine.TOTEM_RETURN, tick(engine).eventType());
-        assertEquals(1, engine.view().traderTotemStock());
+        assertEquals(1, engine.view().witchTotemStock());
         assertEquals(total, TotemLedger.total(engine.view()));
     }
 
@@ -126,7 +126,7 @@ class TotemReturnTest {
         assertEquals(OptionalLong.empty(), engine.view().looseTotems().get(token).attendedAtChallengeNanos());
         clock.seconds(1);
         tick(engine);
-        assertEquals(1, engine.view().traderTotemStock(), "Expired with nobody near: no extension");
+        assertEquals(1, engine.view().witchTotemStock(), "Expired with nobody near: no extension");
     }
 
     @Test void someoneAlwaysNearOnlyDelaysItToTheExtensionsCap() {
@@ -143,7 +143,7 @@ class TotemReturnTest {
         assertTrue(engine.view().looseTotems().containsKey(token), "One second short of the cap");
         clock.seconds(1);
         assertEquals(RoundEngine.TOTEM_RETURN, tick(engine, Set.of(token)).eventType());
-        assertEquals(1, engine.view().traderTotemStock());
+        assertEquals(1, engine.view().witchTotemStock());
     }
 
     @Test void frozenChallengeTimeDoesNotAgeTheTotem() {
@@ -157,7 +157,7 @@ class TotemReturnTest {
         apply(engine, engine.proposeAdminPause(UUID.randomUUID(), round, false));
         clock.seconds(10);
         tick(engine);
-        assertEquals(1, engine.view().traderTotemStock());
+        assertEquals(1, engine.view().witchTotemStock());
     }
 
     @Test void aRestartKeepsTheStockAndTheRoundsEndEmptiesIt() {
@@ -166,16 +166,16 @@ class TotemReturnTest {
         tick(engine);
         apply(engine, engine.proposeCheckpoint(UUID.randomUUID(), true));
         var stored = RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(engine.committed()));
-        assertEquals(1, RoundEngine.restore(stored, clock).view().traderTotemStock());
-        assertEquals(1, RoundEngine.restoreVerifiedCheckpoint(stored, clock).view().traderTotemStock());
-        assertEquals(1, RoundEngine.restoreForRecovery(stored, clock).view().traderTotemStock());
+        assertEquals(1, RoundEngine.restore(stored, clock).view().witchTotemStock());
+        assertEquals(1, RoundEngine.restoreVerifiedCheckpoint(stored, clock).view().witchTotemStock());
+        assertEquals(1, RoundEngine.restoreForRecovery(stored, clock).view().witchTotemStock());
 
         var finished = engine();
         clock.seconds(EXPIRE_SECONDS);
         tick(finished);
-        assertEquals(1, finished.view().traderTotemStock());
+        assertEquals(1, finished.view().witchTotemStock());
         apply(finished, finished.proposeFinish(UUID.randomUUID(), new RoundResult(RoundResult.Kind.FAILED, null, "test")));
-        assertEquals(0, finished.view().traderTotemStock());
+        assertEquals(0, finished.view().witchTotemStock());
     }
 
     @Test void theVerdictFollowsTheRuleTable() {

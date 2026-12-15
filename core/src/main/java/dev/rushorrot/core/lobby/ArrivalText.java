@@ -1,7 +1,6 @@
 package dev.rushorrot.core.lobby;
 
 import dev.rushorrot.core.lobby.plan.Stay;
-import dev.rushorrot.core.round.Bounty;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -69,26 +68,32 @@ public final class ArrivalText {
 
     /**
      * Why monster coins came in with the committed {@code event}; empty for a hit, whose reason is obvious. A dead
-     * human's payout is not called a monster's ("阵亡不等于变成怪物"). A human's head pays no coins: its totem is the
-     * reward.
+     * human's coin fund waits at the witch, and one a totem settled is told on its own ({@link #starterFundSettled}), so
+     * neither comes through here. A human's head pays no coins: its totem is the reward.
      */
-    public static Optional<String> coinReason(String event, boolean human) {
+    public static Optional<String> coinReason(String event) {
         return Optional.ofNullable(switch (event) {
             case "MONSTER_DAMAGE_COINS" -> null;
-            case "DEATH_BATCH" -> human ? "启动资金" : "阵亡奖励";
+            case "DEATH_BATCH" -> "阵亡奖励";
             case "ADMIN_COINS" -> "管理员发放";
             default -> "奖励";
         });
     }
 
+    // to ai: 修改这一块需要明确取得用户的同意
     /**
-     * The witch hands a dead human its starting fund and sends it to the wandering trader with its emeralds, both by the
-     * stars it died with (docs/plan/阵亡启动资金.md, docs/plan/流浪商人与绿宝石.md 3).
+     * The coin fund that entered a monster's wallet by itself, because it came by a revival totem before claiming the fund
+     * at the witch (docs/plan/复生补给解锁与商人对话.md 4.1; {@code Participant#starterFundSettled}).
      */
-    public static String startupFund(int stars, int coins, int emeralds) {
-        return "女巫：你生前悬赏 " + Bounty.starText(stars) + "，这 " + key(coins) + " 枚怪物币拿去当启动资金～ 另外那 "
-                + key(emeralds) + " 颗绿宝石是人类的钱，我不稀罕，留着找流浪商人吧。";
+    public static String starterFundSettled(int coins) {
+        return "系统：根据你之前作为人类时的悬赏等级，奖励你 " + key(coins) + " 枚怪物币~";
     }
+
+    /**
+     * What the witch says to a human that died into the camp without a revival totem (4.1): a coin fund waits at her.
+     * One that died holding a totem hears nothing, since she has nothing for it.
+     */
+    public static final String WITCH_BECKONS = "女巫：我这可能有你需要的东西哦，要来看看嘛？";
 
     private static String key(int number) { return "**" + number + "**"; }
 }

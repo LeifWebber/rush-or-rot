@@ -13,9 +13,10 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
-/** Camp emeralds and the wandering trader's totem trade (docs/plan/流浪商人与绿宝石.md 1, 2.2). */
+/** The witch's totem trade and its spending (docs/plan/复生补给解锁与商人对话.md 6). */
 class TotemTradeTest {
     private static final RulesConfig RULES = RulesConfig.defaults();
+    private static final int THRESHOLD = 200;
     private final UUID round = UUID.randomUUID();
     private final UUID human = UUID.randomUUID();
     private final UUID buyer = UUID.randomUUID();
@@ -29,11 +30,13 @@ class TotemTradeTest {
                 CreeperTicket.NONE, 0, emeralds);
     }
 
-    private static Participant camp(UUID id, int charges, MonsterWallet wallet) {
+    /** A camp monster at sortie 3 whose totem spending is {@code spend}. */
+    private static Participant camp(UUID id, int charges, MonsterWallet wallet, int spend) {
         return Participant.of(id, "Monster", d -> {
             d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
-            d.lifeSequence = 1; d.revivalCharges = charges; d.monsterDeploymentSequence = 3;
-        }).withWallet(wallet);
+            d.lifeSequence = 1; d.revivalCharges = charges; d.monsterDeploymentSequence = 3; d.wallet = wallet;
+            d.merchant = MerchantRecord.NONE.spent(spend);
+        });
     }
 
     private RoundEngine engine(int stock, Participant... monsters) {
@@ -58,199 +61,143 @@ class TotemTradeTest {
         return assertThrows(Refusal.Exception.class, action::run).refusal();
     }
 
-    private static final int THRESHOLD = 256;
+    private Participant player(RoundEngine engine, UUID id) { return engine.view().participants().get(id); }
 
-    // ---- Where emeralds come from ----
-
-    @Test void aDeadHumanBringsEmeraldsByTheStarsItDiedWith() {
-        assertEquals(THRESHOLD, Emeralds.totemThreshold(RULES));
-        int[] expected = {16, 32, 48, 64, 80};
-        for (int stars = 1; stars <= 5; stars++) {
-            var wallet = MonsterWallet.EMPTY.becameMonster(MonsterCoins.starter(RULES, stars), Emeralds.starter(RULES, stars));
-            assertEquals(expected[stars - 1], wallet.emeralds(), stars + " stars");
-            assertEquals(MonsterCoins.starter(RULES, stars), wallet.coins(), "The coin fund is unchanged");
-        }
-        // Through the engine: a one-star human dies into the camp with its coin fund and 16 emeralds.
-        var engine = engine(0);
-        apply(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
-                List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
-        var dead = engine.view().participants().get(human);
-        assertEquals(ParticipantRole.MONSTER_LOBBY, dead.role());
-        assertEquals(16, dead.wallet().emeralds());
-        assertEquals(MonsterCoins.starter(RULES, 1), dead.wallet().coins());
-    }
-
-    @Test void theWitchGivesAnEmeraldBackForEveryCoinSpent() {
-        var wallet = MonsterWallet.EMPTY.credit(200).chooseRole();
-        int egg = wallet.nextPrice(RULES, ShopOffer.ADULT_EGG);
-        wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, egg);
-        assertEquals(egg, wallet.emeralds());
-        int second = wallet.nextPrice(RULES, ShopOffer.ADULT_EGG);
-        wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, second);
-        assertEquals(egg + second, wallet.emeralds());
-        int key = wallet.nextPrice(RULES, ShopOffer.TRIAL_KEY);
-        wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, key);
-        assertEquals(egg + second + key, wallet.emeralds());
-        // Nothing takes the gift back: a role change, a deployment and the sortie's end keep it.
-        assertEquals(egg + second + key, wallet.chooseRole().deploy(RULES, MonsterRole.ZOMBIE).endSortie().emeralds());
-        assertEquals(200 - egg - second - key, wallet.coins());
-    }
-
-    @Test void theCreeperBoothGivesEmeraldsWhileGiftsIncomeAndAdministratorsDoNot() {
-        var wallet = MonsterWallet.EMPTY.credit(100).chooseRole().unlockCreeper(30);
-        assertEquals(30, wallet.emeralds(), "The unlock is spending");
-        wallet = wallet.chargeCreeper(40);
-        assertEquals(70, wallet.emeralds(), "And so is the charge");
-        assertEquals(70, wallet.spendCoins(10).emeralds(), "Dropped or taken coins give nothing");
-        assertEquals(70, wallet.credit(50).emeralds(), "Income gives nothing");
-        assertEquals(70, wallet.struckByLightning().useCreeperTicket().endSortie().emeralds());
-    }
-
-    @Test void emeraldsSaturateAndNeverGoNegative() {
-        var full = MonsterWallet.EMPTY.creditEmeralds(Integer.MAX_VALUE - 1).creditEmeralds(10);
-        assertEquals(Integer.MAX_VALUE, full.emeralds());
-        assertThrows(IllegalArgumentException.class, () -> MonsterWallet.EMPTY.creditEmeralds(-1));
-        assertThrows(IllegalArgumentException.class, () -> MonsterWallet.EMPTY.creditEmeralds(3).spendEmeralds(4));
-        assertEquals(1, MonsterWallet.EMPTY.creditEmeralds(3).spendEmeralds(2).emeralds());
-        assertThrows(IllegalArgumentException.class, () -> holding(0, -1));
-    }
-
-    @Test void aMonsterDeathKeepsTheEmeraldsAndARevivalEmptiesThem() {
-        // A camp monster's sortie ends with its death: the emeralds stay with the player until the altar.
-        var wallet = holding(5, 100).deploy(RULES, MonsterRole.ZOMBIE).endSortie();
-        assertEquals(100, wallet.emeralds());
-        var revived = camp(buyer, 1, holding(5, 100)).revive();
-        assertEquals(MonsterWallet.EMPTY, revived.wallet(), "Emeralds never outlive the monster");
-    }
-
-    // ---- Revival supplies ----
-
-    @Test void revivalSuppliesCostEmeraldsAndGiveNothingBack() {
-        int bread = MonsterCoins.price(RULES, ShopOffer.BREAD, 0);
-        var wallet = holding(100, 50).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.BREAD, bread);
-        assertEquals(50 - bread, wallet.emeralds(), "Paid in emeralds, with no gift");
-        assertEquals(100, wallet.coins(), "Coins are not touched");
-        assertEquals(1, wallet.ordered(ShopOffer.BREAD));
-        var poor = holding(1000, bread - 1);
-        assertEquals(Refusal.NOT_ENOUGH_EMERALDS,
-                refusal(() -> poor.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.BREAD, bread)), "Coins do not pay the trader");
-        assertEquals(Refusal.NOT_ENOUGH_COINS, refusal(() -> holding(0, 1000).buy(RULES, MonsterRole.ZOMBIE,
-                ShopOffer.ADULT_EGG, MonsterCoins.price(RULES, ShopOffer.ADULT_EGG, 0))), "Emeralds do not pay the witch");
-        assertEquals(ShopOffer.Currency.EMERALDS, ShopOffer.BREAD.currency());
-        assertEquals(ShopOffer.Currency.COINS, ShopOffer.ADULT_EGG.currency());
-    }
-
-    @Test void onlyATotemHolderBuysRevivalSuppliesAndOnlyThem() {
-        var engine = engine(0, camp(buyer, 0, holding(100, 100)), camp(rival, 1, holding(100, 100)));
-        int bread = MonsterCoins.price(RULES, ShopOffer.BREAD, 0);
-        assertThrows(IllegalStateException.class, () -> engine.proposeShopPurchase(UUID.randomUUID(), round, buyer, 1, 3,
-                ShopOffer.BREAD, bread));
-        assertEquals(Refusal.REVIVAL_FIRST, refusal(() -> engine.proposeShopPurchase(UUID.randomUUID(), round, rival, 1, 3,
-                ShopOffer.ADULT_EGG, MonsterCoins.price(RULES, ShopOffer.ADULT_EGG, 0))));
-        apply(engine, engine.proposeShopPurchase(UUID.randomUUID(), round, rival, 1, 3, ShopOffer.BREAD, bread));
-        assertEquals(100 - bread, engine.view().participants().get(rival).wallet().emeralds());
-    }
-
-    // ---- The trade ----
-
-    @Test void theThresholdIsAQualificationNotAPrice() {
-        var engine = engine(1, camp(buyer, 0, holding(5, THRESHOLD)));
-        assertTrue(TotemTrade.availability(engine.view(), buyer).available());
-        long total = TotemLedger.total(engine.view());
-        var trade = trade(engine, buyer);
-        assertEquals("TOTEM_TRADE", trade.eventType());
-        apply(engine, trade);
-        var after = engine.view().participants().get(buyer);
-        assertEquals(THRESHOLD - 1, after.wallet().emeralds(), "Only one emerald is paid");
-        assertEquals(5, after.wallet().coins(), "No coin is paid");
-        assertEquals(1, after.revivalCharges());
-        assertTrue(after.revivalEntitled(), "It now revives at the altar as any holder does");
-        assertEquals(0, engine.view().traderTotemStock());
-        assertEquals(total, TotemLedger.total(engine.view()));
-        assertEquals(Set.of(TotemTrade.Obstacle.HOLDS_TOTEM, TotemTrade.Obstacle.EMERALDS_SHORT, TotemTrade.Obstacle.OUT_OF_STOCK),
-                TotemTrade.availability(engine.view(), buyer).obstacles());
-        assertEquals(1, TotemTrade.availability(engine.view(), buyer).emeraldsShort());
-        // The emeralds that qualified it go on to buy revival supplies.
-        int bread = MonsterCoins.price(RULES, ShopOffer.BREAD, 0);
-        apply(engine, engine.proposeShopPurchase(UUID.randomUUID(), round, buyer, 1, 3, ShopOffer.BREAD, bread));
-        assertEquals(THRESHOLD - 1 - bread, engine.view().participants().get(buyer).wallet().emeralds());
-        apply(engine, engine.proposeRevival(UUID.randomUUID(), round, buyer, 1, 3));
-        var revived = engine.view().participants().get(buyer);
-        assertEquals(ParticipantRole.HUMAN_ACTIVE, revived.role());
-        assertEquals(MonsterWallet.EMPTY, revived.wallet(), "Nothing is carried into the next life");
-        assertEquals(1, revived.witch().count(revived.lifeSequence(), ShopOffer.BREAD), "The bread goes with it");
-    }
-
-    @Test void oneEmeraldShortOfTheThresholdIsRefusedBeforeAnEmptyStock() {
-        var engine = engine(1, camp(buyer, 0, holding(5, THRESHOLD - 1)));
-        assertEquals(Refusal.TOTEM_EMERALDS_SHORT, refusal(() -> trade(engine, buyer)));
-        var availability = TotemTrade.availability(engine.view(), buyer);
-        assertEquals(Set.of(TotemTrade.Obstacle.EMERALDS_SHORT), availability.obstacles());
-        assertEquals(1, availability.emeraldsShort());
-
-        var empty = engine(0, camp(buyer, 0, holding(5, 16)));
-        assertEquals(Refusal.TOTEM_EMERALDS_SHORT, refusal(() -> trade(empty, buyer)), "Both hold: the emeralds are told first");
-        var both = TotemTrade.availability(empty.view(), buyer);
-        assertEquals(Set.of(TotemTrade.Obstacle.EMERALDS_SHORT, TotemTrade.Obstacle.OUT_OF_STOCK), both.obstacles());
-        assertEquals(THRESHOLD - 16, both.emeraldsShort());
-        assertFalse(empty.pending());
+    /** Buys {@code offer} at the witch at its current price. */
+    private void buy(RoundEngine engine, UUID id, ShopOffer offer) {
+        var p = player(engine, id);
+        apply(engine, engine.proposeShopPurchase(UUID.randomUUID(), round, id, p.lifeSequence(), p.monsterDeploymentSequence(),
+                offer, p.wallet().nextPrice(RULES, offer)));
     }
 
     @Test void theThresholdFollowsTheRules() {
-        var rules = RULES.with(Emeralds.TOTEM_THRESHOLD, 10.0);
-        var players = List.of(camp(buyer, 0, holding(0, 10)));
+        assertEquals(THRESHOLD, TotemTrade.spendThreshold(RULES));
+        var rules = RULES.with(TotemTrade.SPEND_KEY, 10.0);
+        var players = List.of(camp(buyer, 0, holding(1, 0), 10));
         assertTrue(TotemTrade.rescueInStock(rules, 1, players));
         assertFalse(TotemTrade.rescueInStock(RULES, 1, players));
     }
 
-    @Test void anEmptyStockAndAHolderAreRefused() {
-        var empty = engine(0, camp(buyer, 0, holding(5, THRESHOLD)));
-        assertEquals(Refusal.TOTEM_OUT_OF_STOCK, refusal(() -> trade(empty, buyer)));
-        assertEquals(Set.of(TotemTrade.Obstacle.OUT_OF_STOCK), TotemTrade.availability(empty.view(), buyer).obstacles());
+    @Test void oneCoinBuysATotemAndStartsTheSpendingOver() {
+        var engine = engine(1, camp(buyer, 0, holding(5, 7), THRESHOLD + 30));
+        long total = TotemLedger.total(engine.view());
+        assertTrue(TotemTrade.availability(engine.view(), buyer).available());
+        var trade = trade(engine, buyer);
+        assertEquals("TOTEM_TRADE", trade.eventType());
+        apply(engine, trade);
+        var after = player(engine, buyer);
+        assertEquals(4, after.wallet().coins(), "One coin is paid");
+        assertEquals(7, after.wallet().emeralds(), "No emerald is paid");
+        assertEquals(0, after.wallet().dues().spent(), "The coin is no spending: no rebate comes of it");
+        assertEquals(0, after.merchant().totemSpend(), "Nothing past the threshold is kept");
+        assertEquals(1, after.revivalCharges());
+        assertEquals(0, engine.view().witchTotemStock());
+        assertEquals(total, TotemLedger.total(engine.view()));
+        var availability = TotemTrade.availability(engine.view(), buyer);
+        assertEquals(Set.of(TotemTrade.Obstacle.HOLDS_TOTEM, TotemTrade.Obstacle.SPEND_SHORT, TotemTrade.Obstacle.OUT_OF_STOCK),
+                availability.obstacles());
+        assertEquals(THRESHOLD, availability.spendShort());
+    }
 
-        var holder = engine(1, camp(buyer, 1, holding(5, THRESHOLD)));
+    @Test void everyObstacleIsToldAndRefusedInOrder() {
+        var short1 = engine(1, camp(buyer, 0, holding(5, 0), THRESHOLD - 1));
+        assertEquals(Refusal.TOTEM_SPEND_SHORT, refusal(() -> trade(short1, buyer)));
+        assertEquals(Set.of(TotemTrade.Obstacle.SPEND_SHORT), TotemTrade.availability(short1.view(), buyer).obstacles());
+        assertEquals(1, TotemTrade.availability(short1.view(), buyer).spendShort());
+
+        var empty = engine(0, camp(buyer, 0, holding(5, 0), 16));
+        assertEquals(Refusal.TOTEM_SPEND_SHORT, refusal(() -> trade(empty, buyer)), "Both hold: the spending is told first");
+        assertEquals(Set.of(TotemTrade.Obstacle.SPEND_SHORT, TotemTrade.Obstacle.OUT_OF_STOCK),
+                TotemTrade.availability(empty.view(), buyer).obstacles());
+        assertFalse(empty.pending());
+
+        var stockless = engine(0, camp(buyer, 0, holding(5, 0), THRESHOLD));
+        assertEquals(Refusal.TOTEM_OUT_OF_STOCK, refusal(() -> trade(stockless, buyer)));
+
+        var broke = engine(1, camp(buyer, 0, holding(0, 500), THRESHOLD));
+        assertEquals(Refusal.NOT_ENOUGH_COINS, refusal(() -> trade(broke, buyer)), "Emeralds do not pay the witch");
+        assertEquals(Set.of(TotemTrade.Obstacle.NOT_ENOUGH_COINS), TotemTrade.availability(broke.view(), buyer).obstacles());
+
+        var holder = engine(1, camp(buyer, 1, holding(5, 0), THRESHOLD));
         assertEquals(Refusal.REVIVAL_FIRST, refusal(() -> trade(holder, buyer)));
         assertEquals(Set.of(TotemTrade.Obstacle.HOLDS_TOTEM), TotemTrade.availability(holder.view(), buyer).obstacles());
-        assertEquals(1, holder.view().traderTotemStock());
+        assertEquals(1, holder.view().witchTotemStock());
+
+        assertEquals(Set.of(TotemTrade.Obstacle.NOT_IN_CAMP), TotemTrade.availability(holder.view(), human).obstacles());
+        assertThrows(IllegalStateException.class, () -> holder.proposeTotemTrade(UUID.randomUUID(), round, human, 1, 0));
     }
 
     @Test void twoQualifiedMonstersRaceForOneTotemAndOnlyOneGetsIt() {
-        var engine = engine(1, camp(buyer, 0, holding(5, THRESHOLD)), camp(rival, 0, holding(5, 400)));
+        var engine = engine(1, camp(buyer, 0, holding(5, 0), THRESHOLD), camp(rival, 0, holding(5, 0), 400));
         long total = TotemLedger.total(engine.view());
         var first = trade(engine, buyer);
         assertThrows(IllegalStateException.class, () -> trade(engine, rival), "The first trade is being written");
         apply(engine, first);
         assertEquals(Refusal.TOTEM_OUT_OF_STOCK, refusal(() -> trade(engine, rival)));
-        assertEquals(1, engine.view().participants().get(buyer).revivalCharges());
-        assertEquals(0, engine.view().participants().get(rival).revivalCharges());
-        assertEquals(400, engine.view().participants().get(rival).wallet().emeralds());
+        assertEquals(1, player(engine, buyer).revivalCharges());
+        assertEquals(400, player(engine, rival).merchant().totemSpend(), "The loser keeps its spending");
         assertEquals(total, TotemLedger.total(engine.view()));
     }
 
-    @Test void staleBodiesAndHumansCannotTrade() {
-        var engine = engine(1, camp(buyer, 0, holding(5, THRESHOLD)));
+    @Test void staleBodiesCannotTrade() {
+        var engine = engine(1, camp(buyer, 0, holding(5, 0), THRESHOLD));
         assertThrows(IllegalStateException.class, () -> engine.proposeTotemTrade(UUID.randomUUID(), UUID.randomUUID(), buyer, 1, 3));
         assertThrows(IllegalStateException.class, () -> engine.proposeTotemTrade(UUID.randomUUID(), round, buyer, 2, 3));
         assertThrows(IllegalStateException.class, () -> engine.proposeTotemTrade(UUID.randomUUID(), round, buyer, 1, 4));
-        assertThrows(IllegalStateException.class, () -> engine.proposeTotemTrade(UUID.randomUUID(), round, human, 1, 0));
-        assertEquals(Set.of(TotemTrade.Obstacle.NOT_IN_CAMP), TotemTrade.availability(engine.view(), human).obstacles());
-        assertEquals(1, engine.view().traderTotemStock());
+        assertEquals(1, engine.view().witchTotemStock());
     }
 
-    @Test void administratorsGiveAndTakeEmeralds() {
-        var engine = engine(0, camp(buyer, 0, holding(5, 10)));
-        apply(engine, engine.proposeAdminEmeralds(UUID.randomUUID(), round, buyer, 1, 10, 250));
-        assertEquals(260, engine.view().participants().get(buyer).wallet().emeralds());
-        var taken = engine.proposeAdminEmeralds(UUID.randomUUID(), round, buyer, 1, 260, -60);
-        assertEquals("ADMIN_EMERALDS", taken.eventType());
-        apply(engine, taken);
-        assertEquals(200, engine.view().participants().get(buyer).wallet().emeralds());
-        assertEquals(5, engine.view().participants().get(buyer).wallet().coins(), "Coins are not touched");
-        assertThrows(IllegalStateException.class, () -> engine.proposeAdminEmeralds(UUID.randomUUID(), round, buyer, 1, 199, 1),
-                "A stale balance is refused");
-        assertThrows(IllegalArgumentException.class, () -> engine.proposeAdminEmeralds(UUID.randomUUID(), round, buyer, 1, 200, -201));
-        assertThrows(IllegalStateException.class, () -> engine.proposeAdminEmeralds(UUID.randomUUID(), round, human, 1, 0, 5),
-                "Only monsters hold emeralds");
+    /**
+     * The plan's example (6): 150 coins spent, a totem from a kill, a 75-emerald rebate, a revival; dead again, 50 more
+     * spent reach 200, the witch's totem, and this life's rebate is 25 while the spending starts over.
+     */
+    @Test void theSpendingOutlivesLivesAndOnlyTheWitchsTotemClearsIt() {
+        var engine = engine(1, camp(buyer, 0, holding(300, 0), 0));
+        // 26 + 8 + 16 + 32 + 20 + 40 + 4 + 4 = 150 at the witch.
+        for (var offer : List.of(ShopOffer.MONSTER_BOX, ShopOffer.ADULT_EGG, ShopOffer.ADULT_EGG, ShopOffer.ADULT_EGG,
+                ShopOffer.BABY_EGG, ShopOffer.BABY_EGG, ShopOffer.TRIAL_KEY, ShopOffer.TRIAL_KEY)) buy(engine, buyer, offer);
+        assertEquals(150, player(engine, buyer).wallet().dues().spent());
+        assertEquals(150, player(engine, buyer).merchant().totemSpend());
+        // A totem from anywhere but the witch (here an administrator's, as from a kill) leaves the spending be.
+        apply(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, buyer, 1, 0, 1));
+        assertEquals(150, player(engine, buyer).merchant().totemSpend());
+        apply(engine, engine.proposeMerchantClaim(UUID.randomUUID(), round, buyer, 1, 3, Claim.REBATE));
+        assertEquals(75, player(engine, buyer).wallet().emeralds());
+        apply(engine, engine.proposeRevival(UUID.randomUUID(), round, buyer, 1, 3));
+        assertEquals(150, player(engine, buyer).merchant().totemSpend(), "A revival keeps it");
+        apply(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(buyer, 2, 3, Optional.empty())), null));
+        assertEquals(150, player(engine, buyer).merchant().totemSpend(), "And a death");
+        assertEquals(TotemTrade.Obstacle.SPEND_SHORT, TotemTrade.availability(engine.view(), buyer).obstacles().iterator().next());
+        apply(engine, engine.proposeOnline(UUID.randomUUID(), buyer, "Monster", true));
+        apply(engine, engine.proposeAdminCoins(UUID.randomUUID(), round, buyer, 2, 0, 60));
+        apply(engine, engine.proposeMonsterRole(UUID.randomUUID(), round, buyer, 2, 3, MonsterRole.ZOMBIE));
+        // 26 + 8 + 16 = 50 more.
+        for (var offer : List.of(ShopOffer.MONSTER_BOX, ShopOffer.ADULT_EGG, ShopOffer.ADULT_EGG)) buy(engine, buyer, offer);
+        assertEquals(THRESHOLD, player(engine, buyer).merchant().totemSpend());
+        apply(engine, engine.proposeTotemTrade(UUID.randomUUID(), round, buyer, 2, 3));
+        var after = player(engine, buyer);
+        assertEquals(0, after.merchant().totemSpend());
+        assertEquals(25, after.wallet().dues().rebate(), "This life's rebate is reckoned on its own 50 coins");
+        assertEquals(17, after.wallet().coins(), "60 given, 50 spent, 1 for the totem, and the coin fund settled by the totem");
+        assertEquals(0, after.wallet().dues().starterCoins());
+    }
+
+    @Test void spendingCountsAtTheWitchAndTheCreeperBoothOnly() {
+        var wallet = MonsterWallet.EMPTY.credit(100).chooseRole().unlockCreeper(30);
+        assertEquals(30, wallet.dues().spent(), "The unlock is spending");
+        wallet = wallet.chargeCreeper(40);
+        assertEquals(70, wallet.dues().spent(), "And so is the charge");
+        assertEquals(70, wallet.spendCoins(10).dues().spent(), "Dropped or taken coins are not");
+        assertEquals(70, wallet.credit(50).dues().spent(), "Nor income");
+        assertEquals(70, wallet.exchange(5).dues().spent(), "Nor the exchange");
+        assertEquals(70, wallet.tradeTotem().dues().spent(), "Nor the totem's coin");
+        assertEquals(0, wallet.emeralds(), "Nothing comes back while paying");
+        int bread = MonsterCoins.price(RULES, ShopOffer.BREAD, 0);
+        assertEquals(0, holding(0, 50).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.BREAD, bread).dues().spent(),
+                "Emeralds at the trader are not spending");
+        var participant = camp(buyer, 0, MonsterWallet.EMPTY, 5);
+        assertEquals(75, participant.withWallet(wallet).merchant().totemSpend(), "The participant's spending follows the wallet's");
+        assertEquals(5, participant.withWallet(MonsterWallet.EMPTY.credit(9)).merchant().totemSpend());
     }
 
     // ---- The rescue (the last human gone) ----
@@ -266,61 +213,69 @@ class TotemTradeTest {
         return engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(death), null);
     }
 
-    @Test void aTotemTheTraderCanSellKeepsTheRescueOpen() {
-        var engine = engine(1, camp(buyer, 0, holding(5, THRESHOLD)));
+    @Test void aTotemTheWitchCanSellKeepsTheRescueOpen() {
+        var engine = engine(1, camp(buyer, 0, holding(5, 0), THRESHOLD));
         apply(engine, lastHumanDies(engine));
         assertEquals(RoundPhase.RESCUE, engine.view().phase(), "Nobody holds a totem, yet the buyer can get one");
         assertNull(engine.view().result());
-        // The buyer trades during the rescue and revives as any holder does.
         apply(engine, trade(engine, buyer));
-        assertEquals(0, engine.view().traderTotemStock());
+        assertEquals(0, engine.view().witchTotemStock());
         apply(engine, engine.proposeRevival(UUID.randomUUID(), round, buyer, 1, 3));
-        assertEquals(ParticipantRole.HUMAN_ACTIVE, engine.view().participants().get(buyer).role());
+        assertEquals(ParticipantRole.HUMAN_ACTIVE, player(engine, buyer).role());
         assertEquals(RoundPhase.RUNNING, engine.view().phase());
     }
 
+    @Test void onlyCoinsInHandPayTheRescue() {
+        var owed = MonsterWallet.EMPTY.becameMonster(1, 8, 28);
+        assertFalse(TotemTrade.rescueInStock(RULES, 1, List.of(camp(buyer, 0, owed, THRESHOLD))),
+                "A coin fund still waiting at the witch is not in hand");
+        var claimed = owed.claim(Claim.STARTER_FUND);
+        assertTrue(TotemTrade.rescueInStock(RULES, 1, List.of(camp(buyer, 0, claimed, THRESHOLD))), "Claimed, it is");
+        assertFalse(TotemTrade.rescueInStock(RULES, 1, List.of(camp(buyer, 0, MonsterWallet.EMPTY.becameMonster(1, 0, 28), THRESHOLD))),
+                "Emeralds do not pay the witch");
+        assertFalse(TotemTrade.rescueInStock(RULES, 0, List.of(camp(buyer, 0, claimed, THRESHOLD))), "Nothing in stock");
+        assertFalse(TotemTrade.rescueInStock(RULES, 1, List.of(camp(buyer, 0, claimed, THRESHOLD - 1))), "Short of the spending");
+    }
+
     @Test void aBuyerOutOnASortieCountsToo() {
-        var deployed = camp(buyer, 0, holding(5, 300));
-        deployed = TestHunts.deployed(Participant.of(buyer, "Monster", d -> {
-            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
-            d.lifeSequence = 1; d.monsterDeploymentSequence = 3;
-        }).withWallet(deployed.wallet()));
-        assertTrue(TotemTrade.rescueInStock(RULES, 1, List.of(deployed)), "It can come back to the trader and buy");
+        var deployed = TestHunts.deployed(camp(buyer, 0, holding(5, 0), THRESHOLD));
+        assertTrue(TotemTrade.rescueInStock(RULES, 1, List.of(deployed)), "It can come back to the witch and buy");
     }
 
     @Test void withoutABuyerOrAStockTheRoundFailsAtOnce() {
         for (var setup : List.of(
-                engine(1, camp(buyer, 0, holding(5, THRESHOLD - 1))),   // in stock, nobody holds enough emeralds
-                engine(0, camp(buyer, 0, holding(5, THRESHOLD))))) {    // nothing in stock
+                engine(1, camp(buyer, 0, holding(5, 0), THRESHOLD - 1)),   // in stock, nobody spent enough
+                engine(1, camp(buyer, 0, holding(0, 999), THRESHOLD)),     // in stock, nobody has a coin
+                engine(0, camp(buyer, 0, holding(5, 0), THRESHOLD)))) {    // nothing in stock
             apply(setup, lastHumanDies(setup));
             assertEquals(RoundPhase.SETTLING, setup.view().phase());
             assertEquals(RoundResult.Kind.FAILED, setup.view().result().kind());
         }
         assertFalse(TotemTrade.rescueInStock(RULES, 1, List.of(Participant.of(human, "Human", d -> {
             d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 50;
-            d.lifeSequence = 1;
-        }).withWallet(holding(5, THRESHOLD)))), "Only a monster buys");
+            d.lifeSequence = 1; d.wallet = holding(5, 0); d.merchant = MerchantRecord.NONE.spent(THRESHOLD);
+        }))), "Only a monster buys");
     }
 
-    @Test void takingTheEmeraldsThatQualifyTheBuyerFailsTheRescueAtOnce() {
-        var engine = engine(1, camp(buyer, 0, holding(5, THRESHOLD + 4)));
+    @Test void takingTheLastCoinFailsTheRescueAtOnce() {
+        var engine = engine(1, camp(buyer, 0, holding(2, 0), THRESHOLD));
         apply(engine, lastHumanDies(engine));
-        int life = engine.view().participants().get(buyer).lifeSequence();
-        apply(engine, engine.proposeAdminCoins(UUID.randomUUID(), round, buyer, life, 5, -5));
-        assertEquals(RoundPhase.RESCUE, engine.view().phase(), "Coins have nothing to do with the trader's totem");
-        apply(engine, engine.proposeAdminEmeralds(UUID.randomUUID(), round, buyer, life, THRESHOLD + 4, -4));
-        assertEquals(RoundPhase.RESCUE, engine.view().phase(), "The threshold is still held");
-        apply(engine, engine.proposeAdminEmeralds(UUID.randomUUID(), round, buyer, life, THRESHOLD, -1));
+        apply(engine, engine.proposeAdminEmeralds(UUID.randomUUID(), round, buyer, 1, 0, 5));
+        assertEquals(RoundPhase.RESCUE, engine.view().phase(), "Emeralds have nothing to do with the witch's totem");
+        apply(engine, engine.proposeAdminCoins(UUID.randomUUID(), round, buyer, 1, 2, -1));
+        assertEquals(RoundPhase.RESCUE, engine.view().phase(), "One coin still buys it");
+        apply(engine, engine.proposeAdminCoins(UUID.randomUUID(), round, buyer, 1, 1, -1));
         assertEquals(RoundPhase.SETTLING, engine.view().phase(), "Nobody can buy it any more");
         assertEquals(RoundResult.Kind.FAILED, engine.view().result().kind());
     }
 
-    @Test void theRoundsEndEmptiesTheStock() {
-        var engine = engine(2, camp(buyer, 0, holding(5, THRESHOLD)));
+    @Test void theRoundsEndEmptiesTheStockAndANewRoundForgetsTheSpending() {
+        var engine = engine(2, camp(buyer, 0, holding(5, 0), THRESHOLD));
         apply(engine, trade(engine, buyer));
-        assertEquals(1, engine.view().traderTotemStock());
+        assertEquals(1, engine.view().witchTotemStock());
         apply(engine, engine.proposeFinish(UUID.randomUUID(), new RoundResult(RoundResult.Kind.FAILED, null, "test")));
-        assertEquals(0, engine.view().traderTotemStock());
+        assertEquals(0, engine.view().witchTotemStock());
         assertTrue(TotemTrade.availability(engine.view(), buyer).obstacles().contains(TotemTrade.Obstacle.CLOSED));
+        assertEquals(MerchantRecord.NONE, Participant.joining(buyer, "Monster").merchant(), "A new round's player starts with none");
     }
 }

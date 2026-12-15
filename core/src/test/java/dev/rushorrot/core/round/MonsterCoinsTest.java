@@ -43,7 +43,7 @@ class MonsterCoinsTest {
     }
 
     @Test void campCoinTransfersPreserveOrdersAndAllowGiftsBeforeRevival() {
-        var wallet = chosen(90).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        var wallet = chosen(90).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4);
         var engine = engine(humanParticipant(), deployedMonster().withWallet(wallet));
         accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, monster, 1, 3));
         accept(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, monster, 1, 0, 1));
@@ -93,14 +93,14 @@ class MonsterCoinsTest {
         assertEquals(RulesConfig.MAX_KEY_LIMIT, MonsterCoins.limit(RULES, ShopOffer.TRIAL_KEY));
         assertEquals(RulesConfig.MAX_KEY_LIMIT, MonsterCoins.limit(RULES, ShopOffer.OMINOUS_KEY));
         for (int i = 0; i < RulesConfig.MAX_KEY_LIMIT; i++) {
-            assertEquals(3, wallet.nextPrice(RULES, ShopOffer.TRIAL_KEY));
-            wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+            assertEquals(4, wallet.nextPrice(RULES, ShopOffer.TRIAL_KEY));
+            wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4);
         }
         assertTrue(wallet.soldOut(RULES, ShopOffer.TRIAL_KEY));
-        assertEquals(500 - 3 * RulesConfig.MAX_KEY_LIMIT, wallet.coins());
+        assertEquals(500 - 4 * RulesConfig.MAX_KEY_LIMIT, wallet.coins());
         for (int i = 0; i < 3; i++) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OMINOUS_KEY, 8);
         assertEquals(8, wallet.nextPrice(RULES, ShopOffer.OMINOUS_KEY));
-        assertEquals(3 * RulesConfig.MAX_KEY_LIMIT + 3 * 8, MonsterCoins.paid(RULES, ShopOffer.TRIAL_KEY,
+        assertEquals(4 * RulesConfig.MAX_KEY_LIMIT + 3 * 8, MonsterCoins.paid(RULES, ShopOffer.TRIAL_KEY,
                 RulesConfig.MAX_KEY_LIMIT, RulesConfig.MAX_KEY_LIMIT)
                 + MonsterCoins.paid(RULES, ShopOffer.OMINOUS_KEY, 3, 3));
     }
@@ -131,16 +131,16 @@ class MonsterCoinsTest {
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 8)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 16)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SWIFTNESS, 10)
-                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4);
         var skeleton = wallet.chooseRole();
-        assertEquals(100 - 8 - 16 - 10 - 3, skeleton.coins(), "nothing is refunded");
+        assertEquals(100 - 8 - 16 - 10 - 4, skeleton.coins(), "nothing is refunded");
         assertEquals(wallet.emeralds(), skeleton.emeralds());
         assertEquals(wallet.order(), skeleton.order(), "the zombie's eggs wait in the camp");
         assertEquals(wallet.bought(), skeleton.bought());
         var creeper = skeleton.chooseRole();
         assertEquals(skeleton.coins(), creeper.coins());
         assertEquals(wallet.order(), creeper.order());
-        assertEquals(3, creeper.nextPrice(RULES, ShopOffer.TRIAL_KEY));
+        assertEquals(4, creeper.nextPrice(RULES, ShopOffer.TRIAL_KEY));
         assertEquals(32, creeper.nextPrice(RULES, ShopOffer.ADULT_EGG), "the eggs still count toward their price");
 
         var asSkeleton = skeleton.deploy(RULES, MonsterRole.SKELETON);
@@ -159,8 +159,8 @@ class MonsterCoinsTest {
 
     @Test void openedArmourIsUnwornUntilPutOnAndTakingItOffLeavesTheSlotBare() {
         var wallet = chosen(200)
-                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
-                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
+                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.HEAD, Set.of(MonsterRole.ZOMBIE), "iron")
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.HEAD, Set.of(MonsterRole.ZOMBIE), "gold");
         assertTrue(wallet.gear().stream().noneMatch(MonsterWallet.GearPiece::worn), "nothing is put on for the monster");
@@ -176,7 +176,7 @@ class MonsterCoinsTest {
         assertEquals(List.of(false, false), worn(bare.gear()), "a piece taken off leaves the slot bare");
         assertEquals(List.of(false, false), worn(bare.deploy(RULES, MonsterRole.ZOMBIE).activeGear()));
         assertThrows(IllegalStateException.class, () -> wallet.wearGear(9));
-        var sword = chosen(10).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+        var sword = chosen(10).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.MAINHAND, Set.of(MonsterRole.ZOMBIE), "sword");
         assertThrows(IllegalArgumentException.class, () -> sword.wearGear(0));
     }
@@ -188,15 +188,15 @@ class MonsterCoinsTest {
     @Test void deploymentFreezesTheKitKeepsUnopenedKeysAndCancellationRestoresIt() {
         var wallet = chosen(200)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.BABY_EGG, 20)
-                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
-                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
+                .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.HEAD, Set.of(MonsterRole.ZOMBIE, MonsterRole.SKELETON), "helmet")
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.MAINHAND, Set.of(MonsterRole.SKELETON), "bow");
-        assertEquals(200 - 20 - 3 - 3, wallet.coins());
+        assertEquals(200 - 20 - 4 - 4, wallet.coins());
         wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OMINOUS_KEY, 8)
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OMINOUS_KEY, 8);
         var deployed = wallet.deploy(RULES, MonsterRole.ZOMBIE);
-        assertEquals(158, deployed.coins(), "unopened keys are not refunded");
+        assertEquals(156, deployed.coins(), "unopened keys are not refunded");
         assertEquals(wallet.emeralds(), deployed.emeralds());
         assertEquals(2, deployed.ordered(ShopOffer.OMINOUS_KEY), "unopened keys wait in the camp");
         assertEquals(0, deployed.carried(ShopOffer.OMINOUS_KEY));
@@ -219,7 +219,7 @@ class MonsterCoinsTest {
 
     @Test void theKeyLimitCountsOnlyUnopenedKeys() {
         var wallet = chosen(500);
-        for (int i = 0; i < 10; i++) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        for (int i = 0; i < 10; i++) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4);
         for (int i = 0; i < 9; i++)
             wallet = wallet.openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.MAINHAND, Set.of(MonsterRole.ZOMBIE), "sword" + i)
                     .storeGear(i);
@@ -227,7 +227,7 @@ class MonsterCoinsTest {
         var ended = wallet.deploy(RULES, MonsterRole.ZOMBIE).endSortie();
         assertEquals(1, ended.bought(ShopOffer.TRIAL_KEY));
         assertEquals(1, ended.ordered(ShopOffer.TRIAL_KEY));
-        for (int i = 1; i < RulesConfig.MAX_KEY_LIMIT; i++) ended = ended.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3);
+        for (int i = 1; i < RulesConfig.MAX_KEY_LIMIT; i++) ended = ended.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4);
         assertTrue(ended.soldOut(RULES, ShopOffer.TRIAL_KEY), "the limit counts unopened keys");
         assertEquals(RulesConfig.MAX_KEY_LIMIT, ended.ordered(ShopOffer.TRIAL_KEY));
     }
@@ -253,17 +253,18 @@ class MonsterCoinsTest {
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
                 List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
         var wallet = engine.committed().participants().get(human).wallet();
-        assertEquals(6, wallet.coins());
+        assertEquals(0, wallet.coins(), "Nothing enters the wallet at the death");
+        assertEquals(new MonsterWallet.Dues(1, 0, 28, 0, 0), wallet.dues(), "Died with a totem: no coin fund, the emeralds owed");
         assertFalse(wallet.roleChosen());
         accept(engine, engine.proposeRevival(UUID.randomUUID(), round, human, 1, 0));
         var revived = engine.committed().participants().get(human);
         assertEquals(MonsterWallet.EMPTY, revived.wallet(), "Coins and paid goods never outlive the monster");
         assertEquals(0, revived.lifeHumanNanos(), "The revived life starts its survival time from zero");
-        assertEquals(6, revived.wallet().becameMonster(6, 16).coins(), "The next monster life gets the gift again");
+        assertEquals(8, revived.wallet().becameMonster(1, 8, 28).dues().starterCoins(), "The next monster life is owed the fund again");
     }
 
     @Test void theStartingFundFollowsTheStarsTheHumanDiedWith() {
-        assertEquals(List.of(6, 10, 15, 22, 30), java.util.stream.IntStream.rangeClosed(1, 5)
+        assertEquals(List.of(8, 32, 52, 68, 80), java.util.stream.IntStream.rangeClosed(1, 5)
                 .mapToObj(stars -> MonsterCoins.starter(RULES, stars)).toList());
         assertTrue(MonsterCoins.starter(RULES, 5) >= MonsterCoins.creeperUnlockPrice(RULES), "Five stars can unlock the creeper at once");
         // 15 kills score 30 threat: four stars, whatever the other human's stars.
@@ -274,7 +275,7 @@ class MonsterCoinsTest {
         var engine = engine(humanParticipant().withThreat(new HumanThreat(1, 15, 0, Set.of())), other);
         assertEquals(4, Bounty.standing(RULES, engine.committed().participants(), human).stars());
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
-        assertEquals(22, engine.committed().participants().get(human).wallet().coins());
+        assertEquals(new MonsterWallet.Dues(4, 68, 108, 0, 0), engine.committed().participants().get(human).wallet().dues());
     }
 
     @Test void theStartingFundIsConfiguredForEveryStarAndNeverFalls() {
@@ -336,7 +337,9 @@ class MonsterCoinsTest {
         var engine = engine(humanParticipant(), deployedMonster());
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
                 List.of(new RoundDeath(human, 1, 0, Optional.empty(), true)), null));
-        assertEquals(6, engine.committed().participants().get(human).wallet().coins(), "Only the transformation gift applies");
+        var wallet = engine.committed().participants().get(human).wallet();
+        assertEquals(0, wallet.coins(), "Nothing is paid at the death");
+        assertEquals(8, wallet.dues().starterCoins(), "Only the coin fund is owed");
     }
 
     @Test void survivalTimeCountsOnlyTheCurrentOnlineLife() {
@@ -387,7 +390,7 @@ class MonsterCoinsTest {
     }
 
     @Test void snapshotsRoundTripTheWallet() {
-        var wallet = chosen(80).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 3)
+        var wallet = chosen(80).buy(RULES, MonsterRole.ZOMBIE, ShopOffer.TRIAL_KEY, 4)
                 .openVault(RULES, ShopOffer.TRIAL_KEY, MonsterWallet.GearSlot.CHEST, Set.of(MonsterRole.ZOMBIE), "{id:\"chest\"}")
                 .buy(RULES, MonsterRole.ZOMBIE, ShopOffer.ADULT_EGG, 8)
                 .creditDamage(human, 1_234, 1500, 20_000);
@@ -395,8 +398,8 @@ class MonsterCoinsTest {
         var snapshot = new RoundSnapshot(round, 1, 2, 3, RULES, RoundPhase.RUNNING, PauseReason.NONE, 0, 0,
                 Map.of(monster, player), false, false, null);
         assertEquals(snapshot, RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(snapshot)));
-        assertEquals(11_000, player.wallet().sortieInvestment(), "the key's price on the chest plus the egg");
-        assertEquals(3, player.wallet().activeGear().getFirst().paid());
+        assertEquals(12_000, player.wallet().sortieInvestment(), "the key's price on the chest plus the egg");
+        assertEquals(4, player.wallet().activeGear().getFirst().paid());
     }
 
     @Test void pricesMustFitTwoEmeraldStacksAfterDoubling() {
@@ -455,14 +458,14 @@ class MonsterCoinsTest {
         assertThrows(IllegalArgumentException.class, () -> ShopOffer.fromId("charged"));
     }
 
-    @Test void monsterBoxesDoubleToAHundredAndOnlyZombiesBuyThem() {
+    @Test void monsterBoxesDoubleTo104AndOnlyZombiesBuyThem() {
         var wallet = chosen(200);
-        for (int price : new int[] {25, 50, 100}) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.MONSTER_BOX, price);
+        for (int price : new int[] {26, 52, 104}) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.MONSTER_BOX, price);
         assertEquals(3, wallet.ordered(ShopOffer.MONSTER_BOX));
         assertTrue(wallet.soldOut(RULES, ShopOffer.MONSTER_BOX));
         assertEquals(3, wallet.deploy(RULES, MonsterRole.ZOMBIE).carried(ShopOffer.MONSTER_BOX));
         assertThrows(IllegalStateException.class, () -> chosen(100).chooseRole()
-                .buy(RULES, MonsterRole.SKELETON, ShopOffer.MONSTER_BOX, 25));
+                .buy(RULES, MonsterRole.SKELETON, ShopOffer.MONSTER_BOX, 26));
     }
 
     @Test void blindBoxesLeadTheWitchPotionsOnTheShelf() {
@@ -473,23 +476,72 @@ class MonsterCoinsTest {
 
     @Test void longerBlessingsBreadCoalAndArrowsKeepOnePrice() {
         var wallet = MonsterWallet.EMPTY.creditEmeralds(330);
-        for (var entry : Map.of(ShopOffer.LONGER_BLESSING, 30, ShopOffer.BREAD, 20, ShopOffer.COAL, 20, ShopOffer.ARROWS, 20).entrySet()) {
+        for (var entry : Map.of(ShopOffer.LONGER_BLESSING, 20, ShopOffer.BREAD, 20, ShopOffer.COAL, 20, ShopOffer.ARROWS, 20).entrySet()) {
             var offer = entry.getKey();
             for (int bought = 0; bought < 3; bought++) wallet = wallet.buy(RULES, MonsterRole.ZOMBIE, offer, entry.getValue());
             assertTrue(wallet.soldOut(RULES, offer), offer + " is sold three times");
         }
-        assertEquals(330 - 3 * (30 + 20 + 20 + 20), wallet.emeralds());
-        assertEquals(20, wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OAK_LOGS, 10).nextPrice(RULES, ShopOffer.OAK_LOGS),
+        assertEquals(330 - 3 * (20 + 20 + 20 + 20), wallet.emeralds());
+        for (var flat : List.of(ShopOffer.FIRE_CHARGE, ShopOffer.ENDER_PEARL, ShopOffer.BED))
+            assertEquals(MonsterCoins.price(RULES, flat, 0), MonsterCoins.price(RULES, flat, 2), flat + " keeps one price");
+        assertEquals(16, wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OAK_LOGS, 8).nextPrice(RULES, ShopOffer.OAK_LOGS),
                 "Other repeatable supplies still double");
+        assertEquals(List.of(32, 64, 128), java.util.stream.IntStream.range(0, 3)
+                .mapToObj(n -> MonsterCoins.price(RULES, ShopOffer.BLAZE_ROD, n)).toList(), "Blaze rods: 32, 64, 128");
     }
 
-    @Test void theRevivalShelfRunsByBasePrice() {
-        assertEquals(List.of(ShopOffer.OAK_LOGS, ShopOffer.IRON_BUCKET, ShopOffer.BELL, ShopOffer.COAL, ShopOffer.ARROWS,
-                ShopOffer.BREAD, ShopOffer.LONGER_BLESSING, ShopOffer.BONUS_CHEST, ShopOffer.IRON_PICKAXE, ShopOffer.SHIELD,
-                ShopOffer.FLINT_AND_STEEL), Emeralds.revivalShelf(RULES), "Cheapest first; equal prices keep declaration order");
-        var values = new java.util.HashMap<>(RULES.combatValues());
-        values.put("emerald.price.shield", 5.0); // an operator's own price moves the shield to the front
-        assertEquals(ShopOffer.SHIELD, Emeralds.revivalShelf(rules(values)).getFirst());
+    @Test void theRevivalShelfKeepsItsFixedOrderWhateverThePrices() {
+        assertEquals(List.of(ShopOffer.STRONGHOLD_COMPASS, ShopOffer.OAK_LOGS, ShopOffer.BREAD, ShopOffer.BELL,
+                ShopOffer.LONGER_BLESSING, ShopOffer.BONUS_CHEST, ShopOffer.COAL, ShopOffer.IRON_BUCKET, ShopOffer.SHIELD,
+                ShopOffer.IRON_SWORD, ShopOffer.IRON_AXE, ShopOffer.IRON_PICKAXE, ShopOffer.IRON_HELMET,
+                ShopOffer.IRON_CHESTPLATE, ShopOffer.IRON_LEGGINGS, ShopOffer.IRON_BOOTS, ShopOffer.BOW, ShopOffer.ARROWS,
+                ShopOffer.DIAMOND_SWORD, ShopOffer.DIAMOND_AXE, ShopOffer.DIAMOND_PICKAXE, ShopOffer.DIAMOND_HELMET,
+                ShopOffer.DIAMOND_CHESTPLATE, ShopOffer.DIAMOND_LEGGINGS, ShopOffer.DIAMOND_BOOTS, ShopOffer.OBSIDIAN,
+                ShopOffer.FIRE_CHARGE, ShopOffer.GOLDEN_HELMET, ShopOffer.BLAZE_ROD, ShopOffer.ENDER_PEARL, ShopOffer.BED),
+                Emeralds.REVIVAL_SHELF, "The stronghold compass first, then the table of 1.2 top to bottom");
+    }
+
+    /** docs/plan/复生补给解锁与商人对话.md 1.2: base price and limit of every revival supply. */
+    @Test void revivalSuppliesArePricedAndLimitedByTheTable() {
+        var table = new java.util.LinkedHashMap<ShopOffer, List<Integer>>();
+        table.put(ShopOffer.STRONGHOLD_COMPASS, List.of(1, 1)); table.put(ShopOffer.OAK_LOGS, List.of(8, 3));
+        table.put(ShopOffer.BREAD, List.of(20, 3)); table.put(ShopOffer.BELL, List.of(16, 1));
+        table.put(ShopOffer.LONGER_BLESSING, List.of(20, 3)); table.put(ShopOffer.BONUS_CHEST, List.of(28, 1));
+        table.put(ShopOffer.COAL, List.of(20, 3)); table.put(ShopOffer.IRON_BUCKET, List.of(16, 1));
+        table.put(ShopOffer.SHIELD, List.of(36, 1)); table.put(ShopOffer.IRON_SWORD, List.of(24, 1));
+        table.put(ShopOffer.IRON_AXE, List.of(28, 1)); table.put(ShopOffer.IRON_PICKAXE, List.of(36, 1));
+        table.put(ShopOffer.IRON_HELMET, List.of(16, 1)); table.put(ShopOffer.IRON_CHESTPLATE, List.of(28, 1));
+        table.put(ShopOffer.IRON_LEGGINGS, List.of(24, 1)); table.put(ShopOffer.IRON_BOOTS, List.of(16, 1));
+        table.put(ShopOffer.BOW, List.of(24, 1)); table.put(ShopOffer.ARROWS, List.of(20, 3));
+        table.put(ShopOffer.DIAMOND_SWORD, List.of(40, 1)); table.put(ShopOffer.DIAMOND_AXE, List.of(48, 1));
+        table.put(ShopOffer.DIAMOND_PICKAXE, List.of(52, 1)); table.put(ShopOffer.DIAMOND_HELMET, List.of(36, 1));
+        table.put(ShopOffer.DIAMOND_CHESTPLATE, List.of(64, 1)); table.put(ShopOffer.DIAMOND_LEGGINGS, List.of(56, 1));
+        table.put(ShopOffer.DIAMOND_BOOTS, List.of(32, 1)); table.put(ShopOffer.OBSIDIAN, List.of(40, 1));
+        table.put(ShopOffer.FIRE_CHARGE, List.of(8, 2)); table.put(ShopOffer.GOLDEN_HELMET, List.of(20, 1));
+        table.put(ShopOffer.BLAZE_ROD, List.of(32, 3)); table.put(ShopOffer.ENDER_PEARL, List.of(24, 6));
+        table.put(ShopOffer.BED, List.of(16, 3));
+        assertEquals(Emeralds.REVIVAL_SHELF, List.copyOf(table.keySet()), "Every revival supply is in the table");
+        table.forEach((offer, row) -> {
+            assertEquals(row.get(0), MonsterCoins.price(RULES, offer, 0), offer + " base price");
+            assertEquals(row.get(1), MonsterCoins.limit(RULES, offer), offer + " limit");
+        });
+        assertThrows(IllegalArgumentException.class, () -> ShopOffer.fromId("flintAndSteel"), "Flint and steel left the shelf");
+        assertFalse(RULES.combatValues().containsKey("emerald.price.flintAndSteel"));
+    }
+
+    @Test void eachRevivalSupplyIsUnlockedByTheDeedsOfTheTable() {
+        assertEquals(List.of(ShopOffer.OAK_LOGS, ShopOffer.BREAD, ShopOffer.BELL, ShopOffer.LONGER_BLESSING, ShopOffer.BONUS_CHEST),
+                Emeralds.REVIVAL_SHELF.stream().filter(offer -> offer.unlocked(Deeds.NONE)).toList(), "Five are unconditional");
+        assertEquals(java.util.Set.of(Deed.STRONGHOLD, Deed.NETHER_FORTRESS), ShopOffer.STRONGHOLD_COMPASS.unlockedBy());
+        var fortress = Deeds.NONE.with(Deeds.Note.reached(Deed.NETHER_FORTRESS, new StructurePlace(1, 2, 3)));
+        assertTrue(ShopOffer.STRONGHOLD_COMPASS.unlocked(fortress), "Either structure unlocks the compass");
+        assertTrue(ShopOffer.STRONGHOLD_COMPASS.unlocked(Deeds.NONE.with(Deeds.Note.reached(Deed.STRONGHOLD, new StructurePlace(1, 2, 3)))));
+        assertEquals(java.util.Set.of(Deed.CRAFTED_DIAMOND_CHESTPLATE), ShopOffer.DIAMOND_CHESTPLATE.unlockedBy());
+        var barter = Deeds.NONE.with(Deeds.Note.of(Deed.PIGLIN_BARTER));
+        assertTrue(ShopOffer.GOLDEN_HELMET.unlocked(barter) && ShopOffer.OBSIDIAN.unlocked(barter),
+                "A piglin barter is a nether exploration too");
+        assertFalse(ShopOffer.BLAZE_ROD.unlocked(barter));
+        for (var offer : ShopOffer.values()) if (!offer.revival()) assertTrue(offer.unlockedBy().isEmpty(), offer + " is the witch's");
     }
 
     private static RulesConfig rules(Map<String, Double> values) {
@@ -519,19 +571,38 @@ class MonsterCoinsTest {
     @Test void aTotemHolderIsSoldRevivalSuppliesAndNothingElse() {
         var engine = totemHolder(400);
         assertFalse(engine.committed().participants().get(human).wallet().roleChosen(), "No role is needed for supplies");
-        buy(engine, ShopOffer.BONUS_CHEST, 35);
-        buy(engine, ShopOffer.LONGER_BLESSING, 30);
-        buy(engine, ShopOffer.LONGER_BLESSING, 30);
-        buy(engine, ShopOffer.LONGER_BLESSING, 30);
+        buy(engine, ShopOffer.BONUS_CHEST, 28);
+        buy(engine, ShopOffer.LONGER_BLESSING, 20);
+        buy(engine, ShopOffer.LONGER_BLESSING, 20);
+        buy(engine, ShopOffer.LONGER_BLESSING, 20);
         assertThrows(IllegalStateException.class, () -> engine.proposeShopPurchase(UUID.randomUUID(), round, human, 1, 0,
-                ShopOffer.LONGER_BLESSING, 30), "Five minutes is the cap");
+                ShopOffer.LONGER_BLESSING, 20), "Five minutes is the cap");
         assertThrows(IllegalStateException.class, () -> engine.proposeShopPurchase(UUID.randomUUID(), round, human, 1, 0,
-                ShopOffer.BONUS_CHEST, 70), "One bonus chest");
+                ShopOffer.BONUS_CHEST, 56), "One bonus chest");
         var sortieGoods = assertThrows(Refusal.Exception.class, () -> engine.proposeShopPurchase(UUID.randomUUID(), round, human, 1, 0,
                 ShopOffer.SWIFTNESS, 10));
         assertEquals(Refusal.REVIVAL_FIRST, sortieGoods.refusal());
-        assertEquals(400 + 16 - 35 - 3 * 30, engine.committed().participants().get(human).wallet().emeralds());
-        assertEquals(6, engine.committed().participants().get(human).wallet().coins(), "Supplies take no coins");
+        assertEquals(400 - 28 - 3 * 20, engine.committed().participants().get(human).wallet().emeralds(), "The death's emeralds still wait");
+        assertEquals(0, engine.committed().participants().get(human).wallet().coins(), "Supplies take no coins, and dying with a totem owes none");
+    }
+
+    @Test void aLockedSupplyIsRefusedUntilTheHumansDeedUnlocksIt() {
+        var other = Participant.of(UUID.randomUUID(), "Other", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1;
+        });
+        var engine = engine(humanParticipant().withWallet(MonsterWallet.EMPTY.creditEmeralds(200)), other);
+        accept(engine, engine.proposeDeed(UUID.randomUUID(), round, human, 1, Deeds.Note.of(Deed.STONE_AGE)));
+        accept(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, human, 1, 0, 1));
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
+        var locked = assertThrows(IllegalStateException.class, () -> engine.proposeShopPurchase(UUID.randomUUID(), round, human, 1, 0,
+                ShopOffer.IRON_BUCKET, 16), "来硬的 was never reached");
+        assertFalse(locked instanceof Refusal.Exception, "Refused like a supply bought without a totem");
+        assertThrows(IllegalStateException.class, () -> engine.proposeShopPurchase(UUID.randomUUID(), round, human, 1, 0,
+                ShopOffer.STRONGHOLD_COMPASS, 1), "No stronghold or fortress reached");
+        buy(engine, ShopOffer.COAL, 20);
+        buy(engine, ShopOffer.OAK_LOGS, 8);
+        assertEquals(1, engine.committed().participants().get(human).wallet().bought(ShopOffer.COAL), "石器时代 unlocked the coal");
     }
 
     @Test void aMonsterWithoutATotemIsNeverSoldRevivalSupplies() {
@@ -544,19 +615,19 @@ class MonsterCoinsTest {
         var engine = totemHolder(400);
         buy(engine, ShopOffer.BREAD, 20);
         buy(engine, ShopOffer.BREAD, 20);
-        buy(engine, ShopOffer.BONUS_CHEST, 35);
-        buy(engine, ShopOffer.LONGER_BLESSING, 30);
+        buy(engine, ShopOffer.BONUS_CHEST, 28);
+        buy(engine, ShopOffer.LONGER_BLESSING, 20);
         accept(engine, engine.proposeRevival(UUID.randomUUID(), round, human, 1, 0));
         var revived = engine.committed().participants().get(human);
         assertEquals(MonsterWallet.EMPTY, revived.wallet(), "Leftover coins and emeralds still do not outlive the monster");
-        assertEquals(Map.of(ShopOffer.BREAD, 2, ShopOffer.BONUS_CHEST, 1, ShopOffer.LONGER_BLESSING, 1), revived.witch().supplyOf(2));
-        assertTrue(revived.witch().supplyOf(1).isEmpty());
-        assertTrue(revived.witch().landingPending(2));
-        assertEquals(160_000, revived.witch().blessingMillis(2), "90 s and one 70 s step");
+        assertEquals(Map.of(ShopOffer.BREAD, 2, ShopOffer.BONUS_CHEST, 1, ShopOffer.LONGER_BLESSING, 1), revived.merchant().supplyOf(2));
+        assertTrue(revived.merchant().supplyOf(1).isEmpty());
+        assertTrue(revived.merchant().landingPending(2));
+        assertEquals(160_000, revived.merchant().blessingMillis(2), "90 s and one 70 s step");
         assertThrows(IllegalStateException.class, () -> engine.proposeRevivalSupplyLanded(UUID.randomUUID(), round, human, 1));
         accept(engine, engine.proposeRevivalSupplyLanded(UUID.randomUUID(), round, human, 2));
-        assertFalse(engine.committed().participants().get(human).witch().landingPending(2));
-        assertEquals(160_000, engine.committed().participants().get(human).witch().blessingMillis(2), "Landing keeps the record");
+        assertFalse(engine.committed().participants().get(human).merchant().landingPending(2));
+        assertEquals(160_000, engine.committed().participants().get(human).merchant().blessingMillis(2), "Landing keeps the record");
         assertThrows(IllegalStateException.class, () -> engine.proposeRevivalSupplyLanded(UUID.randomUUID(), round, human, 2),
                 "Delivered once");
     }
@@ -565,28 +636,34 @@ class MonsterCoinsTest {
         var engine = totemHolder(0);
         accept(engine, engine.proposeRevival(UUID.randomUUID(), round, human, 1, 0));
         var revived = engine.committed().participants().get(human);
-        assertFalse(revived.witch().landingPending(2));
-        assertEquals(90_000, revived.witch().blessingMillis(2));
+        assertFalse(revived.merchant().landingPending(2));
+        assertEquals(90_000, revived.merchant().blessingMillis(2));
         assertThrows(IllegalStateException.class, () -> engine.proposeRevivalSupplyLanded(UUID.randomUUID(), round, human, 2));
     }
 
     @Test void theWitchGuideIsSeenOncePerRoundAcrossLives() {
         var engine = totemHolder(0);
-        accept(engine, engine.proposeWitchGuideSeen(UUID.randomUUID(), round, human));
-        assertThrows(IllegalStateException.class, () -> engine.proposeWitchGuideSeen(UUID.randomUUID(), round, human));
-        assertThrows(IllegalStateException.class, () -> engine.proposeWitchGuideSeen(UUID.randomUUID(), UUID.randomUUID(), human));
+        var guide = MerchantRecord.Memo.WITCH_GUIDE;
+        accept(engine, engine.proposeMerchantMemo(UUID.randomUUID(), round, human, guide));
+        assertThrows(IllegalStateException.class, () -> engine.proposeMerchantMemo(UUID.randomUUID(), round, human, guide));
+        assertThrows(IllegalStateException.class, () -> engine.proposeMerchantMemo(UUID.randomUUID(), UUID.randomUUID(), human, guide));
+        for (var memo : List.of(MerchantRecord.Memo.WITCH_TOTEM_TALK, MerchantRecord.Memo.TRADER_GUIDE)) {
+            assertFalse(engine.committed().participants().get(human).merchant().seen(memo), "Each talk is remembered apart");
+            accept(engine, engine.proposeMerchantMemo(UUID.randomUUID(), round, human, memo));
+        }
         accept(engine, engine.proposeRevival(UUID.randomUUID(), round, human, 1, 0));
         accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round, List.of(new RoundDeath(human, 2, 0, Optional.empty())), null));
-        assertTrue(engine.committed().participants().get(human).witch().guideSeen(), "A second death does not repeat the guide");
+        var record = engine.committed().participants().get(human).merchant();
+        assertTrue(record.witchGuideSeen() && record.witchTotemTalk() && record.traderGuideSeen(), "A second death repeats no talk");
     }
 
     @Test void theBlessingGrowsByStepsUpToFiveMinutes() {
         for (int bought = 0; bought <= 4; bought++) {
-            var record = bought == 0 ? WitchRecord.NONE : WitchRecord.NONE.supplied(3, Map.of(ShopOffer.LONGER_BLESSING, bought));
+            var record = bought == 0 ? MerchantRecord.NONE : MerchantRecord.NONE.supplied(3, Map.of(ShopOffer.LONGER_BLESSING, bought));
             assertEquals(Math.min(300_000, 90_000 + 70_000L * bought), record.blessingMillis(3));
         }
-        assertThrows(IllegalArgumentException.class, () -> WitchRecord.NONE.supplied(2, Map.of(ShopOffer.SWIFTNESS, 1)));
-        assertThrows(IllegalArgumentException.class, () -> new WitchRecord(false, 0, Map.of(ShopOffer.BREAD, 1), false));
+        assertThrows(IllegalArgumentException.class, () -> MerchantRecord.NONE.supplied(2, Map.of(ShopOffer.SWIFTNESS, 1)));
+        assertThrows(IllegalArgumentException.class, () -> new MerchantRecord(false, false, false, 0, 0, Map.of(ShopOffer.BREAD, 1), false));
     }
 
     @Test void eachFormsPermanentUpgradesLeadItsSortieShelf() {
@@ -623,26 +700,6 @@ class MonsterCoinsTest {
     private static RulesConfig withValues(Map<String, Double> values) {
         return new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(),
                 RULES.generationRule(), values, RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis());
-    }
-
-    @Test void theTraderCallsOnlyWhileARevivalSupplyIsStillAffordable() {
-        // docs/plan/流浪商人与绿宝石.md 2.3: the cheapest supply is five oak logs at 10 emeralds.
-        assertFalse(MonsterWallet.EMPTY.creditEmeralds(9).affordsRevivalSupply(RULES), "Nine emeralds buy nothing");
-        assertFalse(MonsterWallet.EMPTY.credit(1000).affordsRevivalSupply(RULES), "Coins buy no revival supply");
-        var wallet = MonsterWallet.EMPTY.creditEmeralds(10);
-        assertTrue(wallet.affordsRevivalSupply(RULES));
-        assertFalse(wallet.revivalSupplied());
-        var bought = wallet.buy(RULES, MonsterRole.ZOMBIE, ShopOffer.OAK_LOGS, 10);
-        assertTrue(bought.revivalSupplied(), "Any supply bought counts");
-        assertFalse(MonsterWallet.EMPTY.credit(30).chooseRole().buy(RULES, MonsterRole.ZOMBIE, ShopOffer.SWIFTNESS,
-                MonsterCoins.price(RULES, ShopOffer.SWIFTNESS, 0)).revivalSupplied(), "Sortie goods are no revival supply");
-
-        var rich = MonsterWallet.EMPTY.creditEmeralds(10_000);
-        for (var offer : Emeralds.revivalShelf(RULES))
-            for (int n = 0; n < MonsterCoins.limit(RULES, offer); n++)
-                rich = rich.buy(RULES, MonsterRole.ZOMBIE, offer, rich.nextPrice(RULES, offer));
-        assertTrue(rich.emeralds() > 0, "Emeralds are left over");
-        assertFalse(rich.affordsRevivalSupply(RULES), "A sold-out shelf has nothing left to sell");
     }
 
     @Test void deployingNeverCarriesRevivalSupplies() {

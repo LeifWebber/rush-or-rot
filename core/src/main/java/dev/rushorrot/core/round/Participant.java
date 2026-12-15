@@ -18,13 +18,17 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
                           long monsterCooldownNanos, int monsterDeploymentSequence,
                           MonsterWallet wallet,
                           long lifeHumanNanos, boolean entering, HumanThreat threat, Map<UUID, Long> huntLocks,
-                          WitchRecord witch, Sortie sortie, boolean shelterWaived, Trophies trophies,
-                          PlayerSkin skin, MonsterKills monsterKills, StrongholdPlace stronghold) {
+                          MerchantRecord merchant, Sortie sortie, boolean shelterWaived, Trophies trophies,
+                          PlayerSkin skin, MonsterKills monsterKills, Deeds deeds) {
     public Participant {
-        Objects.requireNonNull(monsterKills);
-        Objects.requireNonNull(threat); Objects.requireNonNull(witch); Objects.requireNonNull(sortie);
+        Objects.requireNonNull(monsterKills); Objects.requireNonNull(deeds);
+        Objects.requireNonNull(threat); Objects.requireNonNull(merchant); Objects.requireNonNull(sortie);
         Objects.requireNonNull(trophies);
         Objects.requireNonNull(wallet); Objects.requireNonNull(role);
+        // A coin fund never waits beside a revival totem (docs/plan/复生补给解锁与商人对话.md 4.1): however the totem came
+        // (a kill, a totem forced out or picked up, the witch's trade, an administrator), the fund enters the wallet in
+        // the same change. starterFundSettled tells the platform it happened.
+        if (revivalCharges > 0 && wallet.dues().starterCoins() > 0) wallet = wallet.claim(Claim.STARTER_FUND);
         // Only a monster out hunting knows its quarry; a paused body in the camp keeps none.
         if (role != ParticipantRole.MONSTER_DEPLOYED) sortie = Sortie.NONE;
         // A camp monster leaves only onto a chosen human, so a deployed one always has a quarry.
@@ -75,10 +79,26 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
 
     public boolean revivalEntitled() { return revivalCharges > 0; }
 
-    /** One revival totem bought from the wandering trader: one emerald for one charge. */
+    /**
+     * One revival totem bought from the witch: one coin for one charge, and her totem spending starts over. The coin is
+     * not spending, so it is paid around {@link #withWallet}.
+     */
     Participant tradeTotem() {
         var paid = wallet.tradeTotem();
-        return addRevivalCharges(1).copy(c -> c.wallet = paid);
+        var record = merchant.totemBought();
+        return addRevivalCharges(1).copy(c -> { c.wallet = paid; c.merchant = record; });
+    }
+
+    /**
+     * The coin fund that entered {@code after}'s wallet by itself, because the player came by a revival totem before
+     * claiming it at the witch ({@link MonsterWallet.Dues#starterCoins}); 0 when the change did nothing of the kind. A
+     * claim at the witch is never reported here: it leaves the player without a totem.
+     */
+    public static int starterFundSettled(Participant before, Participant after) {
+        Objects.requireNonNull(before); Objects.requireNonNull(after);
+        int owed = before.wallet.dues().starterCoins();
+        return owed > 0 && before.id.equals(after.id) && before.lifeSequence == after.lifeSequence
+                && after.role.isMonster() && after.revivalEntitled() && after.wallet.dues().starterCoins() == 0 ? owed : 0;
     }
 
     /**
@@ -101,7 +121,15 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
 
     Participant withThreat(HumanThreat value) { return copy(c -> c.threat = value); }
 
-    Participant withWallet(MonsterWallet value) { return copy(c -> c.wallet = value); }
+    /**
+     * This participant holding {@code value}. Whatever the new wallet counts as spent beyond the old one
+     * ({@link MonsterWallet.Dues#spent}) also counts toward the witch's totem trade ({@link MerchantRecord#totemSpend}),
+     * which outlives the wallet: the two are always raised together, by the same coins.
+     */
+    Participant withWallet(MonsterWallet value) {
+        int spent = value.dues().spent() - wallet.dues().spent();
+        return copy(c -> { c.wallet = value; if (spent > 0) c.merchant = merchant.spent(spent); });
+    }
 
     /** Preserve participation history; this generation grants no further life or monster actions. */
     public Participant exitCompetition(ParticipantRole destination) {
@@ -116,7 +144,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
     }
 
     /**
-     * This fallen human as a fresh camp monster: the round's history, the remaining revival charges and the witch's
+     * This fallen human as a fresh camp monster: the round's history, the remaining revival charges and the merchants'
      * memory go with it; everything that belonged to the human life is left behind.
      */
     Participant fallToMonster(long cooldown, MonsterWallet startingWallet) {
@@ -125,22 +153,19 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
             d.role = ParticipantRole.MONSTER_LOBBY; d.online = online; d.humanNanos = humanNanos;
             d.joinedAtChallengeNanos = joinedAtChallengeNanos; d.lifeSequence = lifeSequence;
             d.revivalCharges = revivalCharges; d.monsterCooldownNanos = cooldown;
-            d.monsterDeploymentSequence = monsterDeploymentSequence; d.wallet = startingWallet; d.witch = witch;
+            d.monsterDeploymentSequence = monsterDeploymentSequence; d.wallet = startingWallet; d.merchant = merchant;
         }).withRecordOf(this);
     }
 
     /**
-     * The skin, the kill tally and the stronghold found that the round's records keep, carried over to a participant
-     * rebuilt for a new identity.
+     * The skin, the kill tally and the round's deeds (本轮事迹) that the round's records keep, carried over to a
+     * participant rebuilt for a new identity.
      */
     Participant withRecordOf(Participant from) {
-        return copy(c -> { c.skin = from.skin; c.monsterKills = from.monsterKills; c.stronghold = from.stronghold; });
+        return copy(c -> { c.skin = from.skin; c.monsterKills = from.monsterKills; c.deeds = from.deeds; });
     }
 
-    /** The stronghold this participant found this round, if any; a newer find replaces it, across lives and roles. */
-    public Optional<StrongholdPlace> strongholdFound() { return Optional.ofNullable(stronghold); }
-
-    Participant withStronghold(StrongholdPlace value) { return copy(c -> c.stronghold = value); }
+    Participant withDeeds(Deeds value) { return copy(c -> c.deeds = value); }
 
     /** The skin seen as this participant entered; an unknown one never forgets a skin already seen. */
     Participant withSkinSeen(PlayerSkin value) { return value == null ? this : copy(c -> c.skin = value); }
@@ -246,14 +271,14 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         // Revival supplies are the one purchase that outlives the monster: they go with the life the altar starts.
         var supplies = new java.util.EnumMap<ShopOffer, Integer>(ShopOffer.class);
         wallet.order().forEach((offer, count) -> { if (offer.revival()) supplies.put(offer, count); });
-        var record = supplies.isEmpty() ? witch : witch.supplied(life, supplies);
+        var record = supplies.isEmpty() ? merchant : merchant.supplied(life, supplies);
         return copy(c -> {
             c.role = ParticipantRole.HUMAN_ACTIVE; c.online = false; c.ready = false;
             c.lifeSequence = life; c.revivalCharges = revivalCharges - 1;
-            // A revived human starts a new life with no survival time; coins, emeralds, other paid goods and hunt locks
-            // never outlive the monster.
+            // A revived human starts a new life with no survival time; coins, emeralds, what the merchants still owe,
+            // other paid goods and hunt locks never outlive the monster.
             c.monsterCooldownNanos = 0; c.wallet = MonsterWallet.EMPTY; c.lifeHumanNanos = 0;
-            c.entering = online; c.huntLocks = Map.of(); c.witch = record;
+            c.entering = online; c.huntLocks = Map.of(); c.merchant = record;
             c.sortie = Sortie.NONE; c.shelterWaived = false; c.trophies = trophies.revived(life);
         });
     }
@@ -300,7 +325,7 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
 
     Participant withTrophies(Trophies value) { return copy(c -> c.trophies = value); }
 
-    Participant withWitch(WitchRecord value) { return copy(c -> c.witch = value); }
+    Participant withMerchant(MerchantRecord value) { return copy(c -> c.merchant = value); }
 
     Participant withHuntLocks(Map<UUID, Long> locks) { return copy(c -> c.huntLocks = locks); }
 
@@ -329,9 +354,9 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
         public MonsterWallet wallet = MonsterWallet.EMPTY;
         public long lifeHumanNanos; public boolean entering;
         public HumanThreat threat = HumanThreat.NONE; public Map<UUID, Long> huntLocks = Map.of();
-        public WitchRecord witch = WitchRecord.NONE; public Sortie sortie = Sortie.NONE;
+        public MerchantRecord merchant = MerchantRecord.NONE; public Sortie sortie = Sortie.NONE;
         public boolean shelterWaived; public Trophies trophies = Trophies.NONE;
-        public PlayerSkin skin; public MonsterKills monsterKills = MonsterKills.NONE; public StrongholdPlace stronghold;
+        public PlayerSkin skin; public MonsterKills monsterKills = MonsterKills.NONE; public Deeds deeds = Deeds.NONE;
 
         private Draft(UUID id, String name) {
             this.id = id; this.name = name;
@@ -345,15 +370,15 @@ public record Participant(UUID id, String name, ParticipantRole role, boolean on
             monsterCooldownNanos = from.monsterCooldownNanos; monsterDeploymentSequence = from.monsterDeploymentSequence;
             wallet = from.wallet;
             lifeHumanNanos = from.lifeHumanNanos; entering = from.entering; threat = from.threat;
-            huntLocks = from.huntLocks; witch = from.witch; sortie = from.sortie; shelterWaived = from.shelterWaived;
-            trophies = from.trophies; skin = from.skin; monsterKills = from.monsterKills; stronghold = from.stronghold;
+            huntLocks = from.huntLocks; merchant = from.merchant; sortie = from.sortie; shelterWaived = from.shelterWaived;
+            trophies = from.trophies; skin = from.skin; monsterKills = from.monsterKills; deeds = from.deeds;
         }
 
         private Participant build() {
             return new Participant(id, name, role, online, ready, humanNanos, joinedAtChallengeNanos, lifeSequence,
                     revivalCharges, monsterRole, monsterCooldownNanos, monsterDeploymentSequence,
-                    wallet, lifeHumanNanos, entering, threat, huntLocks, witch, sortie,
-                    shelterWaived, trophies, skin, monsterKills, stronghold);
+                    wallet, lifeHumanNanos, entering, threat, huntLocks, merchant, sortie,
+                    shelterWaived, trophies, skin, monsterKills, deeds);
         }
     }
 }

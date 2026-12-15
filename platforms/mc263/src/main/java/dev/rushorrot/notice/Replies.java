@@ -60,9 +60,10 @@ public final class Replies {
             case HUNT_FULL -> "追猎这名人类的怪物已满";
             case KEYS_STORED -> KEYS_STORED;
             case PAUSED -> "比赛已暂停，暂时不能出击";
-            // The emeralds still missing are on the trade's own description; the engine's message only reaches the log.
-            case TOTEM_EMERALDS_SHORT -> "身上的" + Notices.EMERALDS + "还不够，流浪商人不肯换出复生图腾";
-            case TOTEM_OUT_OF_STOCK -> "流浪商人手上没有复生图腾了";
+            // The spending still missing is on the trade's own description; the engine's message only reaches the log.
+            case TOTEM_SPEND_SHORT -> "在女巫那里的消费还不够，换不了复生图腾";
+            case TOTEM_OUT_OF_STOCK -> "女巫手上没有复生图腾了";
+            case NOTHING_TO_CLAIM -> "已经领过了";
             case CREEPER_LOCKED -> "苦力怕的出击资格已用掉 · 回展位付费解锁";
             case CREEPER_NO_QUARRY -> noQuarry(CreeperTicket.ROLE);
             case CREEPER_LOW_STARS -> lowStars(CreeperTicket.ROLE);

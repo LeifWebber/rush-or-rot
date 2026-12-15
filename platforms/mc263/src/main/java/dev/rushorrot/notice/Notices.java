@@ -70,6 +70,8 @@ public final class Notices {
     public static final String EMERALDS = "<<绿宝石>>";
     private static final String EMERALDS_TEXT = "绿宝石";
     private static final Style EMERALD = Style.EMPTY.withColor(ChatFormatting.GREEN).withItalic(false);
+    /** The looks {@link #COINS} and {@link #EMERALDS} wear, for text built as components (the merchants' talks). */
+    public static final Style COIN_STYLE = COIN, EMERALD_STYLE = EMERALD;
     /** Every exact token, the words it stands for and how {@link #format} draws them. */
     private static final java.util.List<Term> TERMS = java.util.List.of(
             new Term(END_PORTAL, END_PORTAL_TEXT, END), new Term(EMERALDS, EMERALDS_TEXT, EMERALD));

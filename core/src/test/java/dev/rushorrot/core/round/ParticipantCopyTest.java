@@ -30,14 +30,15 @@ class ParticipantCopyTest {
     private static final MonsterWallet OTHER_WALLET = new MonsterWallet(11, false,
             Map.of(), Map.of(ShopOffer.SWIFTNESS, 4), Map.of(), List.of(), List.of(), 0, Map.of());
     private static final HumanThreat THREAT = new HumanThreat(3, 2, 0, Set.of());
-    private static final WitchRecord WITCH = new WitchRecord(true, 1, Map.of(ShopOffer.IRON_BUCKET, 1), true);
+    private static final MerchantRecord WITCH = new MerchantRecord(true, false, false, 0, 1, Map.of(ShopOffer.IRON_BUCKET, 1), true);
     private static final Trophy HELD = new Trophy(new UUID(7, 1), QUARRY, "Quarry", 3, "nether", 400, "\"held\"", "skin");
     private static final Trophy CARRIED = new Trophy(new UUID(7, 2), OTHER, "Other", 1, "end", 300, "\"carried\"", "");
     private static final Trophies TROPHIES = new Trophies(List.of(HELD), 2, List.of(CARRIED));
     private static final Map<UUID, Long> LOCKS = Map.of(HUNTED_1, 800L, HUNTED_2, 200L);
     private static final PlayerSkin SKIN = new PlayerSkin("textures", "signature");
     private static final MonsterKills KILLS = new MonsterKills(2, 900);
-    private static final StrongholdPlace STRONGHOLD = new StrongholdPlace(1_200, 30, -640);
+    private static final StructurePlace STRONGHOLD = new StructurePlace(1_200, 30, -640);
+    private static final Deeds DEEDS = new Deeds(Set.of(Deed.STONE_AGE, Deed.CRAFTED_IRON_PICKAXE), STRONGHOLD, null);
 
     /** A monster out on a sortie that is still landing: every field but {@code ready} differs from its default. */
     private static Participant deployed() {
@@ -45,9 +46,9 @@ class ParticipantCopyTest {
             d.role = ParticipantRole.MONSTER_DEPLOYED; d.humanNanos = 9_000; d.joinedAtChallengeNanos = 500;
             d.lifeSequence = 3; d.revivalCharges = 4; d.monsterRole = MonsterRole.SKELETON;
             d.monsterCooldownNanos = 7_000; d.monsterDeploymentSequence = 5; d.wallet = WALLET;
-            d.lifeHumanNanos = 2_000; d.entering = true; d.threat = THREAT; d.huntLocks = LOCKS; d.witch = WITCH;
+            d.lifeHumanNanos = 2_000; d.entering = true; d.threat = THREAT; d.huntLocks = LOCKS; d.merchant = WITCH;
             d.sortie = Sortie.onto(QUARRY); d.shelterWaived = true; d.trophies = TROPHIES; d.skin = SKIN;
-            d.monsterKills = KILLS; d.stronghold = STRONGHOLD;
+            d.monsterKills = KILLS; d.deeds = DEEDS;
         });
     }
 
@@ -57,7 +58,7 @@ class ParticipantCopyTest {
             d.online = true; d.ready = true; d.humanNanos = 8_000; d.joinedAtChallengeNanos = 400;
             d.lifeSequence = lifeSequence; d.revivalCharges = 5; d.monsterRole = MonsterRole.CREEPER;
             d.monsterCooldownNanos = 6_000; d.monsterDeploymentSequence = 4; d.wallet = WALLET;
-            d.lifeHumanNanos = 1_500; d.threat = THREAT; d.huntLocks = LOCKS; d.witch = WITCH; d.shelterWaived = true;
+            d.lifeHumanNanos = 1_500; d.threat = THREAT; d.huntLocks = LOCKS; d.merchant = WITCH; d.shelterWaived = true;
             d.trophies = TROPHIES;
         });
     }
@@ -68,7 +69,7 @@ class ParticipantCopyTest {
             d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 7_000;
             d.joinedAtChallengeNanos = 600; d.lifeSequence = 2; d.revivalCharges = 3; d.monsterCooldownNanos = 5_000;
             d.monsterDeploymentSequence = 6; d.wallet = WALLET; d.lifeHumanNanos = 1_000; d.threat = THREAT;
-            d.huntLocks = LOCKS; d.witch = WITCH; d.trophies = TROPHIES;
+            d.huntLocks = LOCKS; d.merchant = WITCH; d.trophies = TROPHIES;
         });
     }
 
@@ -78,7 +79,7 @@ class ParticipantCopyTest {
             d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 6_000;
             d.joinedAtChallengeNanos = 300; d.lifeSequence = 2; d.revivalCharges = 2; d.monsterCooldownNanos = 4_000;
             d.monsterDeploymentSequence = 3; d.wallet = WALLET; d.lifeHumanNanos = 500; d.threat = THREAT;
-            d.huntLocks = LOCKS; d.witch = WITCH; d.shelterWaived = true; d.trophies = TROPHIES;
+            d.huntLocks = LOCKS; d.merchant = WITCH; d.shelterWaived = true; d.trophies = TROPHIES;
         });
     }
 
@@ -209,18 +210,18 @@ class ParticipantCopyTest {
 
     @Test void reviveStartsANewLifeThatForgetsTheMonsterAndTheShelterWaiver() {
         // The witch banks what the monster life spent (WALLET's 21) toward her totem trade.
-        var supplied = new WitchRecord(true, 3, Map.of(ShopOffer.BONUS_CHEST, 2), false);
+        var supplied = new MerchantRecord(true, false, false, 0, 3, Map.of(ShopOffer.BONUS_CHEST, 2), false);
         // Online: offline and entering until the platform confirms the landing.
         var base = camp();
         assertChanged(base, base.revive(), "role", ParticipantRole.HUMAN_ACTIVE, "online", false, "lifeSequence", 3,
                 "revivalCharges", 1, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
-                "entering", true, "huntLocks", Map.of(), "witch", supplied, "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 3, List.of(HELD)));
+                "entering", true, "huntLocks", Map.of(), "merchant", supplied, "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 3, List.of(HELD)));
         // Offline (still entering) stays offline and not entering.
         var away = deployed();
         assertChanged(away, away.revive(), "role", ParticipantRole.HUMAN_ACTIVE, "lifeSequence", 4,
                 "revivalCharges", 3, "monsterCooldownNanos", 0L, "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
                 "entering", false, "huntLocks", Map.of(),
-                "witch", new WitchRecord(true, 4, Map.of(ShopOffer.BONUS_CHEST, 2), false),
+                "merchant", new MerchantRecord(true, false, false, 0, 4, Map.of(ShopOffer.BONUS_CHEST, 2), false),
                 "sortie", Sortie.NONE, "shelterWaived", false, "trophies", new Trophies(List.of(), 4, List.of(HELD)));
         // Nothing revival-related on order and nothing spent: the witch's record stays as it was.
         var plain = deployed().withWallet(OTHER_WALLET);
@@ -267,10 +268,10 @@ class ParticipantCopyTest {
         for (var base : everyKind()) {
             assertChanged(base, base.withThreat(HumanThreat.NONE), "threat", HumanThreat.NONE);
             assertChanged(base, base.withTrophies(Trophies.NONE), "trophies", Trophies.NONE);
-            assertChanged(base, base.withWitch(WitchRecord.NONE), "witch", WitchRecord.NONE);
+            assertChanged(base, base.withMerchant(MerchantRecord.NONE), "merchant", MerchantRecord.NONE);
             assertChanged(base, base.withHuntLocks(Map.of(OTHER, 5L)), "huntLocks", Map.of(OTHER, 5L));
-            var found = new StrongholdPlace(-8, 20, 16);
-            assertChanged(base, base.withStronghold(found), "stronghold", found);
+            var deeds = base.deeds().with(Deeds.Note.reached(Deed.STRONGHOLD, new StructurePlace(-8, 20, 16)));
+            assertChanged(base, base.withDeeds(deeds), "deeds", deeds);
         }
         for (var base : List.of(deployed(), lobby(2), human())) {
             assertChanged(base, base.withWallet(OTHER_WALLET), "wallet", OTHER_WALLET);
@@ -296,18 +297,18 @@ class ParticipantCopyTest {
                 assertChanged(base, base.exitCompetition(destination), "role", destination, "online", base.connected(),
                         "ready", false, "revivalCharges", 0, "monsterCooldownNanos", 0L,
                         "wallet", MonsterWallet.EMPTY, "lifeHumanNanos", 0L,
-                        "entering", false, "threat", HumanThreat.NONE, "huntLocks", Map.of(), "witch", WitchRecord.NONE,
+                        "entering", false, "threat", HumanThreat.NONE, "huntLocks", Map.of(), "merchant", MerchantRecord.NONE,
                         "sortie", Sortie.NONE, "shelterWaived", false, "trophies", Trophies.NONE);
             }
         }
         assertThrows(IllegalArgumentException.class, () -> human().exitCompetition(ParticipantRole.LOBBY));
     }
 
-    @Test void withRecordOfCarriesTheStrongholdFound() {
+    @Test void withRecordOfCarriesTheRoundsDeeds() {
         var rebuilt = human().withRecordOf(deployed());
-        assertEquals(STRONGHOLD, rebuilt.stronghold());
-        assertEquals(Optional.of(STRONGHOLD), rebuilt.strongholdFound());
-        assertEquals(Optional.empty(), human().strongholdFound());
+        assertEquals(DEEDS, rebuilt.deeds());
+        assertEquals(Optional.of(STRONGHOLD), rebuilt.deeds().strongholdReached());
+        assertEquals(Deeds.NONE, human().deeds());
     }
 
     /** Every component not named in {@code changes} must be equal in both; each named one must hold its new value. */
@@ -341,7 +342,7 @@ class ParticipantCopyTest {
         if (value instanceof Collection<?> collection) return collection.isEmpty();
         if (value instanceof Map<?, ?> map) return map.isEmpty();
         if (value instanceof Enum<?> constant) return constant.ordinal() == 0;
-        return value.equals(Sortie.NONE) || value.equals(WitchRecord.NONE) || value.equals(HumanThreat.NONE)
+        return value.equals(Sortie.NONE) || value.equals(MerchantRecord.NONE) || value.equals(HumanThreat.NONE)
                 || value.equals(MonsterWallet.EMPTY) || value.equals(Trophies.NONE) || value.equals(MonsterKills.NONE);
     }
 }

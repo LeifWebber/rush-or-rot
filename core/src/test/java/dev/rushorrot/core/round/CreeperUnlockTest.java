@@ -295,7 +295,7 @@ class CreeperUnlockTest {
         var engine = engine();
         select(engine, MonsterRole.CREEPER);
         var paid = hunter(engine).wallet();
-        assertFalse(paid.becameMonster(6, 16).creeperTicket().unlocked());
+        assertFalse(paid.becameMonster(1, 8, 28).creeperTicket().unlocked());
         accept(engine, engine.proposeAdminGrantRevival(UUID.randomUUID(), round, hunter, 1, 0, 1));
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
         accept(engine, engine.proposeRevival(UUID.randomUUID(), round, hunter, 1, 0));
@@ -305,7 +305,7 @@ class CreeperUnlockTest {
                 List.of(new RoundDeath(hunter, 2, 0, Optional.empty())), null));
         assertEquals(ParticipantRole.MONSTER_LOBBY, hunter(engine).role());
         assertFalse(hunter(engine).wallet().creeperTicket().unlocked());
-        assertEquals(6, hunter(engine).wallet().coins());
+        assertEquals(8, hunter(engine).wallet().dues().starterCoins(), "The coin fund is owed, not paid");
     }
 
     private RoundEngine deployed() {

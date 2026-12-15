@@ -4,7 +4,6 @@ import dev.rushorrot.core.combat.CombatOrigin;
 import dev.rushorrot.core.lobby.ArrivalText;
 import dev.rushorrot.core.lobby.ArrivalText.Death;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
-import dev.rushorrot.core.round.Bounty;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.RoundPhase;
@@ -65,10 +64,10 @@ public final class CampArrivals {
         final List<String> victims = new ArrayList<>();
         /** Server ticks this entry has played; 0 while it waits to start. */
         int tick;
-        int totems, coins, emeralds;
+        int totems, coins;
         String coinReason = "";
-        /** A dead human's stars, when the witch hands it the starting fund herself; 0 for the plain coin line. */
-        int fundStars;
+        /** A dead human with a coin fund waiting at the witch, who calls it over (docs/plan/复生补给解锁与商人对话.md 4.1). */
+        boolean beckon;
         boolean avenged;
         /** The wording of everything but hunts, which merge until they play. */
         ArrivalText.Title fixed;
@@ -144,19 +143,17 @@ public final class CampArrivals {
             var wary = fell ? tellLocked(after, old, p) : List.<String>of();
             var player = server.getPlayerList().getPlayer(p.id());
             if (player == null) continue;
-            int coins = p.wallet().coins() - old.wallet().coins();
+            // A coin fund a totem settled on its own is told in chat at once, out in the world too, and is no reward of
+            // this commit's own (docs/plan/复生补给解锁与商人对话.md 4.1).
+            int settled = Participant.starterFundSettled(old, p);
+            if (settled > 0) Notices.personal(player, ArrivalText.starterFundSettled(settled));
+            int coins = p.wallet().coins() - old.wallet().coins() - settled;
             int totems = p.revivalCharges() - old.revivalCharges();
-            String reason = ArrivalText.coinReason(event, old.role().isActiveHuman()).orElse("");
+            String reason = ArrivalText.coinReason(event).orElse("");
             var arrival = open
                     ? arrival(player, before, after, old, p, event, fell, wary) : null;
             if (arrival != null) {
                 arrival.coins = Math.max(0, coins); arrival.coinReason = reason;
-                // The fund and the emeralds follow the stars the human died with, read as the engine read them from the
-                // same snapshot before the death (docs/plan/阵亡启动资金.md); the emeralds are what that wallet gained.
-                if (arrival.kind == Kind.DEATH) {
-                    arrival.fundStars = Bounty.standing(before.rules(), before.participants(), p.id()).stars();
-                    arrival.emeralds = Math.max(0, p.wallet().emeralds() - old.wallet().emeralds());
-                }
                 enqueue(p.id(), arrival);
                 continue;
             }
@@ -230,6 +227,8 @@ public final class CampArrivals {
         String killer = verdict.killer().map(after.participants()::get).map(k -> Notices.key(k.name())).orElse("");
         death.fixed = ArrivalText.death(verdict.kind(), report != null && report.kept(), killer,
                 p.revivalEntitled(), LobbyWorld.stay(server, LobbyFunction.ALTAR_PAD), altarSeconds());
+        // Only a death without a totem leaves a fund at the witch: a totem's holder has none to claim.
+        death.beckon = p.wallet().dues().starterCoins() > 0;
         return death;
     }
 
@@ -326,10 +325,8 @@ public final class CampArrivals {
 
     private void play(ServerPlayer player, Participant p, Arrival arrival) {
         if (arrival.tick == 0) {
-            if (arrival.coins > 0 && arrival.fundStars > 0) {
-                Notices.personal(player, ArrivalText.startupFund(arrival.fundStars, arrival.coins, arrival.emeralds));
-                coinChime(player);
-            } else if (arrival.coins > 0) tellCoins(player, arrival.coins, p.wallet().coins(), arrival.coinReason);
+            if (arrival.beckon) Notices.personal(player, ArrivalText.WITCH_BECKONS);
+            if (arrival.coins > 0) tellCoins(player, arrival.coins, p.wallet().coins(), arrival.coinReason);
             switch (arrival.kind) {
                 case HUNT -> {
                     if (!arrival.trophies.isEmpty()) reveal(player, arrival.trophies.getFirst());

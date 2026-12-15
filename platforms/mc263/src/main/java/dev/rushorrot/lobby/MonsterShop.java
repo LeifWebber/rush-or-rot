@@ -2,7 +2,11 @@ package dev.rushorrot.lobby;
 
 import static dev.rushorrot.notice.ItemText.number;
 
+import dev.rushorrot.core.lobby.WitchTalk;
+import dev.rushorrot.core.lobby.WitchTotemText;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
+import dev.rushorrot.core.round.Emeralds;
+import dev.rushorrot.core.round.TotemTrade;
 import dev.rushorrot.core.round.BowArm;
 import dev.rushorrot.core.round.BowArms;
 import dev.rushorrot.core.round.BowProfile;
@@ -12,7 +16,6 @@ import dev.rushorrot.core.round.MonsterRole;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.RoundSnapshot;
 import dev.rushorrot.core.round.ShopOffer;
-import dev.rushorrot.core.round.Emeralds;
 import dev.rushorrot.notice.Notices;
 import dev.rushorrot.round.RoundSession;
 import java.util.*;
@@ -30,12 +33,13 @@ import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.item.trading.ItemCost;
+import net.minecraft.world.item.trading.MerchantOffer;
 
 /**
- * The camp witch (docs/plan/流浪商人与绿宝石.md 3): her shop of sortie goods for monster coins, on the native trading
- * screen both camp merchants share ({@link CampTrades}), and the catalogue of goods both merchants and the camp
- * projection show. Every coin paid her comes back as an emerald, which only the wandering trader takes
- * ({@link TraderShop}); a monster holding a revival totem is sent on to him.
+ * The camp witch (docs/plan/复生补给解锁与商人对话.md 3): her talks ({@link WitchTalk}, drawn by {@link MerchantDialog}),
+ * her shop of the revival totem and sortie goods for monster coins, and, for a monster holding a totem, her exchange of
+ * coins for emeralds; both on the native trading screen the camp merchants share ({@link CampTrades}). Also the
+ * catalogue of goods both merchants and the camp projection show.
  */
 public final class MonsterShop {
     private MonsterShop() {}
@@ -48,7 +52,13 @@ public final class MonsterShop {
      * undead's potion of harming and the creeper's potion of healing.
      */
     public static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role) {
-        return goods(offer, rules, role, 0);
+        return goods(offer, rules, role, 0, dev.rushorrot.core.round.Deeds.NONE);
+    }
+
+    /** A revival supply as {@code deeds}' owner sees it: the 要塞指针 says which of its targets that participant has. */
+    public static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role,
+                                  dev.rushorrot.core.round.Deeds deeds) {
+        return goods(offer, rules, role, 0, deeds);
     }
 
     /** A witch potion as a sortie carries it: the shop's name, and the drinking line ahead of the witch's notes. */
@@ -71,8 +81,12 @@ public final class MonsterShop {
                 .withStyle(Style.EMPTY.withItalic(false).withColor(color));
     }
 
-    /** {@code owned} names the next soulcatcher step or bow upgrade level; other goods ignore it. */
-    static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role, int owned) {
+    /**
+     * {@code owned} names the next soulcatcher step, bow upgrade level or longer blessing; other goods ignore it.
+     * {@code deeds} are the buyer's, read only by the 要塞指针.
+     */
+    static ItemStack goods(ShopOffer offer, dev.rushorrot.core.config.RulesConfig rules, MonsterRole role, int owned,
+                           dev.rushorrot.core.round.Deeds deeds) {
         int arrows = rules.intValue(MonsterCoins.ARROWS_PER_BUNDLE);
         var stack = offer.potion() ? dev.rushorrot.monster.MonsterPotions.bottle(offer, rules, role) : switch (offer) {
             case ADULT_EGG, BABY_EGG -> campEgg();
@@ -90,12 +104,14 @@ public final class MonsterShop {
             case ARMS_ASSAULT, ARMS_STEADY, ARMS_HEAVY -> armsIcon(owned + 2);
             case BONUS_CHEST -> new ItemStack(Items.CHEST);
             case LONGER_BLESSING -> new ItemStack(Items.ENCHANTED_GOLDEN_APPLE);
-            case IRON_BUCKET, OAK_LOGS, COAL, IRON_PICKAXE, SHIELD, ARROWS, FLINT_AND_STEEL, BELL, BREAD -> dev.rushorrot.revival.RevivalSupplies.bundle(offer);
-            default -> throw new IllegalArgumentException("A witch potion is brewed by MonsterPotions: " + offer);
+            default -> {
+                if (!offer.revival()) throw new IllegalArgumentException("A witch potion is brewed by MonsterPotions: " + offer);
+                yield dev.rushorrot.revival.RevivalSupplies.bundle(offer);
+            }
         };
         stack.set(DataComponents.CUSTOM_NAME, name(offer, role));
         var lore = new ArrayList<Component>(dev.rushorrot.notice.ItemText.lines(
-                BowArm.of(offer).map(arm -> armsDescription(arm, owned + 2, rules)).orElseGet(() -> description(offer, owned))));
+                BowArm.of(offer).map(arm -> armsDescription(arm, owned + 2, rules)).orElseGet(() -> description(offer, owned, deeds))));
         for (var note : dev.rushorrot.monster.MonsterPotions.notes(offer))
             lore.add(Component.literal(note).withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GRAY)));
         boolean arms = BowArm.of(offer).isPresent();
@@ -203,8 +219,17 @@ public final class MonsterShop {
     private static String percent(double share) { return Math.round(share * 100) + "%"; }
 
     /** The goods' description in {@link dev.rushorrot.notice.Notices} markup, one line per element. */
-    private static List<String> description(ShopOffer offer, int owned) {
+    private static List<String> description(ShopOffer offer, int owned, dev.rushorrot.core.round.Deeds deeds) {
         if (offer.potion()) return List.of("**下次出击**时带上，自己喝");
+        if (offer.revival()) {
+            var lines = new ArrayList<>(dev.rushorrot.core.lobby.TraderShelfText.explanation(offer, deeds));
+            // "1:30 → **2:40**": the blessing this purchase brings, from what the life already has.
+            if (offer == ShopOffer.LONGER_BLESSING) lines.add(clock(dev.rushorrot.core.round.MerchantRecord.BLESSING_MILLIS
+                    + dev.rushorrot.core.round.MerchantRecord.BLESSING_STEP_MILLIS * owned) + " → " + dev.rushorrot.notice.Notices.key(clock(Math.min(
+                    dev.rushorrot.core.round.MerchantRecord.MAX_BLESSING_MILLIS, dev.rushorrot.core.round.MerchantRecord.BLESSING_MILLIS
+                    + dev.rushorrot.core.round.MerchantRecord.BLESSING_STEP_MILLIS * (owned + 1)))));
+            return lines;
+        }
         return switch (offer) {
             case ADULT_EGG -> List.of("下次出击多带 **1 枚成年僵尸刷怪蛋**");
             case BABY_EGG -> List.of("下次出击多带 **1 枚幼年僵尸刷怪蛋**");
@@ -214,14 +239,6 @@ public final class MonsterShop {
             case OMINOUS_KEY -> List.of("在庭院的**不祥宝库**开出一件装备，**奖池更好**");
             case SOULCATCHER_TIER -> List.of(SOULCATCHER_STEPS[Math.min(owned, SOULCATCHER_STEPS.length - 1)]);
             case SOULCATCHER_CAPACITY -> List.of("拘魂袋**多装 1 只**生物");
-            case BONUS_CHEST -> List.of("**落地时**在身旁放一个原版奖励箱：工具、食物和木头");
-            case LONGER_BLESSING -> List.of("图腾之力庇护 " + clock(dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS
-                    + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * owned) + " → " + dev.rushorrot.notice.Notices.key(clock(Math.min(
-                    dev.rushorrot.core.round.WitchRecord.MAX_BLESSING_MILLIS, dev.rushorrot.core.round.WitchRecord.BLESSING_MILLIS
-                    + dev.rushorrot.core.round.WitchRecord.BLESSING_STEP_MILLIS * (owned + 1)))));
-            case IRON_BUCKET, OAK_LOGS, COAL, IRON_PICKAXE, ARROWS, FLINT_AND_STEEL, BREAD -> List.of("复生时放进背包");
-            case BELL -> List.of("复生时放进背包", "敲响后，**附近的怪物玩家发光**");
-            case SHIELD -> List.of("复生时放进**副手**");
             default -> throw new IllegalArgumentException("A witch potion is described above: " + offer);
         };
     }
@@ -232,34 +249,58 @@ public final class MonsterShop {
         return seconds / 60 + ":" + String.format("%02d", seconds % 60);
     }
 
-    /** A right click on the witch: her guide the first time this round, her shop afterwards. */
+    /** A right click on the witch: whatever her talk decides for this monster (3.1), once it is one she deals with. */
     public static void open(ServerPlayer player) {
         var buyer = trading(player).orElse(null);
         if (buyer == null) return;
-        // A totem in hand leaves only the way back to the race; its supplies are the wandering trader's.
-        if (buyer.participant().revivalEntitled()) {
-            Notices.hint(player, "女巫：先去祭坛复生吧，补给在流浪商人那里"); sound(player, SoundEvents.WITCH_AMBIENT); return;
-        }
-        if (WitchGuide.pending(buyer.access(), buyer.round(), buyer.participant())) {
-            sound(player, SoundEvents.WITCH_AMBIENT); WitchGuide.show(player, buyer.access(), buyer.round(), buyer.participant()); return;
-        }
-        openShop(player);
+        // Eligible means waiting in the camp, the only role her talk is decided for.
+        MerchantDialog.visit(player, buyer, MerchantDialog.Merchant.WITCH, WitchTalk.visit(buyer.participant()));
     }
 
-    /** The shop itself, also opened by the guide's last page: sortie goods for the role chosen at the booths. */
+    /** Her shop, also opened by a talk's last button: the totem, then sortie goods for the role chosen at the booths. */
     static void openShop(ServerPlayer player) {
         var buyer = trading(player).orElse(null);
         if (buyer == null) return;
-        // The guide's button can be sent from anywhere; only a player standing at the witch is served.
+        // A talk's button can be sent from anywhere; only a player standing at the witch is served.
         if (!CampTrades.near(player, LobbyFunction.MERCHANT)) return;
         var p = buyer.participant();
-        if (p.revivalEntitled()) {
-            Notices.hint(player, "女巫：先去祭坛复生吧，补给在流浪商人那里"); sound(player, SoundEvents.WITCH_AMBIENT); return;
-        }
+        if (p.revivalEntitled()) { openExchange(player); return; }
         if (!p.wallet().roleChosen()) {
             Notices.hint(player, "女巫：先去展位选个角色，再来找我"); sound(player, SoundEvents.WITCH_AMBIENT); return;
         }
         CampTrades.open(new Witch(player, p.monsterRole()), buyer);
+    }
+
+    /** Her exchange for a monster holding a totem (3.7): two monster coins for one emerald, as often as it likes. */
+    static void openExchange(ServerPlayer player) {
+        var buyer = trading(player).orElse(null);
+        if (buyer == null || !CampTrades.near(player, LobbyFunction.MERCHANT)) return;
+        if (!buyer.participant().revivalEntitled()) { openShop(player); return; }
+        CampTrades.open(new Exchange(player), buyer);
+    }
+
+    /** Whether {@code player} has the witch's exchange open. */
+    public static boolean isExchange(ServerPlayer player) { return CampTrades.isOpen(player, Exchange.class); }
+
+    /**
+     * The moment the totem was bought (3.1): her shop closes, and her talk for a monster that now holds one follows,
+     * decided on the committed record the purchase left. The commit usually closed her shop already: it serves no
+     * totem holder ({@link CampTrades#onCommitted}). A buyer that opened another screen while the purchase was being
+     * committed keeps that screen; the same talk waits for its next right click on her.
+     */
+    private static void totemBought(ServerPlayer player) {
+        if (isShop(player)) player.closeContainer();
+        else if (player.containerMenu != player.inventoryMenu) return;
+        var buyer = CampTrades.buyer(player).filter(b -> b.access().eligible(player)).orElse(null);
+        if (buyer == null || !buyer.participant().revivalEntitled()) return;
+        MerchantDialog.visit(player, buyer, MerchantDialog.Merchant.WITCH, WitchTalk.afterTotemBought(buyer.participant()));
+    }
+
+    /** What the witch is paid in: projected monster coins, matched by the projection's own marks only. */
+    private static ItemCost coins(int count) {
+        return new ItemCost(Items.AMETHYST_SHARD, count).withComponents(builder -> builder
+                .expect(DataComponents.CUSTOM_DATA, CampKit.coin(1).get(DataComponents.CUSTOM_DATA))
+                .expect(DataComponents.CUSTOM_NAME, CampKit.coinName()));
     }
 
     /** The buyer the witch deals with: a camp monster; anyone else is told so. */
@@ -271,15 +312,7 @@ public final class MonsterShop {
 
     private static void sound(ServerPlayer player, SoundEvent sound) { CampTrades.sound(player, sound); }
 
-    /**
-     * The action bar line for the witch's gift on {@code coins} just spent, at her shelf or at the creeper's booth
-     * (docs/plan/流浪商人与绿宝石.md 1.1, 3).
-     */
-    public static String gifted(int coins) {
-        return "女巫回赠了 " + Notices.key(coins * Emeralds.GIFT_PER_COIN) + " 颗" + Notices.EMERALDS;
-    }
-
-    /** The witch's shelf: the role's sortie goods for monster coins, each paid coin given back as an emerald. */
+    /** The witch's shelf: the revival totem first (docs/plan/复生补给解锁与商人对话.md 6), then the role's sortie goods. */
     private static final class Witch extends CampTrades.Shelf {
         private final MonsterRole role;
 
@@ -289,6 +322,16 @@ public final class MonsterShop {
 
         @Override void stock(RoundSnapshot round, Participant buyer) {
             var rules = round.rules();
+            // Always on the shelf, first: struck out with every reason that holds until the buyer may take it.
+            var shelf = WitchTotemText.shelf(TotemTrade.availability(round, buyer.id()), round.witchTotemStock(),
+                    TotemTrade.spendThreshold(rules));
+            var totem = new MerchantOffer(payment(TotemTrade.PRICE), Optional.empty(),
+                    dev.rushorrot.revival.RevivalTotems.offered(shelf.lore()), shelf.soldOut() ? 1 : 0, 1, 0, 0);
+            add(totem, shelf.soldOut() ? null : (session, r, p, reply) ->
+                    session.requestTotemTrade(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(), answer -> {
+                        reply.accept(answer);
+                        if (answer.success()) totemBought(player);
+                    }));
             for (var offer : ShopOffer.values()) {
                 if (offer.currency() != ShopOffer.Currency.COINS || !offer.sellableTo(role)) continue;
                 int bought = buyer.wallet().bought(offer), limit = MonsterCoins.limit(rules, offer);
@@ -296,40 +339,68 @@ public final class MonsterShop {
                 // A sold-out offer shows the price it last sold at; a shared ladder prices by all of its members' purchases.
                 int ladder = buyer.wallet().ladderBought(offer);
                 int price = MonsterCoins.price(rules, offer, bought >= limit ? Math.max(0, ladder - 1) : ladder);
-                var trade = priced(base, price, goods(offer, rules, role, Math.min(bought, limit - 1)), Math.min(bought, limit), limit);
+                var trade = priced(base, price, goods(offer, rules, role, Math.min(bought, limit - 1), dev.rushorrot.core.round.Deeds.NONE),
+                        Math.min(bought, limit), limit);
                 add(trade, new CampTrades.Deal() {
                     @Override public void send(RoundSession session, RoundSnapshot r, Participant p,
                                                java.util.function.Consumer<RoundSession.Reply> reply) {
                         session.requestShopPurchase(r.roundId(), p.id(), p.lifeSequence(), p.monsterDeploymentSequence(),
                                 offer, price, reply);
                     }
-
-                    @Override public Optional<String> done() {
-                        return Optional.of(gifted(price));
-                    }
                 });
             }
         }
 
-        @Override ItemCost payment(int count) {
-            return new ItemCost(Items.AMETHYST_SHARD, count).withComponents(builder -> builder
-                    .expect(DataComponents.CUSTOM_DATA, CampKit.coin(1).get(DataComponents.CUSTOM_DATA))
-                    .expect(DataComponents.CUSTOM_NAME, CampKit.coinName()));
-        }
+        @Override ItemCost payment(int count) { return coins(count); }
 
-        /** The witch serves the role she stocked for, and nobody holding a totem. */
+        /** The witch serves the role she stocked for, and nobody holding a totem: they get her exchange instead. */
         @Override boolean serves(Participant buyer) {
             return !buyer.revivalEntitled() && buyer.monsterRole() == role && buyer.wallet().roleChosen();
         }
 
         @Override boolean near(ServerPlayer player) { return CampTrades.near(player, LobbyFunction.MERCHANT); }
 
+        /** Her totem stock and the buyer's spending and coins decide the totem's row; the goods follow what was bought. */
         @Override boolean changed(RoundSnapshot before, RoundSnapshot after, Participant was, Participant now) {
-            return was.revivalEntitled() != now.revivalEntitled() || !was.wallet().bought().equals(now.wallet().bought());
+            return was.revivalEntitled() != now.revivalEntitled() || !was.wallet().bought().equals(now.wallet().bought())
+                    || before.witchTotemStock() != after.witchTotemStock()
+                    || was.merchant().totemSpend() != now.merchant().totemSpend() || was.wallet().coins() != now.wallet().coins();
         }
 
         @Override SoundEvent yes() { return SoundEvents.WITCH_CELEBRATE; }
         @Override SoundEvent no() { return SoundEvents.VILLAGER_NO; }
-        @Override String refused() { return "女巫：这笔交易现在做不了"; }
+        @Override String refused() { return MerchantDialog.Merchant.WITCH.refused; }
+    }
+
+    /**
+     * Her exchange (3.7): one trade, {@link Emeralds#COINS_PER_EMERALD} monster coins for a camp emerald, never sold out.
+     * It is no spending, so it neither grows the totem's spending nor any rebate.
+     */
+    private static final class Exchange extends CampTrades.Shelf {
+        Exchange(ServerPlayer player) { super(player); }
+
+        @Override String title() { return "女巫商人"; }
+
+        @Override void stock(RoundSnapshot round, Participant buyer) {
+            add(new MerchantOffer(payment(Emeralds.COINS_PER_EMERALD), Optional.empty(), CampKit.emerald(1), 0, Integer.MAX_VALUE, 0, 0),
+                    (session, r, p, reply) -> session.requestEmeraldExchange(r.roundId(), p.id(), p.lifeSequence(),
+                            p.monsterDeploymentSequence(), 1, reply));
+        }
+
+        @Override ItemCost payment(int count) { return coins(count); }
+
+        /** Only a monster holding a totem. */
+        @Override boolean serves(Participant buyer) { return buyer.revivalEntitled(); }
+
+        @Override boolean near(ServerPlayer player) { return CampTrades.near(player, LobbyFunction.MERCHANT); }
+
+        @Override boolean changed(RoundSnapshot before, RoundSnapshot after, Participant was, Participant now) {
+            return was.revivalEntitled() != now.revivalEntitled() || was.wallet().coins() != now.wallet().coins()
+                    || was.wallet().emeralds() != now.wallet().emeralds();
+        }
+
+        @Override SoundEvent yes() { return SoundEvents.WITCH_CELEBRATE; }
+        @Override SoundEvent no() { return SoundEvents.VILLAGER_NO; }
+        @Override String refused() { return MerchantDialog.Merchant.WITCH.refused; }
     }
 }

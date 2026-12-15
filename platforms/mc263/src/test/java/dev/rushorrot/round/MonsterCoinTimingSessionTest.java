@@ -85,7 +85,8 @@ class MonsterCoinTimingSessionTest {
             assertEquals(0, hunter.wallet().coins(), "The already-ended sortie earns nothing from its later death");
             var victim = session.snapshot().orElseThrow().participants().get(human);
             assertEquals(ParticipantRole.MONSTER_LOBBY, victim.role());
-            assertEquals(6, victim.wallet().coins(), "The slain human becomes a monster with the gift");
+            assertEquals(0, victim.wallet().coins(), "The slain human's coin fund is not paid on arrival");
+            assertEquals(8, victim.wallet().dues().starterCoins(), "It waits at the witch, by the stars the human died with");
             assertEquals(RoundPhase.RUNNING, session.snapshot().orElseThrow().phase(), "Another human is still racing");
         }
         try (var store = new SqliteRoundStore(path, "test")) {

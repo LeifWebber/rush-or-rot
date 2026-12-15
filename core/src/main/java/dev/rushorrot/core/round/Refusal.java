@@ -43,10 +43,12 @@ public enum Refusal {
     PAUSED,
     /** Every vault key of the kind waits in the camp locker: only one taken out of it opens a vault. */
     KEYS_STORED,
-    /** The wandering trader's totem trade needs the emeralds held to reach {@link Emeralds#totemThreshold} first. */
-    TOTEM_EMERALDS_SHORT,
-    /** The wandering trader has no revival totem in stock to trade. */
+    /** The witch's totem trade needs the coins spent at her to reach {@link TotemTrade#spendThreshold} first. */
+    TOTEM_SPEND_SHORT,
+    /** The witch has no revival totem in stock to trade. */
     TOTEM_OUT_OF_STOCK,
+    /** A merchant owes nothing of what was claimed ({@link Claim}); a dialog opened before it was claimed elsewhere. */
+    NOTHING_TO_CLAIM,
     /** Any other rule rejection; the caller supplies the wording for its own context. */
     REJECTED;
 

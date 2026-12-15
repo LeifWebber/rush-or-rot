@@ -1118,6 +1118,12 @@ public final class LobbyRuntime {
         if (r == null || !contextAvailable(player, b, LobbyContext.DISPLAY) || !personalOpen(b, r)) {
             Notices.refuse(player, "庭院只在极限挑战或救场期间开放"); return;
         }
+        // Somebody not playing this round (docs/plan/复生补给解锁与商人对话.md 8); a player's own refusals follow below.
+        var joined = r.participants().get(player.getUUID());
+        if ((function == LobbyFunction.MERCHANT || function == LobbyFunction.TRADER || function.monsterRole().isPresent())
+                && (joined == null || joined.role() == ParticipantRole.LOBBY)) {
+            Notices.refuse(player, dev.rushorrot.core.lobby.MerchantTalk.NOT_JOINED); return;
+        }
         if (function == LobbyFunction.MERCHANT) { MonsterShop.open(player); return; }
         if (function == LobbyFunction.TRADER) { TraderShop.open(player); return; }
         if (function == LobbyFunction.PAGE_PREV || function == LobbyFunction.PAGE_NEXT) {
@@ -1160,10 +1166,8 @@ public final class LobbyRuntime {
                 if (!current(player, b)) return;
                 var after = b.session.snapshot().filter(round -> round.roundId().equals(r.roundId()))
                         .map(round -> round.participants().get(p.id())).orElse(p);
-                if (reply.success()) {
-                    Notices.hint(player, "苦力怕已带电 · 爆炸威力翻倍");
-                    Notices.hintNext(player, MonsterShop.gifted(price));
-                }
+                // The witch's gift on spending is gone: the rebate waits at her (docs/plan/复生补给解锁与商人对话.md 4.3).
+                if (reply.success()) Notices.hint(player, "苦力怕已带电 · 爆炸威力翻倍");
                 else Replies.refuse(player, reply, "现在不能引雷", chargePrice(price, after));
             });
             return;
@@ -1208,7 +1212,6 @@ public final class LobbyRuntime {
                 if (unlocking && after.wallet().sortieUnlocked(role)) {
                     Notices.hint(player, kindName(role) + "已解锁 · 右键" + (role.minQuarryStars() > 0
                             ? Replies.stars(role.minQuarryStars()) + "以上的人类出击" : "目标模型追猎"));
-                    if (price > 0) Notices.hintNext(player, MonsterShop.gifted(price));
                 } else sound(player, true);
             } else if (unlocking) Replies.refuse(player, reply, "现在不能选择角色", creeperPrice(price, after));
             else Replies.refuse(player, reply, "现在不能选择角色");
