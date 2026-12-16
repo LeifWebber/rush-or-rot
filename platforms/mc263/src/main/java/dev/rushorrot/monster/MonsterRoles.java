@@ -1131,9 +1131,9 @@ public final class MonsterRoles {
         dev.rushorrot.lobby.LobbyRuntime.interruptChannel(player, "攻击");
         var role = ROLES.get(player.getUUID());
         // The creeper's own attack is its detonator (MonsterCreeper), never a swing: not a question of hands, so a new
-        // role that does not swing either declares that of its own.
+        // role that does not swing either declares that of its own. A skeleton swings with its bow in hand, as a player
+        // does: a native skeleton never would (AbstractSkeleton.reassessWeaponGoal), but its player has the left click.
         if (role == null || !MonsterRoundRuntime.canAct(player) || !player.isAlive() || role.form == MonsterForm.CREEPER
-                || role.form.skeleton() && player.getMainHandItem().is(Items.BOW)
                 || player.getMainHandItem().is(ItemTags.SPEARS) || !(target instanceof LivingEntity living)
                 || !legalTarget(player.getUUID(), player.level(), target)
                 || dev.rushorrot.pact.DuskPactRuntime.reject(player, target)) return false;

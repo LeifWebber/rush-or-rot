@@ -308,14 +308,41 @@ public final class MonsterRoleGameTest {
                 pig.snapTo(zombie.position().add(0,0,1)); zombie.level().addFreshEntity(pig);
                 test.assertTrue(MonsterRoles.legalTarget(zombie.getUUID(),zombie.level(),pig),"Native animals are legal player-monster targets");
                 test.assertTrue(!MonsterRoles.attack(zombie,pig),"Changing to an animal target cannot bypass the melee cooldown"); pig.discard();
-                MonsterRoles.select(zombie,"skeleton");
-                test.assertTrue(!MonsterRoles.attack(zombie,human),"A bow-holding skeleton cannot fall back to player melee");
                 MonsterRoles.select(zombie,"creeper");
                 test.assertTrue(!MonsterRoles.attack(zombie,human),"Creeper cannot perform player melee");
             } finally {
                 remove(zombie);remove(human);remove(expectedTarget);
                 for(var item:zombie.level().getEntitiesOfClass(ItemEntity.class,zombie.getBoundingBox().inflate(5)))item.discard();
             }
+            test.succeed();
+        });
+    }
+
+    /**
+     * A skeleton swings with its bow in hand, as a player does with a bow: the blow is the native skeleton's melee
+     * (the same damage its model deals), the bow stays in hand and no arrow leaves.
+     */
+    @GameTest(maxTicks=300)
+    public void bowHoldingSkeletonMeleesNatively(GameTestHelper test) {
+        var skeleton=actor(test); var human=actor(test); var expectedTarget=actor(test);
+        TestTeardown.atEnd(test,()->{ remove(skeleton); remove(human); remove(expectedTarget); });
+        whenArenaTicking(test,skeleton,()->{
+            cleanArena(skeleton);
+            MonsterRoles.select(skeleton,"skeleton"); skeleton.getInventory().setSelectedSlot(0);
+            human.teleportTo(skeleton.getX(),skeleton.getY(),skeleton.getZ()+1.0);
+            expectedTarget.teleportTo(skeleton.getX()-1,skeleton.getY(),skeleton.getZ());
+            human.setGameMode(GameType.SURVIVAL); expectedTarget.setGameMode(GameType.SURVIVAL);
+            var bow=skeleton.getMainHandItem().copy();
+            test.assertTrue(bow.is(Items.BOW),"The skeleton holds its bow: "+bow);
+            MonsterRoles.syncNativeContext(skeleton);
+            MonsterRoles.nativeModel(skeleton).doHurtTarget(skeleton.level(),expectedTarget);
+            float before=human.getHealth();
+            test.assertTrue(MonsterRoles.attack(skeleton,human),"A bow-holding skeleton melees a human");
+            test.assertTrue(human.getHealth()<before,"The swing hurts the human");
+            test.assertValueEqual(human.getHealth(),expectedTarget.getHealth(),"The swing is the native skeleton's melee");
+            test.assertTrue(ItemStack.matches(skeleton.getMainHandItem(),bow),"The bow stays in hand, unworn: "+skeleton.getMainHandItem());
+            test.assertTrue(skeleton.level().getEntitiesOfClass(AbstractArrow.class,skeleton.getBoundingBox().inflate(10)).isEmpty(),
+                    "A swing looses no arrow");
             test.succeed();
         });
     }
