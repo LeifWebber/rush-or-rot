@@ -9,7 +9,10 @@ import java.util.*;
 import net.minecraft.util.ARGB;
 import org.junit.jupiter.api.Test;
 
-/** {@link MarkerColors}: gold is the floor totems' alone (issue #115 §2), the End's purple the End portals' (末地传送门公布). */
+/**
+ * {@link MarkerColors}: gold is the floor totems' alone (issue #115 §2), the End's purple the End portals' (末地传送门公布),
+ * the deep red the nether fortresses' (下界要塞的发现与公布).
+ */
 class MarkerColorsTest {
     @Test void goldIsVanillasGoldAt40Degrees() {
         assertEquals(0xFFAA00, MarkerColors.GOLD);
@@ -21,16 +24,52 @@ class MarkerColorsTest {
         assertFalse(MarkerColors.GOLD_BAND.contains(MarkerColors.hue(MarkerColors.END_PURPLE)));
     }
 
-    @Test void thePaletteIsNineDistinctColoursClearOfBothBands() {
+    @Test void fortressRedIsADeepRedInsideItsOwnBandAndClearOfTheOthers() {
+        float hue = MarkerColors.hue(MarkerColors.FORTRESS_RED);
+        assertTrue(hue > 350 && hue < 360, Float.toString(hue));
+        assertTrue(MarkerColors.FORTRESS_BAND.contains(hue));
+        assertFalse(MarkerColors.GOLD_BAND.contains(hue));
+        assertFalse(MarkerColors.END_BAND.contains(hue));
+    }
+
+    @Test void theFortressBandWrapsThroughZeroAndLeavesNoGapBetweenTheBands() {
+        for (float hue : new float[] {321, 340, 359.5f, 0, 4, 5, 9}) assertTrue(MarkerColors.FORTRESS_BAND.contains(hue), Float.toString(hue));
+        for (float hue : new float[] {319, 10.5f, 120, 200}) assertFalse(MarkerColors.FORTRESS_BAND.contains(hue), Float.toString(hue));
+        // Every hue from the End's band's low edge round through 0° to gold's high edge is kept, the edges between included.
+        for (float hue = 250.5f; hue < 435; hue += .5f) assertTrue(MarkerColors.reserved(hue % 360), Float.toString(hue % 360));
+        for (float hue = 75.5f; hue < 250; hue += .5f) assertFalse(MarkerColors.reserved(hue), Float.toString(hue));
+    }
+
+    @Test void thePaletteIsNineDistinctColoursClearOfEveryBand() {
         assertEquals(9, MarkerColors.PALETTE.length);
         assertEquals(9, Arrays.stream(MarkerColors.PALETTE).distinct().count());
         for (int rgb : MarkerColors.PALETTE) {
             float hue = MarkerColors.hue(rgb);
-            assertTrue(Float.isNaN(hue) || !MarkerColors.GOLD_BAND.contains(hue) && !MarkerColors.END_BAND.contains(hue),
-                    Integer.toHexString(rgb));
-            assertEquals(rgb, MarkerColors.GOLD_BAND.avoid(rgb), "Nothing to move: " + Integer.toHexString(rgb));
-            assertEquals(rgb, MarkerColors.END_BAND.avoid(rgb), "Nothing to move: " + Integer.toHexString(rgb));
+            assertTrue(Float.isNaN(hue) || !MarkerColors.reserved(hue), Integer.toHexString(rgb));
+            assertEquals(rgb, MarkerColors.avoid(rgb), "Nothing to move: " + Integer.toHexString(rgb));
         }
+        assertFalse(Arrays.stream(MarkerColors.PALETTE).anyMatch(rgb -> rgb == 0xFF4040 || rgb == 0xFF4080), "No red is a player's");
+    }
+
+    /** Far enough apart to tell on the bar: in CIELAB, every two palette colours, and each from the three kept colours. */
+    @Test void thePaletteColoursStandApartFromEachOtherAndTheKeptColours() {
+        int[] kept = {MarkerColors.GOLD, MarkerColors.END_PURPLE, MarkerColors.FORTRESS_RED};
+        for (int i = 0; i < MarkerColors.PALETTE.length; i++) {
+            int rgb = MarkerColors.PALETTE[i];
+            for (int j = i + 1; j < MarkerColors.PALETTE.length; j++)
+                assertTrue(deltaE(rgb, MarkerColors.PALETTE[j]) > 20, Integer.toHexString(rgb) + " / " + Integer.toHexString(MarkerColors.PALETTE[j]));
+            for (int other : kept) assertTrue(deltaE(rgb, other) > 30, Integer.toHexString(rgb) + " / " + Integer.toHexString(other));
+        }
+    }
+
+    @Test void aReddishColourLeavesEveryBandForTheNearestFreeHue() {
+        int red = MarkerColors.avoid(0xFF4040); // 0°: 75° away from gold's far edge, 110° from the End's
+        float hue = MarkerColors.hue(red);
+        assertTrue(hue >= 74.99f && hue < 80, Float.toString(hue));
+        int rose = MarkerColors.avoid(0xFF4080); // 340°: nearer the End's far edge
+        hue = MarkerColors.hue(rose);
+        assertTrue(hue <= 250.01f && hue > 245, Float.toString(hue));
+        assertEquals(0xFF, Math.max(rose >> 16 & 0xFF, Math.max(rose >> 8 & 0xFF, rose & 0xFF)), "Brightness kept");
     }
 
     @Test void aPurplishColourIsPushedToTheNearerEdgeOfTwoFiftyToThreeThirtyDegrees() {
@@ -66,7 +105,7 @@ class MarkerColorsTest {
         assertEquals(ARGB.setBrightness(ARGB.color(255, id.hashCode()), 0.9f) & 0xFFFFFF, MarkerColors.vanilla(id));
     }
 
-    @Test void noFallbackIsEverGoldishOrEndPurple() {
+    @Test void noFallbackIsEverGoldishEndPurpleOrFortressRed() {
         var random = new Random(115);
         for (int i = 0; i < 5_000; i++) {
             var id = new UUID(random.nextLong(), random.nextLong());
@@ -76,10 +115,8 @@ class MarkerColorsTest {
             String change = Integer.toHexString(own) + " -> " + Integer.toHexString(fallback);
             assertFalse(MarkerColors.GOLD_BAND.contains(hue), change);
             assertFalse(MarkerColors.END_BAND.contains(hue), change);
-            float ownHue = MarkerColors.hue(own);
-            if (!MarkerColors.GOLD_BAND.contains(ownHue) && !MarkerColors.END_BAND.contains(ownHue)) {
-                assertEquals(own, fallback, "Clear of both bands: unchanged");
-            }
+            assertFalse(MarkerColors.FORTRESS_BAND.contains(hue), change);
+            if (!MarkerColors.reserved(MarkerColors.hue(own))) assertEquals(own, fallback, "Clear of every band: unchanged");
         }
     }
 
@@ -102,6 +139,26 @@ class MarkerColorsTest {
         var stranger = UUID.randomUUID();
         assertEquals(MarkerColors.fallback(stranger), MarkerColors.of(round, stranger), "No participant");
     }
+
+    /** CIE76 colour difference of two sRGB colours. */
+    private static double deltaE(int a, int b) {
+        double[] x = lab(a), y = lab(b);
+        return Math.sqrt(Math.pow(x[0] - y[0], 2) + Math.pow(x[1] - y[1], 2) + Math.pow(x[2] - y[2], 2));
+    }
+
+    private static double[] lab(int rgb) {
+        double r = linear(rgb >> 16 & 0xFF), g = linear(rgb >> 8 & 0xFF), b = linear(rgb & 0xFF);
+        double fx = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047), fy = f(0.2126 * r + 0.7152 * g + 0.0722 * b),
+                fz = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+        return new double[] {116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)};
+    }
+
+    private static double linear(int channel) {
+        double c = channel / 255.0;
+        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+
+    private static double f(double t) { return t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16.0 / 116; }
 
     static Participant participant(UUID id, ParticipantRole role) {
         boolean lobby = role == ParticipantRole.LOBBY;
