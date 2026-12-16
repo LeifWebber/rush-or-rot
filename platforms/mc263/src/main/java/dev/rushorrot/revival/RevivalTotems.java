@@ -6,6 +6,7 @@ import dev.rushorrot.core.lobby.plan.Stay;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.RoundSnapshot;
+import dev.rushorrot.core.round.TotemText;
 import dev.rushorrot.notice.ItemText;
 import dev.rushorrot.notice.Notices;
 import dev.rushorrot.revival.TotemProjection.Decision;
@@ -86,8 +87,15 @@ public final class RevivalTotems {
                 && stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().contains(KEY);
     }
 
-    // The first line of each description is also what the action bar shows while the totem is held.
-    private static final String HUMAN_USAGE = "拿在手上阵亡时原地复生，消耗 " + Notices.key(1) + " 个";
+    /**
+     * The action bar shows one line of the description while the totem is held. For a camp monster that is the first,
+     * as for every special item ({@code docs/plan/手持物品提示.md}); a human's description is ordered by where its
+     * lines are needed (carrying, bounty, in hand, Nether, altar, {@link TotemText#TIPS}), so the first is not the one
+     * about holding it: the hint takes {@link TotemText#HELD} from within.
+     */
+    private static final String HUMAN_HELD_HINT = TotemText.HELD;
+    /** The human description's own lines after {@link TotemText#TIPS}. */
+    private static final String HUMAN_KEEPING = "阵亡不掉落 · 不能丢弃或放进容器";
 
     /** How a camp monster is told to use it, worded for how the camp's altar is made. */
     private static String monsterUsage(Stay stay) { return ArrivalText.altar(stay, dev.rushorrot.lobby.RevivalAltar.DWELL_TICKS / 20); }
@@ -97,7 +105,7 @@ public final class RevivalTotems {
     /** What the totem is for, on the action bar while held; also the first line of its description. */
     public static Optional<String> heldHint(ServerPlayer player, ItemStack stack) {
         if (!is(stack)) return Optional.empty();
-        return Optional.of(holder(stack) == Holder.HUMAN ? HUMAN_USAGE : monsterUsage(altarStay(player.level().getServer())));
+        return Optional.of(holder(stack) == Holder.HUMAN ? HUMAN_HELD_HINT : monsterUsage(altarStay(player.level().getServer())));
     }
 
     /** Explains why a throw, transfer or placement of a revival totem bounced; nothing for any other stack. */
@@ -107,23 +115,20 @@ public final class RevivalTotems {
                 ? "命运图腾不能丢弃 · " + altarStay(player.level().getServer()).onto("祭坛") + "复生" : "命运图腾不能丢弃");
     }
 
-    /** What a human's copy adds to its description: the blessing its real Looting I line and the luck icon stand for. */
-    static final List<String> HUMAN_BLESSING = List.of("该图腾能保佑持有者额外获得幸运与抢夺之力", "抢夺效果随着图腾数量至高叠到 III 级");
-
     /**
      * The stack {@code identity} holds; its count is the balance capped at {@link #MAX_STACK}. A human's copy carries a
      * real Looting I, so the vanilla client draws the line itself; it stands for {@link TotemLuck} and
-     * {@link TotemLooting}, and is never read as a weapon's ({@link TotemLooting}). The projection compares whole
+     * {@link TotemLooting} ({@link TotemText#CARRY} explains them), and is never read as a weapon's ({@link TotemLooting}). The projection compares whole
      * stacks, so the enchantment is part of what "already the expected copy" means. A camp monster's description follows
      * {@code stay}, so the projection replaces it when the camp's altar changes shape.
      */
     static ItemStack held(HolderLookup.Provider registries, Identity identity, int charges, int count, Stay stay) {
-        var lore = new ArrayList<>(identity.holder() == Holder.HUMAN
-                ? List.of(HUMAN_USAGE, "没拿在手上就阵亡，可到营地祭坛复生", "阵亡不掉落 · 不能丢弃或放进容器")
-                : List.of(monsterUsage(stay), "每个图腾复生一次，复生后空手出发，其余图腾随身带走", "不能丢弃或放进容器 · 本轮结束时清空"));
-        if (identity.holder() == Holder.HUMAN) lore.addAll(HUMAN_BLESSING);
-        // Beyond a full stack the item count no longer shows every charge.
-        if (charges > MAX_STACK) lore.add(1, "共 " + Notices.key(charges) + " 个");
+        boolean human = identity.holder() == Holder.HUMAN;
+        var lore = new ArrayList<String>();
+        if (human) { lore.addAll(TotemText.TIPS); lore.add(HUMAN_KEEPING); }
+        else lore.addAll(List.of(monsterUsage(stay), "每个图腾复生一次，复生后空手出发，其余图腾随身带走", "不能丢弃或放进容器 · 本轮结束时清空"));
+        // Beyond a full stack the item count no longer shows every charge; it follows the usage lines.
+        if (charges > MAX_STACK) lore.add(human ? TotemText.TIPS.size() : 1, "共 " + Notices.key(charges) + " 个");
         var stack = look(identity, count, lore);
         if (identity.holder() == Holder.HUMAN)
             stack.enchant(registries.lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.LOOTING), 1);
@@ -140,7 +145,7 @@ public final class RevivalTotems {
         stack.remove(DataComponents.DEATH_PROTECTION);
         stack.set(DataComponents.MAX_STACK_SIZE, MAX_STACK);
         stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
-        stack.set(DataComponents.CUSTOM_NAME, Component.literal("命运图腾")
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal(TotemText.NAME)
                 .withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GOLD)));
         ItemText.lore(stack, lore);
         var data = new CompoundTag();

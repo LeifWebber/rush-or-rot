@@ -62,7 +62,7 @@ import net.minecraft.world.phys.Vec3;
  * their holder (2.7). Runs in the default headless storage; {@code -ProrRevivalTotems=true} runs it alone.
  */
 public final class RevivalTotemGameTest {
-    private static final String HUMAN_USAGE = "拿在手上阵亡时原地复生，消耗 1 个";
+    private static final String HUMAN_HELD = "拿在手上 · 抵挡一次致命伤，消耗一枚";
     /**
      * The tick budget covers the wait for the arena to simulate entities: its chunks may still be loading when it is
      * claimed, and a test server ticks as fast as it can while idle, so 200 ticks can pass in about two seconds. The same
@@ -86,11 +86,14 @@ public final class RevivalTotemGameTest {
             var held = first(f.player);
             test.assertValueEqual(held.getHoverName().getString(), "命运图腾", "The same gold-named item as in camp");
             test.assertFalse(held.has(DataComponents.DEATH_PROTECTION), "Never a native death guard");
-            test.assertValueEqual(lore(held, 0), HUMAN_USAGE, "A human reads how to use it in the world");
-            test.assertValueEqual(lore(held, 1), "没拿在手上就阵亡，可到营地祭坛复生", "Second human line");
-            test.assertValueEqual(lore(held, 2), "阵亡不掉落 · 不能丢弃或放进容器", "Third human line");
+            test.assertValueEqual(lore(held, 0), "随身携带 · 抢夺与幸运，每枚一级，最高 III", "A human reads what carrying it does first");
+            test.assertValueEqual(lore(held, 1), "身上有图腾时，悬赏威胁值上升", "Then what it does to the bounty");
+            test.assertValueEqual(lore(held, 2), HUMAN_HELD, "Then how to use it in hand");
+            test.assertValueEqual(lore(held, 3), "下界手持 · 定位仍有烈焰人刷怪笼的下界要塞", "Then what it does in the Nether");
+            test.assertValueEqual(lore(held, 4), "营地祭坛 · 消耗一枚，重新成为人类", "Then the altar");
+            test.assertValueEqual(lore(held, 5), "阵亡不掉落 · 不能丢弃或放进容器", "The keeping line follows");
             test.assertValueEqual(RevivalTotems.heldHint(f.player, held).map(h -> Notices.format(h).getString()),
-                    Optional.of(HUMAN_USAGE), "The held hint is the first description line");
+                    Optional.of(HUMAN_HELD), "The held hint is the description's line about holding it, not its first");
 
             // The player keeps it in the off-hand, ready for an in-place revival.
             var inventory = f.player.getInventory();
@@ -129,7 +132,7 @@ public final class RevivalTotemGameTest {
             // Altar revival: a new human life holds the remaining totems with the human description.
             access.set(round, f.player, ParticipantRole.HUMAN_ACTIVE, 2, 4, 0, true);
             RevivalTotems.refresh(f.player);
-            test.assertTrue(total(f.player) == 4 && lore(first(f.player), 0).equals(HUMAN_USAGE), "Back to the human description");
+            test.assertTrue(total(f.player) == 4 && lore(first(f.player), 2).equals(HUMAN_HELD), "Back to the human description");
 
             // A real identity change while not yet eligible removes the old life's copies instead of freezing them.
             access.body = false;
@@ -140,7 +143,8 @@ public final class RevivalTotemGameTest {
             access.set(round, f.player, ParticipantRole.HUMAN_ACTIVE, 3, 120, 0, true);
             RevivalTotems.refresh(f.player);
             test.assertValueEqual(total(f.player), RevivalTotems.MAX_STACK, "One full stack at most");
-            test.assertValueEqual(lore(first(f.player), 1), "共 120 个", "Beyond a full stack the total is written out");
+            test.assertValueEqual(lore(first(f.player), dev.rushorrot.core.round.TotemText.TIPS.size()), "共 120 个",
+                    "Beyond a full stack the total is written out after the usage lines");
             access.set(round, f.player, ParticipantRole.HUMAN_ACTIVE, 3, 2, 0, true);
             RevivalTotems.pendingSaves(f.server, player -> player.equals(f.player.getUUID()) ? 1 : 0);
             RevivalTotems.refresh(f.player);

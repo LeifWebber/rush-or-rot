@@ -151,7 +151,7 @@ public final class DuskPactGameTest {
             f.time(9_400); DuskPactRuntime.tick(server);
             test.assertTrue(capture.boss().active, "Bossbar appears at the 180-second warning");
             test.assertValueEqual(capture.boss().color, net.minecraft.world.BossEvent.BossBarColor.YELLOW, "180-second native bar is yellow");
-            test.assertValueEqual(capture.boss().name, "夜幕将至，击杀人类可夺得命运图腾 · 03:00", "Hardcore warning names the revival totem a human kill drops");
+            test.assertValueEqual(capture.boss().name, "夜幕将至，契约保护即将解除 · 03:00", "The warning says the protection is about to end");
             test.assertValueEqual(capture.boss().progress, 1F, "Late bar starts full");
             test.assertValueEqual(capture.sounds(), 1L, "180-real-second warning plays once");
             f.time(11_800); DuskPactRuntime.tick(server);
@@ -172,12 +172,132 @@ public final class DuskPactGameTest {
             test.assertValueEqual(capture.subtitles(DuskPact.RELEASED_SUBTITLE), 1L, "Subtitle announces the hunt");
             test.assertValueEqual(capture.titles(DuskPact.TITLE), 1L, "Entry title never repeats within the round");
             test.assertValueEqual(capture.elderGhosts().size(), 1, "Warnings and pact release do not replay the entry ghost or sound");
-            test.assertFalse(capture.client.packets().stream().anyMatch(ClientboundSystemChatPacket.class::isInstance), "Pact never writes to public chat");
+            // The only chat the pact wrote: the first teaching line, told as the clock reached 180 seconds. Jumps skipped the rest.
+            test.assertValueEqual(capture.chat().stream().map(line -> line.getString()).toList(),
+                    List.of("系统： 黄昏契约结束后，玩家的 PVP 将开始"), "Pact chat is the one teaching line the countdown reached");
             test.assertTrue(DuskPactRuntime.tabLine(server).isEmpty(), "TAB countdown ends with the pact");
             var encoded = DuskPactData.CODEC.encodeStart(JsonOps.INSTANCE, f.data).getOrThrow();
             f.data = DuskPactData.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
             f.time(0);
             test.assertFalse(DuskPactRuntime.reject(f.attacker, f.victim), "Serialized release remains final after reload and clock rewind");
+        }
+        test.succeed();
+    }
+
+    private static final List<String> LESSONS = List.of(
+            "系统： 黄昏契约结束后，玩家的 PVP 将开始",
+            "系统： 在本游戏中，击杀其他玩家，可以获得命运图腾",
+            "系统： 持有命运图腾，你将获得一些对通关有关键帮助的能力，以及复生的机会",
+            "系统： 同时，你也会成为怪物的首要猎杀目标");
+    private static final float[] LESSON_PITCH = {1F, 1.122F, 1.26F, 1.498F};
+
+    private static void tickAt(Fixture f, long secondsLeft) {
+        f.time(DuskPact.DUSK_TICKS - secondsLeft * 20);
+        DuskPactRuntime.tick(f.level.getServer());
+    }
+
+    @GameTest(maxTicks=200)
+    public void teachingLinesFollowTheCountdownEachOnceWithOneChimeForEveryone(GameTestHelper test) {
+        try (var f = new Fixture(test)) {
+            var bystander = f.player();
+            bystander.setGameMode(GameType.SPECTATOR);
+            try (var viewer = new Capture(f.victim, false); var other = new Capture(f.attacker, false);
+                 var watcher = new Capture(bystander, false)) {
+                var all = List.of(viewer, other, watcher);
+                f.time(0); DuskPactRuntime.tick(f.level.getServer());
+                for (long seconds = 190; seconds >= 168; seconds--) {
+                    tickAt(f, seconds);
+                    int due = seconds <= 171 ? 4 : seconds <= 174 ? 3 : seconds <= 177 ? 2 : seconds <= 180 ? 1 : 0;
+                    for (var capture : all) test.assertValueEqual(capture.chat().size(), due, "Lines told by " + seconds + " seconds left");
+                }
+                for (var capture : all) {
+                    test.assertValueEqual(capture.chat().stream().map(line -> line.getString()).toList(), LESSONS,
+                            "Every player online, spectators included, reads the four lines in order, each once");
+                    var chimes = capture.client.packets(ClientboundSoundPacket.class);
+                    test.assertValueEqual(chimes.size(), 4, "One chime a line; the 180-second chime is the first line's, not a second one");
+                    for (int i = 0; i < 4; i++) {
+                        test.assertTrue(chimes.get(i).getSound().value() == net.minecraft.sounds.SoundEvents.NOTE_BLOCK_CHIME.value(), "A note block chime");
+                        test.assertTrue(Math.abs(chimes.get(i).getPitch() - LESSON_PITCH[i]) < 1e-4, "Each chime a step higher than the last: " + i);
+                    }
+                }
+                // The words are the requester's own, white emphasis and the totem's gold name with its mouse-over; nothing bold.
+                var runs = new ArrayList<Map.Entry<String, net.minecraft.network.chat.Style>>();
+                for (var line : viewer.chat()) line.visit((style, text) -> { runs.add(Map.entry(text, style)); return Optional.empty(); }, net.minecraft.network.chat.Style.EMPTY);
+                test.assertTrue(runs.stream().noneMatch(run -> run.getValue().isBold()), "No bold in the teaching lines");
+                var white = net.minecraft.network.chat.TextColor.fromLegacyFormat(net.minecraft.ChatFormatting.WHITE);
+                var gray = net.minecraft.network.chat.TextColor.fromLegacyFormat(net.minecraft.ChatFormatting.GRAY);
+                var gold = net.minecraft.network.chat.TextColor.fromLegacyFormat(net.minecraft.ChatFormatting.GOLD);
+                test.assertTrue(runs.stream().anyMatch(run -> run.getKey().equals("系统：") && white.equals(run.getValue().getColor())), "The speaker is white");
+                for (String key : List.of("PVP", "复生的机会", "首要猎杀目标"))
+                    test.assertTrue(runs.stream().anyMatch(run -> run.getKey().equals(key) && white.equals(run.getValue().getColor())), key + " is white");
+                test.assertTrue(runs.stream().anyMatch(run -> run.getKey().startsWith(" ") && gray.equals(run.getValue().getColor())), "The body is gray");
+                var totems = runs.stream().filter(run -> run.getKey().equals("命运图腾")).toList();
+                test.assertValueEqual(totems.size(), 2, "The totem is named in the second and third lines");
+                for (var totem : totems) {
+                    test.assertTrue(gold.equals(totem.getValue().getColor()), "The totem's name is gold");
+                    test.assertTrue(totem.getValue().getHoverEvent() instanceof net.minecraft.network.chat.HoverEvent.ShowText(var shown)
+                            && shown.getString().equals(String.join("\n", dev.rushorrot.core.round.TotemText.TIPS)),
+                            "Hovering it shows the five lines of what it does");
+                }
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest(maxTicks=200)
+    public void teachingLinesWaitOutAPauseAndAreNeverMadeUp(GameTestHelper test) {
+        try (var f = new Fixture(test); var viewer = new Capture(f.victim, false)) {
+            var server = f.level.getServer();
+            f.time(0); DuskPactRuntime.tick(server);
+            tickAt(f, 182); tickAt(f, 181); tickAt(f, 180);
+            test.assertValueEqual(viewer.chat().size(), 1, "The first line at 180 seconds");
+            // Paused with the day moved past the second and third thresholds: nothing is said while it stands still.
+            f.level.clockManager().setPaused(f.clockKey(), true);
+            tickAt(f, 177); tickAt(f, 176); tickAt(f, 174); tickAt(f, 173);
+            test.assertValueEqual(viewer.chat().size(), 1, "A paused clock tells nothing");
+            test.assertValueEqual(viewer.client.packets(ClientboundSoundPacket.class).size(), 1, "And chimes nothing");
+            // Resumed inside the third line's window: that line alone, the skipped second one is not made up.
+            f.level.clockManager().setPaused(f.clockKey(), false);
+            tickAt(f, 174); tickAt(f, 174);
+            test.assertValueEqual(viewer.chat().stream().map(line -> line.getString()).toList(), List.of(LESSONS.get(0), LESSONS.get(2)),
+                    "Resuming tells the line the countdown lands on, once, and does not make up the one it passed");
+            test.assertValueEqual(viewer.client.packets(ClientboundSoundPacket.class).size(), 2,
+                    "One chime for the 180-second line and one for the third; resuming does not replay the 180-second chime");
+            tickAt(f, 171);
+            test.assertValueEqual(viewer.chat().size(), 3, "The fourth line follows as the countdown reaches it");
+        }
+        test.succeed();
+    }
+
+    @GameTest(maxTicks=200)
+    public void teachingLinesAreNotMadeUpAfterAJumpALateArrivalOrTheRelease(GameTestHelper test) {
+        try (var f = new Fixture(test); var viewer = new Capture(f.victim, false)) {
+            var server = f.level.getServer();
+            f.time(0); DuskPactRuntime.tick(server);
+            // The day is moved from before the warning to after the whole window.
+            tickAt(f, 300); tickAt(f, 150); tickAt(f, 149); tickAt(f, 148);
+            test.assertValueEqual(viewer.chat().size(), 0, "Jumping over the window tells nothing, now or afterwards");
+            tickAt(f, 300);
+            test.assertValueEqual(viewer.chat().size(), 0, "Moving the day back does not start the window either");
+            // A second round of the same kind where the window runs normally; a player who arrives and one who reconnects mid-way.
+            tickAt(f, 182); tickAt(f, 181); tickAt(f, 180); tickAt(f, 179); tickAt(f, 178); tickAt(f, 177);
+            test.assertValueEqual(viewer.chat().size(), 2, "Two lines by 177 seconds");
+            var late = f.player();
+            try (var arrival = new Capture(late, true); var reconnected = new Capture(f.victim, true)) {
+                tickAt(f, 176); tickAt(f, 175);
+                tickAt(f, 174);
+                test.assertValueEqual(arrival.chat().stream().map(line -> line.getString()).toList(), List.of(LESSONS.get(2)),
+                        "A player who arrived mid-way reads only what is told from then on");
+                test.assertValueEqual(reconnected.chat().stream().map(line -> line.getString()).toList(), List.of(LESSONS.get(2)),
+                        "So does one who reconnected");
+                test.assertValueEqual(arrival.client.packets(ClientboundSoundPacket.class).size(), 1, "One chime for the line they read");
+                tickAt(f, 171); tickAt(f, 170);
+                test.assertValueEqual(arrival.chat().size(), 2, "And the last line");
+                // The release: no lines after the contract is lifted, however the clock moves.
+                tickAt(f, 0); tickAt(f, 0);
+                f.time(0); DuskPactRuntime.tick(server);
+                test.assertValueEqual(arrival.chat().size(), 2, "Nothing after the release");
+            }
         }
         test.succeed();
     }
@@ -253,6 +373,7 @@ public final class DuskPactGameTest {
         final Map<UUID, ParticipantRole> roles = new LinkedHashMap<>();
         final ServerPlayer attacker, victim;
         final List<TestClient> clients = new ArrayList<>();
+        final List<ServerPlayer> players = new ArrayList<>();
         final List<RuntimeFixtures.Scope> scopes = new ArrayList<>();
         final net.minecraft.world.clock.ClockState original;
         final net.minecraft.world.Difficulty difficulty;
@@ -288,6 +409,7 @@ public final class DuskPactGameTest {
             var position = test.absoluteVec(new Vec3(4, 4, 4));
             player.setPosRaw(position.x, position.y, position.z);
             roles.put(player.getUUID(), ParticipantRole.HUMAN_ACTIVE);
+            players.add(player);
             return player;
         }
         RoundSnapshot snapshot() {
@@ -305,7 +427,7 @@ public final class DuskPactGameTest {
             Collections.reverse(scopes); scopes.forEach(RuntimeFixtures.Scope::close);
             clock().loadFrom(original);
             level.getServer().setDifficulty(difficulty, true);
-            for (var player : List.of(attacker, victim)) level.getServer().getPlayerList().remove(player);
+            for (var player : players) level.getServer().getPlayerList().remove(player);
             clients.forEach(TestClient::close);
         }
     }
@@ -326,6 +448,11 @@ public final class DuskPactGameTest {
                     .filter(packet -> packet.getEvent() == ClientboundGameEventPacket.GUARDIAN_ELDER_EFFECT).toList();
         }
         long sounds() { return client.packets(ClientboundSoundPacket.class).size(); }
+        /** The chat lines the player was sent, in order; the action bar is not chat. */
+        List<net.minecraft.network.chat.Component> chat() {
+            return client.packets(ClientboundSystemChatPacket.class).stream().filter(packet -> !packet.overlay())
+                    .map(ClientboundSystemChatPacket::content).toList();
+        }
         Object lastSound() {
             return client.packets(ClientboundSoundPacket.class).getLast().getSound().value();
         }

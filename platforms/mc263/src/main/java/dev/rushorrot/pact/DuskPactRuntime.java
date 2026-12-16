@@ -1,6 +1,7 @@
 package dev.rushorrot.pact;
 
 import dev.rushorrot.core.combat.DuskPact;
+import dev.rushorrot.core.combat.DuskPactLessons;
 import dev.rushorrot.core.lobby.LobbyHints;
 import dev.rushorrot.core.round.RoundPhase;
 import dev.rushorrot.core.round.RoundSnapshot;
@@ -42,6 +43,8 @@ public final class DuskPactRuntime {
         final Map<ServerPlayer, Long> viewers = new IdentityHashMap<>();
         final Map<UUID, Long> blockedAt = new HashMap<>();
         final Set<UUID> introduced = new HashSet<>();
+        /** Which of the teaching lines this round has told; see {@link DuskPactLessons}. */
+        DuskPactLessons.Round lessons = new DuskPactLessons.Round();
         UUID roundId;
         String tab;
         boolean wasProtected;
@@ -165,6 +168,21 @@ public final class DuskPactRuntime {
         player.connection.send(new ClientboundSoundPacket(net.minecraft.core.Holder.direct(sound), SoundSource.MASTER,
                 player.getX(), player.getY(), player.getZ(), .5F, pitch, player.getRandom().nextLong()));
     }
+    /** One chime a line, rising: the second, third and fourth lines are a step, a third and a fifth above the first. */
+    private static final float[] LESSON_PITCH = {1F, 1.122F, 1.26F, 1.498F};
+
+    /**
+     * Tells every player online one teaching line, with a light chime each. The first line rides on the 180-second
+     * chime the viewers already hear, so {@code chimed} (who just heard it) are not chimed twice.
+     */
+    private static void teach(MinecraftServer server, int line, Set<UUID> chimed) {
+        dev.rushorrot.notice.Notices.broadcast(server, DuskPactLessons.LINES.get(line));
+        for (var player : server.getPlayerList().getPlayers()) {
+            if (player.connection == null || !player.connection.isAcceptingMessages()) continue;
+            if (line == 0 && chimed.contains(player.getUUID())) continue;
+            sound(player, SoundEvents.NOTE_BLOCK_CHIME.value(), LESSON_PITCH[line]);
+        }
+    }
     private static void title(ServerPlayer player, int fadeIn, int stay, int fadeOut, String title, String subtitle) {
         player.connection.send(new ClientboundSetTitlesAnimationPacket(fadeIn, stay, fadeOut));
         player.connection.send(new ClientboundSetSubtitleTextPacket(dev.rushorrot.notice.Notices.styled(subtitle, net.minecraft.network.chat.Style.EMPTY)));
@@ -178,6 +196,7 @@ public final class DuskPactRuntime {
         if (round == null) { binding.tab = null; return; }
         if (!round.roundId().equals(binding.roundId)) {
             dev.rushorrot.notice.StatusBars.hideEverywhere(server, binding.bar); binding.viewers.clear(); binding.blockedAt.clear(); binding.introduced.clear();
+            binding.lessons = new DuskPactLessons.Round();
             binding.roundId = round.roundId(); binding.wasProtected = false;
         }
         boolean protectedNow = protectedNow(binding);
@@ -195,6 +214,9 @@ public final class DuskPactRuntime {
             if (!barShown || !viewers.contains(player)) dev.rushorrot.notice.StatusBars.hide(player, dev.rushorrot.notice.StatusBars.Slot.PACT);
         binding.viewers.keySet().removeIf(player -> server.getPlayerList().getPlayer(player.getUUID()) != player);
         if (display != null) {
+            // Only a running countdown speaks: a pause or a lock stops the readings, a release stops the whole block.
+            var lesson = display.advancing() ? binding.lessons.advance(display.seconds()) : OptionalInt.empty();
+            var chimed = new HashSet<UUID>();
             if (barShown) {
                 binding.bar.setName(dev.rushorrot.notice.Notices.styled(display.text(), net.minecraft.network.chat.Style.EMPTY));
                 binding.bar.setColor(BossEvent.BossBarColor.valueOf(display.color().name()));
@@ -209,14 +231,18 @@ public final class DuskPactRuntime {
                     player.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.GUARDIAN_ELDER_EFFECT, 1F));
                     title(player, 10, 80, 20, DuskPact.TITLE, DuskPact.INTRO);
                 }
-                Long previous = binding.viewers.put(player, display.seconds());
+                // A paused clock has no reading: keep the last one, so resuming is not mistaken for crossing the warning again.
+                Long previous = display.advancing() ? binding.viewers.put(player, display.seconds()) : binding.viewers.get(player);
                 if (previous != null && display.seconds() < previous && display.advancing()) {
-                    if (previous > DuskPact.WARNING_SECONDS && display.seconds() <= DuskPact.WARNING_SECONDS)
-                        sound(player, SoundEvents.NOTE_BLOCK_CHIME.value(), 1);
+                    if (previous > DuskPact.WARNING_SECONDS && display.seconds() <= DuskPact.WARNING_SECONDS) {
+                        sound(player, SoundEvents.NOTE_BLOCK_CHIME.value(), LESSON_PITCH[0]);
+                        chimed.add(player.getUUID());
+                    }
                     if (display.seconds() >= 1 && display.seconds() <= DuskPact.FINAL_SECONDS)
                         sound(player, SoundEvents.NOTE_BLOCK_HAT.value(), display.seconds() <= 3 ? 1.5F : 1);
                 }
             }
+            if (lesson.isPresent()) teach(server, lesson.getAsInt(), chimed);
         } else if (binding.wasProtected && !protectedNow && challenge(round) && access.overworld() != null && access.data().released()) {
             binding.releasedTick = server.getTickCount();
             for (var player : viewers) {

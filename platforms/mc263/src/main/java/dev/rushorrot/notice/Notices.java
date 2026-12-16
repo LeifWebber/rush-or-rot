@@ -1,9 +1,11 @@
 package dev.rushorrot.notice;
 
 import dev.rushorrot.core.lobby.LobbyHints;
+import dev.rushorrot.core.round.TotemText;
 import dev.rushorrot.lobby.LobbyInteractions;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
@@ -30,6 +32,8 @@ import net.minecraft.sounds.SoundSource;
  * is a warning ({@link #warn}): all of it bold gold but its {@code ·} separators, other markers dropped. The other colour the rules allow needs
  * no markup: every {@link #TOTEM} in player-facing text wears the totem item's gold wherever it is said, applied here at
  * the outlets ({@link #format}, {@link #bar}, {@link #title}, and {@link #styled} for text that never passes them).
+ * Wherever it is drawn with a mouse (chat, books, dialogs) the gold name also shows what the totem does on mouse-over
+ * ({@link TotemText#TIPS}); the action bar, titles, boss bars and item descriptions ignore the event.
  * Wrap dynamic values with {@link #key} or {@link #name} so they cannot inject markup.
  */
 public final class Notices {
@@ -53,7 +57,7 @@ public final class Notices {
      * The revival totem's name. Each outlet draws it in the gold of the totem item's own name, keeping the rest of the
      * text's style, so new wording follows the convention without marking it (docs/plan/玩家消息分级.md, 颜色).
      */
-    public static final String TOTEM = "命运图腾";
+    public static final String TOTEM = TotemText.NAME;
     /**
      * "末地传送门" in the End's purple, the colour of the revealed End portals' bowtie. Marked explicitly, unlike
      * {@link #TOTEM}: only the two action-bar lines about that bowtie use it (docs/plan/玩家消息分级.md, 颜色), so the
@@ -155,11 +159,33 @@ public final class Notices {
         int from = 0;
         for (int at; (at = text.indexOf(TOTEM, from)) >= 0; from = at + TOTEM.length()) {
             if (at > from) parts.add(Component.literal(text.substring(from, at)).setStyle(style));
-            parts.add(Component.literal(TOTEM).setStyle(style.withColor(ChatFormatting.GOLD)));
+            parts.add(Component.literal(TOTEM).setStyle(style.withColor(ChatFormatting.GOLD)
+                    .withHoverEvent(new HoverEvent.ShowText(totemHover()))));
         }
         if (from < text.length() || parts.isEmpty()) parts.add(Component.literal(text.substring(from)).setStyle(style));
         return parts;
     }
+
+    /**
+     * The totem's mouse-over text, built once from {@link TotemText#TIPS}. Its lines never contain the term, so
+     * building it does not come back here for another hover; a holder class keeps it clear of this class's own
+     * initialization order.
+     */
+    private static final class TotemHover {
+        static final Component TEXT = build();
+
+        private static Component build() {
+            MutableComponent out = Component.empty();
+            for (int i = 0; i < TotemText.TIPS.size(); i++) {
+                if (i > 0) out.append(Component.literal("\n"));
+                out.append(format(TotemText.TIPS.get(i)));
+            }
+            return out;
+        }
+    }
+
+    /** What the gold {@link #TOTEM} shows on mouse-over, for text built as components that bypass these outlets. */
+    public static Component totemHover() { return TotemHover.TEXT; }
 
     public static Component format(String markup) {
         if (markup.startsWith(WARNING)) return warning(markup.substring(WARNING.length()));

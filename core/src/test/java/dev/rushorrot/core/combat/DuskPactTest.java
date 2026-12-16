@@ -9,7 +9,7 @@ class DuskPactTest {
     @Test void changesAt180And60RealSeconds() {
         assertEquals(DuskPact.Color.GREEN, display(9_399).color());
         assertFalse(display(9_399).bar());
-        assertEquals("夜幕将至，击杀人类可夺得命运图腾 · 03:00", display(9_400).text());
+        assertEquals("夜幕将至，契约保护即将解除 · 03:00", display(9_400).text());
         assertTrue(display(9_400).bar());
         assertEquals(1, display(9_400).progress());
         assertEquals(DuskPact.Color.YELLOW, display(11_799).color());
@@ -42,12 +42,13 @@ class DuskPactTest {
             assertEquals(DuskPact.BLOCKED, display.blocked());
         }
     }
-    @Test void releaseSubtitleNamesTheTotemDrop() {
-        assertEquals("夜幕降临 · 击杀人类可夺得命运图腾", DuskPact.RELEASED_SUBTITLE);
+    @Test void releaseSubtitleCallsForTheHunt() {
+        assertEquals("夜幕降临，击杀人类，夺取命运图腾！", DuskPact.RELEASED_SUBTITLE);
+        assertEquals("黄昏契约已解除", DuskPact.RELEASED);
     }
-    @Test void warningNamesTheTotemDrop() {
+    @Test void warningSaysTheProtectionIsEnding() {
         var warning = display(9_400);
-        assertEquals("夜幕将至，击杀人类可夺得命运图腾 · 03:00", warning.text());
+        assertEquals("夜幕将至，契约保护即将解除 · 03:00", warning.text());
         assertEquals(DuskPact.Color.YELLOW, warning.color());
     }
 }
