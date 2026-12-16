@@ -120,15 +120,20 @@ public final class DuskPactRuntime {
         return target instanceof ServerPlayer player ? player.getUUID() : MonsterRoles.isNativeBody(target) ? actor(target) : null;
     }
     private static boolean reject(UUID attacker, Entity target) {
+        if (!shields(attacker, target)) return false;
+        var server = target.level().getServer();
+        var player = server.getPlayerList().getPlayer(attacker);
+        if (player != null) hint(BINDINGS.get(server), player);
+        return true;
+    }
+    /** Whether the pact keeps {@code source}'s blow off {@code target} now; unlike {@link #reject}, it tells no one. */
+    public static boolean shields(Entity source, Entity target) { return shields(actor(source), target); }
+    private static boolean shields(UUID attacker, Entity target) {
         var victim = victim(target);
         if (attacker == null || victim == null || attacker.equals(victim) || !(target.level() instanceof ServerLevel level)) return false;
         var binding = BINDINGS.get(level.getServer());
         if (binding == null || !binding.access.formalLevel(level) || !protectedNow(binding)) return false;
-        var round = binding.access.snapshot().orElseThrow();
-        if (!round.participants().containsKey(victim)) return false;
-        var player = level.getServer().getPlayerList().getPlayer(attacker);
-        if (player != null) hint(binding, player);
-        return true;
+        return binding.access.snapshot().orElseThrow().participants().containsKey(victim);
     }
     public static boolean reject(Entity source, Entity target) {
         UUID attacker = actor(source);

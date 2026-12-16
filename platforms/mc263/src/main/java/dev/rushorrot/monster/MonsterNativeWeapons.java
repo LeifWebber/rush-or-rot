@@ -128,29 +128,34 @@ public final class MonsterNativeWeapons {
         state.held = player.getItemInHand(state.hand).copy();
     }
 
-    /** Receives the vanilla STAB action, which does not pass through Player.attack. */
+    /**
+     * Receives the vanilla STAB action, which does not pass through Player.attack: a click like any other, which
+     * {@link MonsterMelee} turns into a stab or a swing. Shown to the others as the vanilla action shows it.
+     * @return whether a blow landed at once
+     */
     public static boolean stabbing(ServerPlayer player) {
         return stabbing(player, EquipmentSlot.MAINHAND);
     }
 
     public static boolean stabbing(ServerPlayer player, EquipmentSlot slot) {
-        Mob model = usableModel(player);
-        if (model == null || slot != EquipmentSlot.MAINHAND && slot != EquipmentSlot.OFFHAND || player.isUsingItem()) return false;
-        sync(player, model);
-        var weapon = model.getItemBySlot(slot);
-        if (!spear(model, weapon)) return false;
-        var piercing = weapon.get(DataComponents.PIERCING_WEAPON);
-        if (piercing == null) return false;
-        State state = state(player);
-        if (now(player) < state.nextJabTick) return false;
-        state.nextJabTick = now(player) + Math.max(1, weapon.getAttackAnimation().duration());
+        if (slot != EquipmentSlot.MAINHAND || player.isUsingItem() || usableModel(player) == null) return false;
+        player.swing(InteractionHand.MAIN_HAND, player.getMainHandItem().getAttackAnimation(), false);
+        return MonsterMelee.click(player, null);
+    }
+
+    /** Whether {@code model} strikes with {@code weapon} by the native stab: a zombie's spear. */
+    static boolean stabs(Mob model, ItemStack weapon) {
+        return spear(model, weapon) && weapon.has(DataComponents.PIERCING_WEAPON);
+    }
+
+    /** One native stab of the main hand along {@code model}'s head, which the caller has synchronized and aimed. */
+    static void stab(ServerPlayer player, Mob model) {
+        var weapon = model.getMainHandItem();
         try (var batch = CombatRuntime.damage(player.level(), weapon.getDamageSource(model));
              var ignored = MonsterCombatRuntime.action(model)) {
-            piercing.attack(model, slot);
+            weapon.get(DataComponents.PIERCING_WEAPON).attack(model, EquipmentSlot.MAINHAND);
         }
         player.resetAttackStrengthTicker();
-        MonsterRoles.afterNativeAttack(player);
-        return true;
     }
 
     /** Desired total attribute value; callers still subtract the displayed item's modifier. */
@@ -295,7 +300,7 @@ public final class MonsterNativeWeapons {
         ItemStack held = ItemStack.EMPTY;
         InteractionHand hand = InteractionHand.MAIN_HAND;
         int slot;
-        long started, nextJabTick, lastTick = Long.MIN_VALUE;
+        long started, lastTick = Long.MIN_VALUE;
         State(ServerPlayer player) { this.player = player; }
     }
 }

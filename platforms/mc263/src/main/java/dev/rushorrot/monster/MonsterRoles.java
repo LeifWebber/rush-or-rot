@@ -604,7 +604,7 @@ public final class MonsterRoles {
 
     /** The body is left: every native weapon takes back its own cooldown and presentation. Register new ones here. */
     private static void leaveWeapons(ServerPlayer player) {
-        MonsterBow.leave(player); MonsterNativeWeapons.leave(player);
+        MonsterBow.leave(player); MonsterNativeWeapons.leave(player); MonsterMelee.forget(player);
     }
 
     /** Leave the monster form without settling items: the body is carried into the lobby or replaced natively. */
@@ -1068,7 +1068,7 @@ public final class MonsterRoles {
             reserveArrow(player, role);
             if (!MonsterRoundRuntime.canAct(player)) {
                 MonsterBow.cancel(player, role); MonsterNativeWeapons.clear(player);
-                MonsterMining.clear(player);
+                MonsterMining.clear(player); MonsterMelee.cancel(player);
                 MonsterCreeper.cancelInput(player); player.stopUsingItem(); continue;
             }
             ensureBound(player, role);
@@ -1085,7 +1085,7 @@ public final class MonsterRoles {
             if (role.lastBodyTick != server.getTickCount()) {
                 role.lastBodyTick = server.getTickCount();
                 updateEnvironment(player); MonsterNativeWeapons.tick(player);
-                MonsterMining.tick(player);
+                MonsterMining.tick(player); MonsterMelee.tick(player);
                 if (role.form == MonsterForm.CREEPER) MonsterCreeper.tick(player);
             }
             if (server.getTickCount() >= role.nextAmbientTick) {
@@ -1118,14 +1118,15 @@ public final class MonsterRoles {
         var players = server.getPlayerList();
         if (players != null) for (ServerPlayer player : List.copyOf(players.getPlayers())) clear(player);
         for (var role : List.copyOf(ROLES.values())) if (role.disconnectedSource != null) clear(role.disconnectedSource);
-        ROLES.clear(); MonsterBow.reset();
+        ROLES.clear(); MonsterBow.reset(); MonsterMelee.reset();
     }
     private static void stopActions(ServerPlayer player) {
         var role = ROLES.get(player.getUUID()); if (role != null) MonsterBow.cancel(player, role);
         MonsterMining.clear(player);
-        MonsterNativeWeapons.clear(player); MonsterCreeper.clear(player); player.stopUsingItem();
+        MonsterNativeWeapons.clear(player); MonsterMelee.cancel(player); MonsterCreeper.clear(player); player.stopUsingItem();
     }
 
+    /** A left click on a creature: a strike at once if it is in reach, else a ready click ({@link MonsterMelee}). */
     public static boolean attack(ServerPlayer player, Entity target) {
         MonsterMining.clear(player);
         dev.rushorrot.lobby.LobbyRuntime.interruptChannel(player, "攻击");
@@ -1133,17 +1134,11 @@ public final class MonsterRoles {
         // The creeper's own attack is its detonator (MonsterCreeper), never a swing: not a question of hands, so a new
         // role that does not swing either declares that of its own. A skeleton swings with its bow in hand, as a player
         // does: a native skeleton never would (AbstractSkeleton.reassessWeaponGoal), but its player has the left click.
+        // A spear's click arrives as the STAB action instead (MonsterNativeWeapons.stabbing).
         if (role == null || !MonsterRoundRuntime.canAct(player) || !player.isAlive() || role.form == MonsterForm.CREEPER
-                || player.getMainHandItem().is(ItemTags.SPEARS) || !(target instanceof LivingEntity living)
-                || !legalTarget(player.getUUID(), player.level(), target)
+                || player.getMainHandItem().is(ItemTags.SPEARS) || !legalTarget(player.getUUID(), player.level(), target)
                 || dev.rushorrot.pact.DuskPactRuntime.reject(player, target)) return false;
-        syncNativeContext(player, role);
-        if (!role.model.isWithinMeleeAttackRange(living) || !player.hasLineOfSight(target)
-                || player.level().getServer().getTickCount() < role.nextMeleeTick) return false;
-        role.nextMeleeTick = player.level().getServer().getTickCount() + (int) role.value("zombie.meleeIntervalTicks");
-        boolean hit = role.model.doHurtTarget(player.level(), target);
-        afterNativeAttack(player);
-        return hit;
+        return MonsterMelee.click(player, target);
     }
     public static boolean useControl(ServerPlayer player, InteractionHand hand) {
         var role = ROLES.get(player.getUUID());
@@ -1187,8 +1182,8 @@ public final class MonsterRoles {
         else if (form.skeleton()) MonsterBow.release(player);
         else MonsterNativeWeapons.release(player);
     }
-    /** The role a player's bow shoots from, or null when the player is no monster. */
-    static MonsterBow.Body bowBody(ServerPlayer player) { return ROLES.get(player.getUUID()); }
+    /** The role whose native body a player's bow and melee act through, or null when the player is no monster. */
+    static MonsterBow.Body body(ServerPlayer player) { return ROLES.get(player.getUUID()); }
     /** Marks {@code arrow} as loosed by this body, for retaliation and death narration ({@link #nativeArrowShooter}). */
     static void tagShot(AbstractArrow arrow, ServerPlayer player, MonsterBow.Body body) {
         arrow.entityTags().add(SHOT_OWNER + player.getUUID()); arrow.entityTags().add(SHOT_BINDING + body.binding());
@@ -1386,7 +1381,7 @@ public final class MonsterRoles {
          * spent last, in the monster's favour, so the body holds min(held, this) of them ({@link #paidAdultEggs}).
          */
         int paidAdultEggs;
-        int nextMeleeTick, nextAmbientTick, exposure, conversion = -1, disconnectedSlot;
+        int nextAmbientTick, exposure, conversion = -1, disconnectedSlot;
         boolean settled;
         Role(ServerPlayer player) {
             rules = MonsterRoundRuntime.rules(player).orElse(DEFAULT_RULES);
