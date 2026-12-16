@@ -88,7 +88,7 @@ public final class PlayerFeedback {
             return "救场 · 找女巫换图腾到祭坛复生，或集结区加入";
         }
         return dev.rushorrot.core.round.LooseTotem.rescueInReach(round.looseTotems(), players)
-                ? "救场 · 出击中的怪物捡起地上的复生图腾复生，或集结区加入" : "救场 · 祭坛复生或集结区加入";
+                ? "救场 · 出击中的怪物捡起地上的命运图腾复生，或集结区加入" : "救场 · 祭坛复生或集结区加入";
     }
 
     public static void tick(MinecraftServer server, RoundSnapshot r, RoundSession session) {
@@ -186,8 +186,8 @@ public final class PlayerFeedback {
             case ALTAR_PAD -> {
                 var take = seat == null ? "站上祭坛" : seat instanceof dev.rushorrot.core.lobby.plan.Seat.Bed ? "躺上这张床" : "坐上去";
                 var seconds = Notices.key(RevivalAltar.DWELL_TICKS / 20);
-                yield altarReady ? take + " " + seconds + " 秒，重返人间 · 消耗 " + Notices.key(1) + " 个复生图腾"
-                        : "阵亡后有复生图腾，就能" + take + " " + seconds + " 秒复生";
+                yield altarReady ? take + " " + seconds + " 秒，重返人间 · 消耗 " + Notices.key(1) + " 个命运图腾"
+                        : "阵亡后有命运图腾，就能" + take + " " + seconds + " 秒复生";
             }
             case ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER -> "右键展位选择角色，再右键目标模型追猎";
             case PAGE_PREV, PAGE_NEXT -> "右键翻页 · 只对你自己生效";

@@ -36,7 +36,7 @@ public final class FunctionGuide {
         COURTYARD("怪物庭院", "怪物待命、选角色、发起追猎的地方",
                 List.of(LobbyFunction.COURTYARD, LANDING_MONSTER, DISPLAY_SLOT, PAGE_PREV, PAGE_NEXT,
                         ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT, VAULT, OMINOUS_VAULT, LOCKER)),
-        ALTAR("复生祭坛", "怪物带着复生图腾重返人间的地方", List.of(ALTAR_PAD, LANDING_ALTAR, ALTAR_LIGHT, TRADER)),
+        ALTAR("复生祭坛", "怪物带着命运图腾重返人间的地方", List.of(ALTAR_PAD, LANDING_ALTAR, ALTAR_LIGHT, TRADER)),
         NOTICES("告示", "规则、战绩和营地状态", List.of(RULES, HISTORY, STATUS)),
         HONOURS("荣誉与档案", "冠军和历届成绩，全部可选", List.of(PODIUM, ARCHIVE_SLOT, ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX, ARCHIVE_TITLE)),
         CREDITS("署名", "大厅的名字和作者，全部可选", List.of(LobbyFunction.CREDITS, AUTHOR_SLOT, COAUTHOR_SLOT));
@@ -71,8 +71,8 @@ public final class FunctionGuide {
             case VAULT -> "怪物手持试炼钥匙右键，开出一件装备";
             case OMINOUS_VAULT -> "怪物手持不祥试炼钥匙右键，开出一件装备";
             case LOCKER -> "怪物把这次不想带的宝库装备、出击物资和钥匙存进去";
-            case ALTAR_PAD -> "带着复生图腾的怪物站上去几秒，重返人间";
-            case LANDING_ALTAR -> "击杀换得复生图腾的怪物被召到这里";
+            case ALTAR_PAD -> "带着命运图腾的怪物站上去几秒，重返人间";
+            case LANDING_ALTAR -> "击杀换得命运图腾的怪物被召到这里";
             case ALTAR_LIGHT -> "挑战进行时换成黄玻璃，信标光柱亮起";
             case RULES -> "右键打开规则书";
             case HISTORY -> "右键查看历届战绩、领取战报";

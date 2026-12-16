@@ -37,39 +37,39 @@ class NoticesTest {
 
     @Test void theTermInBodyTextIsGoldAndTheRestKeepsItsStyle() {
         assertEquals(joined(run("获得", BODY), run(Notices.TOTEM, BODY.withColor(GOLD)), run(" ", BODY), run("·", SEPARATOR),
-                run(" 拿在手上", BODY)), Notices.format("获得复生图腾 · 拿在手上"));
+                run(" 拿在手上", BODY)), Notices.format("获得命运图腾 · 拿在手上"));
     }
 
     @Test void theTermInAKeyIsGoldToo() {
         assertEquals(joined(run("还剩 ", BODY), run("1 个", KEY), run(Notices.TOTEM, KEY.withColor(GOLD)), run("了", KEY)),
-                Notices.format("还剩 **1 个复生图腾了**"));
+                Notices.format("还剩 **1 个命运图腾了**"));
     }
 
     @Test void everyOccurrenceIsGold() {
         assertEquals(joined(run(Notices.TOTEM, BODY.withColor(GOLD)), run("和", BODY), run(Notices.TOTEM, BODY.withColor(GOLD))),
-                Notices.format("复生图腾和复生图腾"));
+                Notices.format("命运图腾和命运图腾"));
     }
 
     @Test void aPlayerNameIsNeverTheTerm() {
-        assertEquals(joined(run("复生图腾", NAME), run(" 来了", BODY)), Notices.format("[[复生图腾]] 来了"));
+        assertEquals(joined(run("命运图腾", NAME), run(" 来了", BODY)), Notices.format("[[命运图腾]] 来了"));
     }
 
     @Test void aStatusBarStaysWhiteButForTheTerm() {
-        var bar = Notices.bar("救场 · 找女巫换**复生图腾**");
+        var bar = Notices.bar("救场 · 找女巫换**命运图腾**");
         assertEquals(joined(run("救场 · 找女巫换", KEY), run(Notices.TOTEM, KEY.withColor(GOLD))), bar);
-        assertEquals("救场 · 找女巫换复生图腾", bar.getString());
+        assertEquals("救场 · 找女巫换命运图腾", bar.getString());
     }
 
     @Test void styledTextOutsideTheMarkupGildsTheTermOnly() {
         assertEquals(run(Notices.TOTEM, Style.EMPTY.withColor(GOLD)), Notices.styled(Notices.TOTEM, Style.EMPTY));
-        var line = Notices.styled("险些丧命，靠复生图腾挺了过来", Style.EMPTY);
+        var line = Notices.styled("险些丧命，靠命运图腾挺了过来", Style.EMPTY);
         assertEquals(List.of(run("险些丧命，靠", Style.EMPTY), run(Notices.TOTEM, Style.EMPTY.withColor(GOLD)),
                 run("挺了过来", Style.EMPTY)), line.getSiblings());
-        assertEquals("险些丧命，靠复生图腾挺了过来", line.getString());
+        assertEquals("险些丧命，靠命运图腾挺了过来", line.getString());
     }
 
     @Test void plainTextStillDropsEveryMarker() {
-        assertEquals("复生图腾 3", Notices.plain("复生图腾 *3*"));
+        assertEquals("命运图腾 3", Notices.plain("命运图腾 *3*"));
         assertEquals("末地传送门", Notices.plain(Notices.END_PORTAL));
     }
 

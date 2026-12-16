@@ -342,7 +342,7 @@ public final class AdminCommandGameTest {
             pumpUntil(test, callbacks, () -> !session.mutationPending());
             test.assertValueEqual(session.snapshot().orElseThrow().participants().get(target).revivalCharges(), 3,
                     "One command directly grants exact credits to an offline monster");
-            test.assertTrue(output.last().contains("Monster") && output.last().contains("已发放 3 个复生图腾"),
+            test.assertTrue(output.last().contains("Monster") && output.last().contains("已发放 3 个命运图腾"),
                     "Success identifies the target and committed amount");
             test.assertTrue(session.snapshot().orElseThrow().timingUncertain(), "Admin intervention marks the round uncertain");
             execute(dispatcher, admin, "ror admin take Monster totem 4 超额收回");
@@ -356,16 +356,16 @@ public final class AdminCommandGameTest {
             test.assertValueEqual(session.snapshot().orElseThrow().participants().get(target).revivalCharges(), 4,
                     "Taking back lowers the balance");
             execute(dispatcher, admin, "ror admin take Human totem all");
-            test.assertTrue(output.last().contains("Human 身上没有复生图腾"), "Clearing a target holding none is refused");
+            test.assertTrue(output.last().contains("Human 身上没有命运图腾"), "Clearing a target holding none is refused");
             execute(dispatcher, admin, "ror admin take Monster totem all 清空");
             pumpUntil(test, callbacks, () -> !session.mutationPending());
             test.assertValueEqual(session.snapshot().orElseThrow().participants().get(target).revivalCharges(), 0,
                     "Clearing takes the whole balance without the operator naming it");
-            test.assertTrue(output.last().contains("已收回 4 个复生图腾，剩余 0 个"), "Clearing reports the amount it took");
+            test.assertTrue(output.last().contains("已收回 4 个命运图腾，剩余 0 个"), "Clearing reports the amount it took");
             execute(dispatcher, admin, "ror admin take Monster totem all");
-            test.assertTrue(output.last().contains("身上没有复生图腾"), "Clearing an empty balance is refused before any write");
+            test.assertTrue(output.last().contains("身上没有命运图腾"), "Clearing an empty balance is refused before any write");
             execute(dispatcher, admin, "ror admin take all-players totem all");
-            test.assertTrue(output.last().contains("分组里没有人持有复生图腾"), "A group holding nothing is refused as a whole");
+            test.assertTrue(output.last().contains("分组里没有人持有命运图腾"), "A group holding nothing is refused as a whole");
             test.assertFalse(output.hasTicketAfter(firstMessage), "No adjustment requires confirm");
             var audits = query(test, callbacks, session.records().audits(roundId, 20, 0));
             test.assertValueEqual(audits.size(), 4, "Only the four successful adjustments are audited");
@@ -593,7 +593,7 @@ public final class AdminCommandGameTest {
                 "An owner can confirm a settled clear whose timing is in doubt");
         dialogs.add(dev.rushorrot.admin.AdminPages.main(main(won, Optional.empty(), true)));
         var review = dev.rushorrot.admin.AdminPages.review(won, audits, actor -> actor.startsWith("console:") ? "控制台" : "Human");
-        test.assertTrue(text(review).contains("调整复生图腾（Human 图腾 1→3） · 补发") && text(review).contains("暂停比赛"),
+        test.assertTrue(text(review).contains("调整命运图腾（Human 图腾 1→3） · 补发") && text(review).contains("暂停比赛"),
                 "The review lists what the operators did: " + text(review));
         dialogs.add(review);
         dialogs.add(dev.rushorrot.admin.AdminPages.audit("本轮管理审计", "current", audits, 1, "main", actor -> "Human", live));

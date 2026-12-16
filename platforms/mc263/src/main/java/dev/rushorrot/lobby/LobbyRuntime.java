@@ -1640,11 +1640,11 @@ public final class LobbyRuntime {
         // What is left is brief: a full save or a restored checkpoint resuming, or this body being handed over.
         if (b.session.competitionLocked()) return "服务器正忙，稍后再试";
         if (!lobbyAvailable(player, b)) return HumanEntry.STEP_PENDING;
-        if (!p.revivalEntitled()) return "你没有复生图腾 · 击杀人类可获得";
+        if (!p.revivalEntitled()) return "你没有命运图腾 · 击杀人类可获得";
         var worlds = b.worlds.get();
         if (worlds == null || !worlds.ready() || !RoundWorldBundle.safeStanding(worlds.level(Level.OVERWORLD), worlds.spawn())) {
             reportUnsafeSpawn(player, b);
-            return "现在无法复生，复生图腾还在，请联系管理员";
+            return "现在无法复生，命运图腾还在，请联系管理员";
         }
         UUID id = player.getUUID();
         if (b.committing.contains(id) || b.resumptions.containsKey(id) || b.pending.containsKey(id)) return "正在出击，稍等片刻";
@@ -1694,7 +1694,7 @@ public final class LobbyRuntime {
         var worlds = b.worlds.get();
         if (worlds == null || !worlds.ready() || !RoundWorldBundle.safeStanding(worlds.level(Level.OVERWORLD), worlds.spawn())) {
             reportUnsafeSpawn(player, b);
-            Notices.refuse(player, "现在无法复生，复生图腾还在，请联系管理员"); return;
+            Notices.refuse(player, "现在无法复生，命运图腾还在，请联系管理员"); return;
         }
         try {
             b.committing.add(id);

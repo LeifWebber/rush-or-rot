@@ -397,9 +397,9 @@ public final class RoundEngine {
         if (monster && player.monsterDeploymentSequence() != expectedDeploymentSequence) {
             throw new IllegalStateException("这次出击已经结束。");
         }
-        if (!player.online()) throw new IllegalStateException("离线玩家不能拾取复生图腾。");
-        LooseTotem totem = before.looseTotem(token).orElseThrow(() -> new IllegalStateException("这个复生图腾已被拾取或已消失。"));
-        if (totem.ownedBy(player)) throw new IllegalStateException("用掉复生图腾的这条命不能把它捡回来。");
+        if (!player.online()) throw new IllegalStateException("离线玩家不能拾取命运图腾。");
+        LooseTotem totem = before.looseTotem(token).orElseThrow(() -> new IllegalStateException("这个命运图腾已被拾取或已消失。"));
+        if (totem.ownedBy(player)) throw new IllegalStateException("用掉命运图腾的这条命不能把它捡回来。");
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         if (monster) rewardMonsterKill(before.rules(), players, playerId);
         else if (player.revivalCharges() < Integer.MAX_VALUE) players.put(playerId, player.addRevivalCharges(1));
@@ -851,7 +851,7 @@ public final class RoundEngine {
         // A totem in hand leaves only the way back to the race: the wandering trader's revival supplies, and only them.
         if (player.revivalEntitled() != offer.revival()) {
             if (player.revivalEntitled()) throw new Refusal.Exception(Refusal.REVIVAL_FIRST, REVIVAL_FIRST);
-            throw new IllegalStateException("复生补给只卖给持有复生图腾的怪物。");
+            throw new IllegalStateException("复生补给只卖给持有命运图腾的怪物。");
         }
         // A locked supply is laid out but never sold: its unlock is something this participant did as a human this round.
         if (!offer.unlocked(player.deeds())) throw new IllegalStateException(offer.title() + "还没有解锁。");
@@ -879,7 +879,7 @@ public final class RoundEngine {
         if (obstacles.contains(TotemTrade.Obstacle.SPEND_SHORT)) {
             throw new Refusal.Exception(Refusal.TOTEM_SPEND_SHORT, "消费额度还差 " + availability.spendShort() + " 枚怪物币。");
         }
-        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) throw new Refusal.Exception(Refusal.TOTEM_OUT_OF_STOCK, "女巫手上没有复生图腾。");
+        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) throw new Refusal.Exception(Refusal.TOTEM_OUT_OF_STOCK, "女巫手上没有命运图腾。");
         if (obstacles.contains(TotemTrade.Obstacle.NOT_ENOUGH_COINS)) {
             throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + TotemTrade.PRICE + " 枚。");
         }
@@ -919,7 +919,7 @@ public final class RoundEngine {
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
         requireOpenRescue(before);
-        if (claim == Claim.REBATE && !player.revivalEntitled()) throw new IllegalStateException("返利要拿到复生图腾后才能领取。");
+        if (claim == Claim.REBATE && !player.revivalEntitled()) throw new IllegalStateException("返利要拿到命运图腾后才能领取。");
         return monsterProposal(eventId, "MERCHANT_CLAIM_" + claim.name(), before, player.withWallet(player.wallet().claim(claim)));
     }
 
@@ -934,7 +934,7 @@ public final class RoundEngine {
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
         requireOpenRescue(before);
-        if (!player.revivalEntitled()) throw new IllegalStateException("女巫只和持有复生图腾的怪物兑换绿宝石。");
+        if (!player.revivalEntitled()) throw new IllegalStateException("女巫只和持有命运图腾的怪物兑换绿宝石。");
         return monsterProposal(eventId, "EMERALD_EXCHANGE", before, player.withWallet(player.wallet().exchange(emeralds)));
     }
 
@@ -1302,7 +1302,7 @@ public final class RoundEngine {
         Participant player = requirePlayer(before, playerId);
         if ((!player.role().isMonster() && !player.role().isActiveHuman())
                 || player.lifeSequence() == 0 || player.joinedAtChallengeNanos() < 0) {
-            throw new IllegalStateException("只能调整本轮已参赛的人类或怪物的复生图腾。");
+            throw new IllegalStateException("只能调整本轮已参赛的人类或怪物的命运图腾。");
         }
         if (player.lifeSequence() != expectedLifeSequence || player.revivalCharges() != expectedCharges) {
             throw new IllegalStateException("玩家生命或剩余次数已改变，请重新申请。");

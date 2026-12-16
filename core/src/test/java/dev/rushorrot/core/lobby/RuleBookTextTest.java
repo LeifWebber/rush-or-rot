@@ -17,7 +17,7 @@ class RuleBookTextTest {
     }
 
     @Test void thePactPageAnnouncesTheTotemDrop() {
-        assertTrue(page(pages(), "黄昏契约").endsWith("日落后，人类被人类击杀时会掉落 1 个复生图腾。"));
+        assertTrue(page(pages(), "黄昏契约").endsWith("日落后，人类被人类击杀时会掉落 1 个命运图腾。"));
     }
 
     @Test void theFirstPageTellsWhenAnEndPortalIsRevealed() {
@@ -27,7 +27,7 @@ class RuleBookTextTest {
 
     @Test void theTotemAndRevivalPagesAreSplit() {
         var hardcore = pages();
-        var totem = page(hardcore, "复生图腾");
+        var totem = page(hardcore, "命运图腾");
         assertTrue(totem.contains("人类每阵亡一次、每用掉一个图腾，都会放出 1 个：怪物击杀或逼出的直接归怪物，其余掉在原地，"));
         assertTrue(totem.contains("人类和出击中的怪物都能捡，但放出它的那条命捡不回来。"));
         assertTrue(totem.contains("没有被人击杀或逼出时，掉落会公布坐标"));

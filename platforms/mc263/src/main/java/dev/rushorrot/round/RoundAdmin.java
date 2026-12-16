@@ -112,7 +112,7 @@ public final class RoundAdmin {
             int delta, String actor, String reason, Consumer<Reply> reply) {
         line.transition(actor, reason, false,
                 engine -> engine.proposeAdminRevival(UUID.randomUUID(), roundId, playerId, lifeSequence, expectedCharges, delta),
-                reply, (delta > 0 ? "已发放 " + delta : "已收回 " + -delta) + " 个复生图腾，剩余 " + ((long) expectedCharges + delta)
+                reply, (delta > 0 ? "已发放 " + delta : "已收回 " + -delta) + " 个命运图腾，剩余 " + ((long) expectedCharges + delta)
                         + " 个；本轮成绩标记待核验。", "REVIVAL_ADJUST", r -> RoundSession.adminValue(r) + participantValue(r, playerId));
     }
 

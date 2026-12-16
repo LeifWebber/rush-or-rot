@@ -981,7 +981,7 @@ public final class RoundSession implements AutoCloseable {
     /** The witch's revival totem trade (issue #110); never a {@link dev.rushorrot.core.round.ShopOffer}. */
     public void requestTotemTrade(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, Consumer<Reply> reply) {
         requestAction(() -> engine.proposeTotemTrade(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence),
-                reply, "已从女巫处换得复生图腾。");
+                reply, "已从女巫处换得命运图腾。");
     }
 
     /** A merchant's once-a-round talk opened ({@link dev.rushorrot.core.round.RoundEngine#proposeMerchantMemo}). */
@@ -1041,7 +1041,7 @@ public final class RoundSession implements AutoCloseable {
             Consumer<Reply> reply) {
         requestAction(() -> engine.proposeLooseTotemPickup(UUID.randomUUID(), roundId, token, playerId, lifeSequence,
                 deploymentSequence),
-                reply, "复生图腾已拾取。");
+                reply, "命运图腾已拾取。");
     }
 
     /**

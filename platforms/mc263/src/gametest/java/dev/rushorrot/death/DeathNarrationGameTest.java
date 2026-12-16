@@ -86,13 +86,13 @@ public final class DeathNarrationGameTest {
                 test.assertValueEqual(f.owner.getDisplayName().getString(), f.owner.getName().getString(),
                         "Outside a death message a monster keeps its plain name");
                 DeathNarration.savedInPlace(human, f.level.damageSources().mobAttack(model), Optional.empty());
-                test.assertValueEqual(f.chat(3).getLast(), human.getName().getString() + "险些被" + skeleton + "杀死，靠复生图腾挺了过来",
+                test.assertValueEqual(f.chat(3).getLast(), human.getName().getString() + "险些被" + skeleton + "杀死，靠命运图腾挺了过来",
                         "A revival totem's save is told with its would-be killer");
                 DeathNarration.savedInPlace(human, f.level.damageSources().lava(), Optional.empty());
-                test.assertValueEqual(f.chat(3).getLast(), human.getName().getString() + "险些丧命，靠复生图腾挺了过来",
+                test.assertValueEqual(f.chat(3).getLast(), human.getName().getString() + "险些丧命，靠命运图腾挺了过来",
                         "A save from the world names nobody");
                 DeathNarration.savedInPlace(human, f.level.damageSources().lava(), Optional.of(f.monsterHit()));
-                test.assertValueEqual(f.chat(3).getLast(), human.getName().getString() + "险些被" + skeleton + "杀死，靠复生图腾挺了过来",
+                test.assertValueEqual(f.chat(3).getLast(), human.getName().getString() + "险些被" + skeleton + "杀死，靠命运图腾挺了过来",
                         "A save from the world after a monster's hit names the credited monster");
 
                 // Vanilla would prefer the earlier human hit (lastHurtByPlayer) over the later monster body.
@@ -111,11 +111,11 @@ public final class DeathNarrationGameTest {
                 DeathNarration.savedInPlace(human, f.level.damageSources().mobAttack(zombie), Optional.empty());
                 var zombieName = EntityTypes.ZOMBIE.getDescription().getString();
                 test.assertValueEqual(f.chat(3).getLast(), human.getName().getString() + "险些被" + f.owner.getName().getString()
-                        + "召唤的" + zombieName + "杀死，靠复生图腾挺了过来", "A hatched companion is its owner's summon");
+                        + "召唤的" + zombieName + "杀死，靠命运图腾挺了过来", "A hatched companion is its owner's summon");
                 zombie.entityTags().add("ror.soul-credit=" + dev.rushorrot.core.combat.CombatOriginCodec.encode(f.monsterHit()));
                 DeathNarration.savedInPlace(human, f.level.damageSources().mobAttack(zombie), Optional.empty());
                 test.assertValueEqual(f.chat(3).getLast(), human.getName().getString() + "险些被" + f.owner.getName().getString()
-                        + "收编的" + zombieName + "杀死，靠复生图腾挺了过来", "A bag creature following its releaser was caught, not summoned");
+                        + "收编的" + zombieName + "杀死，靠命运图腾挺了过来", "A bag creature following its releaser was caught, not summoned");
                 zombie.discard();
 
                 var arrow = new net.minecraft.world.entity.projectile.arrow.Arrow(EntityTypes.ARROW, f.level);

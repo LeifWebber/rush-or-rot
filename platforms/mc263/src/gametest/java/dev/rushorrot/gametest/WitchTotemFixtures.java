@@ -184,7 +184,7 @@ final class WitchTotemFixtures {
             f.test.assertFalse(pickaxe.isOutOfStock(), "The crafted iron pickaxe unlocked its own");
             var helmet = supply(f, supplies, ShopOffer.IRON_HELMET);
             f.test.assertTrue(helmet.isOutOfStock() && lore(helmet).contains("合成过铁头盔后解锁（和村民换到的也算）")
-                            && !lore(helmet).contains("拿到复生图腾后才能买"),
+                            && !lore(helmet).contains("拿到命运图腾后才能买"),
                     "A helmet never crafted stays struck out, with its unlock and no totem line: " + lore(helmet));
             var bucket = supply(f, supplies, ShopOffer.IRON_BUCKET);
             f.test.assertTrue(bucket.isOutOfStock() && lore(bucket).contains("达成过进度「来硬的」后解锁"), "来硬的 was never reached");
@@ -216,7 +216,7 @@ final class WitchTotemFixtures {
             if (!raced.get()) { m.player.closeContainer(); return; }
             var totem = totem(f, (MerchantMenu) m.player.containerMenu);
             var lines = lore(totem);
-            f.test.assertTrue(totem.isOutOfStock() && lines.contains("女巫手上还没有复生图腾") && !lines.contains("才可以兑换"),
+            f.test.assertTrue(totem.isOutOfStock() && lines.contains("女巫手上还没有命运图腾") && !lines.contains("才可以兑换"),
                     "A qualified buyer facing an empty stock sees the totem struck out and why: " + lines);
             m.player.closeContainer();
         });

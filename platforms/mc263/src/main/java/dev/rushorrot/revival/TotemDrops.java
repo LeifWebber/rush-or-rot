@@ -77,12 +77,12 @@ public final class TotemDrops {
      * a race without a connected human, and the drop of the death that opened a rescue would otherwise never be takeable.
      */
     static final long PICKUP_DELAY_NANOS = 2_000_000_000L;
-    static final String PICKUP_TIP = "获得复生图腾 · 拿在手上阵亡时原地复生";
+    static final String PICKUP_TIP = "获得命运图腾 · 拿在手上阵亡时原地复生";
     private static final String PICKUP_TAUGHT = "revival_totem_pickup";
     private static final String DROP_TOLD = "revival_totem_drop";
     private static final String FORCED_TOLD = "revival_totem_forced";
     private static final String OWN_TOLD = "revival_totem_own";
-    static final String OWN_TIP = "这是你用掉的复生图腾，自己捡不回来";
+    static final String OWN_TIP = "这是你用掉的命运图腾，自己捡不回来";
     /**
      * How far, in blocks, a registered drop may lie from its registration before the patrol moves the registration
      * ({@link #follow}). A drop carried by flowing water is not re-registered every second, and an offset this small
@@ -302,7 +302,7 @@ public final class TotemDrops {
         item.setNeverPickUp();
         item.setUnlimitedLifetime();
         item.setPermanentlyInvulnerable(true);
-        item.setCustomName(Component.literal("复生图腾").withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GOLD)));
+        item.setCustomName(Component.literal("命运图腾").withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GOLD)));
         item.setCustomNameVisible(true);
         item.setGlowingTag(true);
         level.addFreshEntity(item);
@@ -349,7 +349,7 @@ public final class TotemDrops {
         for (var player : RoundAudience.monsters(server, after)) Notices.personal(player, stocked);
     }
 
-    static String faded(String victim) { return Notices.name(victim) + " 留下的复生图腾的图腾之力已消散"; }
+    static String faded(String victim) { return Notices.name(victim) + " 留下的命运图腾的图腾之力已消散"; }
 
     /**
      * {@code RoundSession.totemAttendance}: which of {@code round}'s registered totems someone is near now
@@ -448,7 +448,7 @@ public final class TotemDrops {
     /** The void sent a registered drop to the arrival point, far from where it was told to lie: everyone hears again. */
     static String movedLine(String victim, Place place) {
         var at = net.minecraft.core.BlockPos.containing(place.at());
-        return Notices.name(victim) + " 留下的复生图腾被送到了 " + dimension(place.level())
+        return Notices.name(victim) + " 留下的命运图腾被送到了 " + dimension(place.level())
                 + " " + Notices.key("(" + at.getX() + ", " + at.getY() + ", " + at.getZ() + ")");
     }
 
@@ -459,7 +459,7 @@ public final class TotemDrops {
     static String unclaimedLine(MinecraftServer server, String victim, TotemPlace place, RulesConfig rules) {
         var id = net.minecraft.resources.Identifier.tryParse(place.dimension());
         var level = id == null ? null : server.getLevel(net.minecraft.resources.ResourceKey.create(Registries.DIMENSION, id));
-        return Notices.name(victim) + " 留下的复生图腾在 " + (level == null ? "主世界" : dimension(level))
+        return Notices.name(victim) + " 留下的命运图腾在 " + (level == null ? "主世界" : dimension(level))
                 + " " + Notices.key("(" + place.x() + ", " + place.y() + ", " + place.z() + ")") + " · 定位栏上可见"
                 + " · " + span(TotemExpiry.expireNanos(rules)) + "内无人拾取将回到营地";
     }
@@ -478,13 +478,13 @@ public final class TotemDrops {
     }
 
     static String killedLine(String first, int victims) {
-        return victims == 1 ? Notices.key(first) + " 被人类击杀，掉落了复生图腾"
-                : Notices.key(first) + " 等 " + Notices.key(victims) + " 人被人类击杀，掉落了复生图腾";
+        return victims == 1 ? Notices.key(first) + " 被人类击杀，掉落了命运图腾"
+                : Notices.key(first) + " 等 " + Notices.key(victims) + " 人被人类击杀，掉落了命运图腾";
     }
 
     static String forcedLine(String first, int victims) {
-        return victims == 1 ? Notices.key(first) + " 被人类逼出复生图腾，掉落了 1 个"
-                : Notices.key(first) + " 等 " + Notices.key(victims) + " 人被人类逼出复生图腾，各掉落了 1 个";
+        return victims == 1 ? Notices.key(first) + " 被人类逼出命运图腾，掉落了 1 个"
+                : Notices.key(first) + " 等 " + Notices.key(victims) + " 人被人类逼出命运图腾，各掉落了 1 个";
     }
 
     /**

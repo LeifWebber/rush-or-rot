@@ -160,7 +160,7 @@ public final class CampArrivals {
             if (coins > 0) tellCoins(player, coins, p.wallet().coins(), reason);
             // A human's pickup tells itself (TotemDrops); its other gains are used in the world.
             if (totems > 0 && p.role() == ParticipantRole.HUMAN_ACTIVE && !"TOTEM_PICKUP".equals(event)) {
-                Notices.hint(player, "获得 " + Notices.key(totems) + " 个复生图腾 · 拿在手上阵亡时原地复生");
+                Notices.hint(player, "获得 " + Notices.key(totems) + " 个命运图腾 · 拿在手上阵亡时原地复生");
                 LobbyRuntime.sound(player, true);
             }
         }

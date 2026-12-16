@@ -138,7 +138,7 @@ public final class CombatDepartureGameTest {
                     test.assertValueEqual(brix.participant().role(), ParticipantRole.HUMAN_ACTIVE, "The totem keeps him human");
                     test.assertValueEqual(brix.participant().revivalCharges(), 0, "The save spent his one charge");
                     test.assertValueEqual(f.totems(marks.brix).size(), 1, "The save releases one totem at his feet");
-                    f.chat(eden, "靠复生图腾挺了过来");
+                    f.chat(eden, "靠命运图腾挺了过来");
                     // Alma is sent out once, hunting Eden, and called back before she lands, as when the platform's
                     // safety recheck fails, so a hit of hers is still a monster's.
                     marks.almaCharges = alma.participant().revivalCharges();

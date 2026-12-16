@@ -104,7 +104,7 @@ public final class RevivalTotems {
     public static void refuse(ServerPlayer player, ItemStack stack) {
         if (!is(stack)) return;
         Notices.refuse(player, holder(stack) == Holder.CAMP_MONSTER
-                ? "复生图腾不能丢弃 · " + altarStay(player.level().getServer()).onto("祭坛") + "复生" : "复生图腾不能丢弃");
+                ? "命运图腾不能丢弃 · " + altarStay(player.level().getServer()).onto("祭坛") + "复生" : "命运图腾不能丢弃");
     }
 
     /** What a human's copy adds to its description: the blessing its real Looting I line and the luck icon stand for. */
@@ -140,7 +140,7 @@ public final class RevivalTotems {
         stack.remove(DataComponents.DEATH_PROTECTION);
         stack.set(DataComponents.MAX_STACK_SIZE, MAX_STACK);
         stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
-        stack.set(DataComponents.CUSTOM_NAME, Component.literal("复生图腾")
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal("命运图腾")
                 .withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GOLD)));
         ItemText.lore(stack, lore);
         var data = new CompoundTag();

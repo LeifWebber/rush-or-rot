@@ -84,7 +84,7 @@ public final class RevivalTotemGameTest {
             RevivalTotems.refresh(f.player);
             test.assertValueEqual(total(f.player), 3, "An eligible human holds the committed balance");
             var held = first(f.player);
-            test.assertValueEqual(held.getHoverName().getString(), "复生图腾", "The same gold-named item as in camp");
+            test.assertValueEqual(held.getHoverName().getString(), "命运图腾", "The same gold-named item as in camp");
             test.assertFalse(held.has(DataComponents.DEATH_PROTECTION), "Never a native death guard");
             test.assertValueEqual(lore(held, 0), HUMAN_USAGE, "A human reads how to use it in the world");
             test.assertValueEqual(lore(held, 1), "没拿在手上就阵亡，可到营地祭坛复生", "Second human line");

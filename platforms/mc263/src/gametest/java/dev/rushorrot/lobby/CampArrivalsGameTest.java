@@ -62,7 +62,7 @@ public final class CampArrivalsGameTest {
             f.ticks(29);
             test.assertTrue(f.titles(f.monster).isEmpty(), "The head has the screen for thirty ticks");
             f.ticks(1);
-            f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了复生图腾");
+            f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了命运图腾");
             f.ticks(89);
             test.assertFalse(f.bar(f.monster).contains("祭坛"), "The altar waits for the title to fade");
             f.ticks(1);
@@ -109,7 +109,7 @@ public final class CampArrivalsGameTest {
             f.ticks(31);
             test.assertTrue(f.monster.packets(ClientboundEntityEventPacket.class).stream()
                     .noneMatch(event -> event.getEventId() == EntityEvent.PROTECTED_FROM_DEATH), "The held totem must not pop");
-            f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了复生图腾");
+            f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了命运图腾");
         });
     }
 
@@ -122,7 +122,7 @@ public final class CampArrivalsGameTest {
             f.kill(f.bob, true, true);
             f.load(f.monster);
             f.ticks(31);
-            f.titled(f.monster, "大仇得报", "通过击杀 " + f.alice.name() + " 等 2 人获得了 2 个复生图腾");
+            f.titled(f.monster, "大仇得报", "通过击杀 " + f.alice.name() + " 等 2 人获得了 2 个命运图腾");
             f.ticks(200);
             test.assertValueEqual(f.titles(f.monster).size(), 1, "One title for both");
         });
@@ -135,7 +135,7 @@ public final class CampArrivalsGameTest {
             f.arrivals.take(f.report(f.alice, f.monsterHit(), false, false));
             f.commit(f.death(f.alice, f.monsterHit()));
             f.ticks(31);
-            f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了复生图腾");
+            f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了命运图腾");
         });
     }
 
@@ -157,7 +157,7 @@ public final class CampArrivalsGameTest {
             f.arrivals.take(f.report(f.alice, f.monsterHit(), true, false));
             f.commit(f.death(f.alice, f.monsterHit()).withTrophy(f.head(f.alice)), f.death(f.monster, null));
             f.ticks(31);
-            f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了复生图腾");
+            f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了命运图腾");
             test.assertFalse(f.bar(f.monster).contains("倒下"), "The kill replaces the defeat");
         });
     }
@@ -169,7 +169,7 @@ public final class CampArrivalsGameTest {
             f.deploy();
             f.accept(f.engine.proposeTotemSave(UUID.randomUUID(), f.id, f.alice.id(), 1, Optional.of(f.monsterHit()), Optional.empty()));
             f.ticks(1);
-            f.titled(f.monster, "夺得图腾", "你夺得了 " + f.alice.name() + " 的复生图腾");
+            f.titled(f.monster, "夺得图腾", "你夺得了 " + f.alice.name() + " 的命运图腾");
             test.assertValueEqual(f.sounds(f.monster, SoundEvents.PLAYER_LEVELUP), 1L, "A seized totem sounds like a level");
             test.assertFalse(f.bar(f.monster).contains("怪物币"), "A totem forced out pays no coins: " + f.bar(f.monster));
         });
@@ -269,7 +269,7 @@ public final class CampArrivalsGameTest {
             f.kill(f.alice, true, false);
             test.assertValueEqual(f.round().phase(), RoundPhase.RESCUE, "The kill leaves a rescue behind");
             f.ticks(31);
-            f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了复生图腾");
+            f.titled(f.monster, "猎杀成功", "通过击杀 " + f.alice.name() + " 获得了命运图腾");
         });
     }
 

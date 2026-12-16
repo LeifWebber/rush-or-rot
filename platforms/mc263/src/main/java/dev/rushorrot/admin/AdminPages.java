@@ -276,7 +276,7 @@ public final class AdminPages {
             case "CLOSE_RECOVERY" -> "放弃故障轮";
             case "AUTO_VOID_RECOVERY" -> "自动作废故障轮";
             case "RECOVER_CHECKPOINT" -> "恢复到存档";
-            case "REVIVAL_ADJUST" -> "调整复生图腾";
+            case "REVIVAL_ADJUST" -> "调整命运图腾";
             case "COINS_ADJUST" -> "调整怪物币";
             case "EMERALDS_ADJUST" -> "调整绿宝石";
             case "BOUNTY_LOCK" -> "锁定悬赏";
@@ -323,7 +323,7 @@ public final class AdminPages {
         boolean racing = round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE;
         var lines = new ArrayList<String>();
         lines.add(p.name() + " · " + role(p) + (online ? "" : " · 离线") + (p.lifeSequence() > 0 ? " · 第 " + p.lifeSequence() + " 条命" : ""));
-        lines.add("复生图腾 " + live.revivalCharges() + " 个");
+        lines.add("命运图腾 " + live.revivalCharges() + " 个");
         if (p.role().isMonster()) {
             lines.add("怪物币 " + live.wallet().coins() + " 枚 · 绿宝石 " + live.wallet().emeralds() + " 颗");
             lines.add("出击冷却 " + Notices.secondsCeil(live.monsterCooldownNanos()) + " 秒 · 击败锁定 " + live.huntLocks().size() + " 个");

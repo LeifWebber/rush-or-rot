@@ -26,7 +26,7 @@ public final class MerchantTalk {
     private MerchantTalk() {}
 
     /**
-     * How the platform renders a run of words. {@code GILDED} is bold gold, the look a bold {@code 复生图腾} takes on since
+     * How the platform renders a run of words. {@code GILDED} is bold gold, the look a bold {@code 命运图腾} takes on since
      * the totem's name is always gold; {@code KEY} is the emphasis colour; {@code COIN} is the monster coin's light purple
      * and {@code EMERALD} the emerald's green, each worn by its currency's name.
      */
@@ -181,8 +181,8 @@ public final class MerchantTalk {
     static Span[] coins() { return new Span[] {new Item(Icon.MONSTER_COIN), new Words("怪物币", Look.COIN)}; }
     /** 「绿宝石」 with its item before it, in its green. */
     static Span[] emeralds() { return new Span[] {new Item(Icon.EMERALD), new Words("绿宝石", Look.EMERALD)}; }
-    /** 「复生图腾」 with its item before it, in gold. */
-    static Span[] totem() { return new Span[] {new Item(Icon.TOTEM), new Words("复生图腾", Look.GILDED)}; }
+    /** 「命运图腾」 with its item before it, in gold. */
+    static Span[] totem() { return new Span[] {new Item(Icon.TOTEM), new Words("命运图腾", Look.GILDED)}; }
 
     /** A line of {@code parts}, each a {@link Span}, a {@code Span[]} keyword, or a plain {@link String}. */
     static Line words(Object... parts) {

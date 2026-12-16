@@ -53,7 +53,7 @@ public final class Notices {
      * The revival totem's name. Each outlet draws it in the gold of the totem item's own name, keeping the rest of the
      * text's style, so new wording follows the convention without marking it (docs/plan/玩家消息分级.md, 颜色).
      */
-    public static final String TOTEM = "复生图腾";
+    public static final String TOTEM = "命运图腾";
     /**
      * "末地传送门" in the End's purple, the colour of the revealed End portals' bowtie. Marked explicitly, unlike
      * {@link #TOTEM}: only the two action-bar lines about that bowtie use it (docs/plan/玩家消息分级.md, 颜色), so the
