@@ -42,13 +42,15 @@ public final class BountyRuntime {
         int humanKillPoints;
         int milestones;
         int lock;
+        /** The fate totems held when last seen: a star change they alone made is taken silently. */
+        int totems;
         final Set<Integer> lowTiersTold = new HashSet<>();
         final Map<Integer, Long> toldAt = new HashMap<>();
         Seen(int life) { this.life = life; }
 
-        void record(HumanThreat threat) {
+        void record(HumanThreat threat, int totems) {
             monsterKills = threat.monsterKills(); humanKillPoints = threat.humanKillPoints(); milestones = threat.milestones().size();
-            lock = threat.lockedStars();
+            lock = threat.lockedStars(); this.totems = totems;
         }
 
         /** What the human did since last seen that raised its threat, as the lead of a star notice. */
@@ -133,7 +135,7 @@ public final class BountyRuntime {
                 // A new life, or a restart: the board as it stands is the baseline.
                 seen = new Seen(participant.lifeSequence());
                 seen.stars = standing.stars(); seen.leader = standing.leader();
-                seen.record(threat);
+                seen.record(threat, participant.revivalCharges());
                 binding.seen.put(id, seen);
                 return;
             }
@@ -142,6 +144,10 @@ public final class BountyRuntime {
             String reason = seen.reason(threat);
             // An administrator's lock is told by the command itself; the board only takes it as the new baseline.
             boolean relocked = threat.lockedStars() != seen.lock;
+            // Totems gained or lost move the stars too (docs/plan/命运图腾与下界要塞.md 2); that change is the totem's own
+            // notice to tell, so a rise is told only when the life's score would have made it with the totems last seen.
+            // The stars told are the real ones, the bonus included.
+            boolean scored = Bounty.starsHolding(round.rules(), participant, seen.totems) > seen.stars;
             if (listening) {
                 if (standing.leader() && !seen.leader) {
                     // Becoming the top bounty again within the interval (a rival dropping in and out) stays quiet.
@@ -152,12 +158,12 @@ public final class BountyRuntime {
                     }
                 } else if (!standing.leader() && seen.leader) {
                     Notices.hint(player, "你不再是头号悬赏");
-                } else if (!relocked && standing.stars() > seen.stars && tierWorthTelling(seen, standing.stars(), now)) {
+                } else if (!relocked && scored && standing.stars() > seen.stars && tierWorthTelling(seen, standing.stars(), now)) {
                     Notices.hint(player, reason + "悬赏升至 " + Notices.key(Bounty.starText(standing.stars())));
                 }
             }
             seen.stars = standing.stars(); seen.leader = standing.leader();
-            seen.record(threat);
+            seen.record(threat, participant.revivalCharges());
         });
     }
 

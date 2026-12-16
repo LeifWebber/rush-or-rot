@@ -177,11 +177,13 @@ class DeathBatchRevivalTest {
             d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100;
             d.joinedAtChallengeNanos = 0; d.lifeSequence = 1; d.revivalCharges = 1;
         });
+        // One totem lifts the one-star holder to three stars (docs/plan/命运图腾与下界要塞.md 2): it dies at three, owed
+        // three stars' 88 emeralds, and 52 more for belongings lost; without the totem one star's 28.
         record Case(String name, boolean totem, boolean byMonster, CombatOrigin killer, int owed) {}
         var cases = List.of(
-                new Case("natural death", true, false, null, 28 + 8),
-                new Case("killed by a human", true, false, origin(other, ParticipantRole.HUMAN_ACTIVE, AttackKind.MELEE), 28 + 8),
-                new Case("killed by a monster player", true, true, origin(monster, ParticipantRole.MONSTER_DEPLOYED, AttackKind.MELEE), 28),
+                new Case("natural death", true, false, null, 88 + 52),
+                new Case("killed by a human", true, false, origin(other, ParticipantRole.HUMAN_ACTIVE, AttackKind.MELEE), 88 + 52),
+                new Case("killed by a monster player", true, true, origin(monster, ParticipantRole.MONSTER_DEPLOYED, AttackKind.MELEE), 88),
                 new Case("no totem", false, false, null, 28));
         for (var c : cases) {
             var engine = fixture(c.totem() ? holder : human(human, true), human(other, true), monster(true, false));
@@ -191,6 +193,7 @@ class DeathBatchRevivalTest {
             assertEquals(c.totem(), dead.revivalEntitled(), c.name() + ": the holder keeps its totem");
             assertEquals(c.totem() ? 0 : 8, dead.wallet().dues().starterCoins(), c.name() + ": no fund for a holder");
             assertEquals(c.owed(), dead.wallet().dues().starterEmeralds(), c.name());
+            assertEquals(c.totem() ? 3 : 1, dead.wallet().dues().stars(), c.name() + ": the stars it died with");
         }
     }
 

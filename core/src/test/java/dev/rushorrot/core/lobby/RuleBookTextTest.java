@@ -96,6 +96,7 @@ class RuleBookTextTest {
         assertTrue(wary.contains("只有这次追的人类会提防它") && wary.contains("一星 120 秒，五星 30 秒") && wary.contains("几人合打按最高星算") && wary.contains("返回营地不算") && wary.contains("满员时排队"), wary);
         assertFalse(page(hardcore, "悬赏").contains("被怪物从营地追猎"), "Being hunted no longer scores");
         assertTrue(page(hardcore, "悬赏").contains("击杀其他人类按对方星级加分"), "A human's kill of another scores too");
+        assertTrue(page(hardcore, "悬赏").contains("身上有命运图腾时，悬赏威胁值上升"), "docs/plan/命运图腾与下界要塞.md 2");
     }
 
     @Test void theHuntPageTellsBothSidesAboutTheLandingOmen() {

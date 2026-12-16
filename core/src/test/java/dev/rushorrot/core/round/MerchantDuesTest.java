@@ -71,7 +71,8 @@ class MerchantDuesTest {
 
     @Test void dyingWithATotemOwesNoFundButMoreEmeraldsWhenItsBelongingsAreLost() {
         var wallet = player(dead(1)).wallet();
-        assertEquals(new MonsterWallet.Dues(1, 0, 28 + 8, 0, 0), wallet.dues(), "docs/plan/持图腾阵亡的绿宝石补偿.md");
+        // The totem alone lifts the one-star human to three (docs/plan/命运图腾与下界要塞.md 2), and it dies at three.
+        assertEquals(new MonsterWallet.Dues(3, 0, 88 + 52, 0, 0), wallet.dues(), "docs/plan/持图腾阵亡的绿宝石补偿.md");
         assertEquals(0, wallet.coins(), "No coins: the emeralds stand in for the fund");
         int[] refit = {8, 32, 52, 68, 80};
         for (int stars = 1; stars <= 5; stars++) assertEquals(refit[stars - 1], Emeralds.refit(RULES, stars));

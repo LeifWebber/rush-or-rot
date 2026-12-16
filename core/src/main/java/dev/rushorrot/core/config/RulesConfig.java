@@ -112,6 +112,10 @@ public record RulesConfig(
                 && copy.get("bounty.star4Multiplier") <= copy.get("bounty.star5Multiplier"))) {
             throw new IllegalArgumentException("悬赏倍率必须逐级不减");
         }
+        if (!(copy.get("bounty.totemThreat1") <= copy.get("bounty.totemThreat2")
+                && copy.get("bounty.totemThreat2") <= copy.get("bounty.totemThreat3"))) {
+            throw new IllegalArgumentException("持有命运图腾的悬赏加成必须逐档不减");
+        }
         combatValues = Collections.unmodifiableSortedMap(copy);
         requireDuration(startCountdownMillis, "startCountdownMillis");
         requireDuration(successCelebrationMillis, "successCelebrationMillis");
@@ -288,7 +292,12 @@ public record RulesConfig(
             Map.entry("bounty.star2Multiplier", 1.25),
             Map.entry("bounty.star3Multiplier", 1.5),
             Map.entry("bounty.star4Multiplier", 2.0),
-            Map.entry("bounty.star5Multiplier", 2.5));
+            Map.entry("bounty.star5Multiplier", 2.5),
+            // The whole threat a human holding one, two, or three and more fate totems carries on top of what its life
+            // earned (docs/plan/命运图腾与下界要塞.md 2): the first totem alone lifts a one-star human to three.
+            Map.entry("bounty.totemThreat1", 17.0),
+            Map.entry("bounty.totemThreat2", 20.0),
+            Map.entry("bounty.totemThreat3", 23.0));
 
     /** Worth runs from level 10 to 30, one level per damage point; a slain body sprays 10 experience per level and leaves a book from level 15. */
     private static final Map<String, Double> WORTH_DEFAULTS = Map.ofEntries(
@@ -437,6 +446,13 @@ public record RulesConfig(
     private static void validateCombatValue(String key, double value) {
         // An immediate re-hunt after a deliberate return is the default, not a misconfiguration.
         if (value == 0 && key.equals("monster.returnCooldownMillis")) return;
+        // A totem bonus may be nothing, but is whole threat (docs/plan/命运图腾与下界要塞.md 2).
+        if (key.startsWith("bounty.totemThreat")) {
+            if (value != Math.rint(value) || value > 1_000_000) {
+                throw new IllegalArgumentException("命运图腾的悬赏加成必须是不超过 1000000 的非负整数: " + key);
+            }
+            return;
+        }
         // A blind box chance of zero turns that draw off (docs/plan/女巫药水与药水盲盒.md §3.3).
         boolean chance = key.startsWith("coin.potionBox.") && key.endsWith("Permille");
         // Round-long upgrades may count nothing toward worth.

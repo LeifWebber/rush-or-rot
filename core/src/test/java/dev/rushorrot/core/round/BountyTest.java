@@ -271,6 +271,169 @@ class BountyTest {
         assertEquals(5, engine.committed().participants().get(weak).threat().humanKillPoints());
     }
 
+    // docs/plan/命运图腾与下界要塞.md 2: fate totems held add to the threat, read from the totem balance.
+
+    /** A human of {@code points} earned threat (scored as human kills, any amount) holding {@code charges} totems. */
+    private static Participant holder(UUID id, boolean online, int points, int charges) {
+        return Participant.of(id, id.toString().substring(0, 8), d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = online; d.joinedAtChallengeNanos = 0;
+            d.lifeSequence = 1; d.threat = new HumanThreat(1, 0, points, Set.of()); d.revivalCharges = charges;
+        });
+    }
+
+    @Test void theTotemBonusFollowsTheCountHeld() {
+        assertEquals(List.of(0, 17, 20, 23, 23), java.util.stream.IntStream.rangeClosed(0, 4)
+                .mapToObj(charges -> Bounty.totemThreat(RULES, charges)).toList());
+        assertThrows(IllegalArgumentException.class, () -> Bounty.totemThreat(RULES, -1));
+        for (int charges = 0; charges <= 4; charges++) {
+            var player = holder(strong, true, 5, charges);
+            assertEquals(5 + Bounty.totemThreat(RULES, charges), Bounty.threat(RULES, player), charges + " totems");
+            assertEquals(5, Bounty.earnedThreat(RULES, player), "The bonus is never scored into the life");
+        }
+        var custom = RULES.with(Map.of(Bounty.TOTEM_THREAT1, 0.0, Bounty.TOTEM_THREAT2, 4.0, Bounty.TOTEM_THREAT3, 9.0));
+        assertEquals(List.of(0, 0, 4, 9, 9), java.util.stream.IntStream.rangeClosed(0, 4)
+                .mapToObj(charges -> Bounty.totemThreat(custom, charges)).toList());
+    }
+
+    @Test void theFirstTotemMovesEveryBandAsThePlanTabulates() {
+        // Earned threat -> stars without a totem, then with one: the table of docs/plan/命运图腾与下界要塞.md 2.
+        int[][] rows = {{0, 1, 3}, {7, 1, 3}, {8, 2, 3}, {12, 2, 3}, {13, 2, 4}, {16, 2, 4}, {17, 3, 4}, {25, 3, 4},
+                {26, 3, 5}, {29, 3, 5}, {30, 4, 5}, {42, 4, 5}, {43, 5, 5}, {100, 5, 5}};
+        for (int[] row : rows) {
+            assertEquals(row[1], Bounty.stars(RULES, holder(strong, true, row[0], 0)), row[0] + " without a totem");
+            var holding = holder(strong, true, row[0], 1);
+            assertEquals(row[0] + 17, Bounty.threat(RULES, holding), row[0] + " with one");
+            assertEquals(row[2], Bounty.stars(RULES, holding), row[0] + " with one");
+            assertEquals(row[2], Bounty.standing(RULES, players(holding), strong).stars(), row[0] + " on the board");
+        }
+    }
+
+    @Test void spendingATotemDropsTheBonusAndGainingOneRaisesItAgainKeepingTheLifesScore() {
+        // 20 earned: three stars; the totems lift it to 37, 40, then 43 (five stars).
+        var player = holder(strong, true, 20, 0);
+        assertEquals(3, Bounty.stars(RULES, player));
+        player = player.addRevivalCharges(1);
+        assertEquals(37, Bounty.threat(RULES, player)); assertEquals(4, Bounty.stars(RULES, player));
+        player = player.addRevivalCharges(1);
+        assertEquals(40, Bounty.threat(RULES, player)); assertEquals(4, Bounty.stars(RULES, player));
+        player = player.addRevivalCharges(1);
+        assertEquals(43, Bounty.threat(RULES, player)); assertEquals(5, Bounty.stars(RULES, player));
+        player = player.spendRevivalCharge();
+        assertEquals(40, Bounty.threat(RULES, player), "One spent: back to 40"); assertEquals(4, Bounty.stars(RULES, player));
+        player = player.removeRevivalCharges(2);
+        assertEquals(20, Bounty.threat(RULES, player), "The last one gone keeps what the life earned");
+        assertEquals(3, Bounty.stars(RULES, player));
+        player = player.withThreat(player.threat().killedMonster(1)).addRevivalCharges(1);
+        assertEquals(22 + 17, Bounty.threat(RULES, player), "Scoring goes on beside the bonus");
+    }
+
+    @Test void starsHoldingAnotherCountTellTheTotemsFromTheScore() {
+        var player = holder(strong, true, 9, 1);
+        assertEquals(3, Bounty.stars(RULES, player));
+        assertEquals(2, Bounty.starsHolding(RULES, player, 0), "Without the totem its score alone is two stars");
+        assertEquals(4, Bounty.starsHolding(RULES, player, 3));
+        var locked = player.withThreat(player.threat().lockedAt(1, 5));
+        assertEquals(5, Bounty.starsHolding(RULES, locked, 0), "A lock holds whatever the count");
+    }
+
+    @Test void onlyAnActiveHumanCarriesTheBonus() {
+        var camp = Participant.of(monster, "Monster", d -> {
+            d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.lifeSequence = 1; d.revivalCharges = 3;
+        });
+        assertEquals(0, Bounty.threat(RULES, camp));
+        assertEquals(1, Bounty.stars(RULES, camp));
+        assertFalse(Bounty.standings(RULES, players(camp)).containsKey(monster));
+    }
+
+    @Test void anAltarRevivalCountsTheTotemsLeftFromTheLanding() {
+        var engine = engine(holder(strong, true, 30, 2), human(weak, true, HumanThreat.NONE));
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
+                List.of(new RoundDeath(strong, 1, 0, Optional.empty(), true)), null));
+        var dead = engine.committed().participants().get(strong);
+        assertEquals(ParticipantRole.MONSTER_LOBBY, dead.role());
+        assertEquals(2, dead.revivalCharges());
+        assertEquals(1, Bounty.stars(RULES, dead), "A monster has no bonus");
+        accept(engine, engine.proposeRevival(UUID.randomUUID(), round, strong, 1, dead.monsterDeploymentSequence()));
+        accept(engine, TestJoins.landed(engine, strong, dead.name()));
+        var revived = engine.committed().participants().get(strong);
+        assertEquals(2, revived.lifeSequence());
+        assertEquals(1, revived.revivalCharges(), "The altar spent one");
+        assertEquals(0, Bounty.earnedThreat(RULES, revived), "The new life earned nothing yet");
+        assertEquals(17, Bounty.threat(RULES, revived));
+        assertEquals(new Bounty.Standing(17, 3, true), Bounty.standing(RULES, engine.committed().participants(), strong),
+                "Three stars, and the top bounty, the moment it lands");
+    }
+
+    @Test void aLockStillOutranksTheBonus() {
+        var locked = holder(strong, true, 20, 3).withThreat(new HumanThreat(1, 0, 20, Set.of()).lockedAt(1, 2));
+        assertEquals(43, Bounty.threat(RULES, locked), "The bonus still counts in the threat underneath");
+        assertEquals(2, Bounty.stars(RULES, locked));
+        var raised = holder(strong, true, 0, 0).withThreat(HumanThreat.NONE.lockedAt(1, 5));
+        var standings = Bounty.standings(RULES, players(raised, holder(weak, true, 43, 3)));
+        assertEquals(new Bounty.Standing(0, 5, false), standings.get(strong), "Same stars: the higher threat ranks first");
+        assertEquals(new Bounty.Standing(66, 5, true), standings.get(weak));
+    }
+
+    @Test void theBonusRanksTheTopBountyAmongEqualStars() {
+        // 43 earned against 30 earned plus a totem's 17: both five stars, the bonus ranks first.
+        var standings = Bounty.standings(RULES, players(holder(strong, true, 43, 0), holder(weak, true, 30, 1)));
+        assertEquals(new Bounty.Standing(43, 5, false), standings.get(strong));
+        assertEquals(new Bounty.Standing(47, 5, true), standings.get(weak), "Even past five stars the bonus ranks");
+        // 26 plus a totem ties 43 earned: both are the top bounty.
+        standings = Bounty.standings(RULES, players(holder(strong, true, 43, 0), holder(weak, true, 26, 1)));
+        assertTrue(standings.get(strong).leader());
+        assertTrue(standings.get(weak).leader());
+        // A totem alone makes three stars, the top bounty's least; holding one does not promise the top.
+        standings = Bounty.standings(RULES, players(holder(strong, true, 0, 1), holder(weak, true, 7, 0)));
+        assertEquals(new Bounty.Standing(17, 3, true), standings.get(strong));
+        standings = Bounty.standings(RULES, players(holder(strong, true, 0, 1), holder(weak, true, 30, 0)));
+        assertFalse(standings.get(strong).leader());
+        assertTrue(standings.get(weak).leader());
+    }
+
+    @Test void killingATotemHolderScoresTheStarsItHeldBeforeDying() {
+        var engine = engine(holder(strong, true, 0, 1), human(weak, true, HumanThreat.NONE));
+        accept(engine, engine.proposeDeathBatch(UUID.randomUUID(), round,
+                List.of(new RoundDeath(strong, 1, 0, Optional.of(lethal(strong, attack(weak, 1, AttackKind.MELEE))), true)), null));
+        assertEquals(3, engine.committed().participants().get(weak).threat().humanKillPoints(),
+                "One star by its own score, three by its totem");
+    }
+
+    @Test void aTotemSaveInHandOwesNoDeathPaymentAndDropsTheBonus() {
+        var engine = engine(holder(strong, true, 0, 1), human(weak, true, HumanThreat.NONE));
+        accept(engine, engine.proposeTotemSave(UUID.randomUUID(), round, strong, 1, Optional.empty(), Optional.empty()));
+        var saved = engine.committed().participants().get(strong);
+        assertEquals(ParticipantRole.HUMAN_ACTIVE, saved.role());
+        assertEquals(MonsterWallet.Dues.NONE, saved.wallet().dues(), "Not a death: nothing owed at the trader");
+        assertEquals(1, Bounty.stars(RULES, saved));
+    }
+
+    @Test void theTotemBonusesMustBeWholeNonNegativeAndNeverFall() {
+        assertEquals(17, RULES.intValue(Bounty.TOTEM_THREAT1));
+        assertEquals(20, RULES.intValue(Bounty.TOTEM_THREAT2));
+        assertEquals(23, RULES.intValue(Bounty.TOTEM_THREAT3));
+        assertEquals(0, RULES.with(Map.of(Bounty.TOTEM_THREAT1, 0.0, Bounty.TOTEM_THREAT2, 0.0, Bounty.TOTEM_THREAT3, 0.0))
+                .intValue(Bounty.TOTEM_THREAT3), "No bonus at all is allowed");
+        assertEquals(20, RULES.with(Bounty.TOTEM_THREAT1, 20.0).intValue(Bounty.TOTEM_THREAT1), "Equal steps are allowed");
+        assertThrows(IllegalArgumentException.class, () -> RULES.with(Bounty.TOTEM_THREAT1, -1.0));
+        assertThrows(IllegalArgumentException.class, () -> RULES.with(Bounty.TOTEM_THREAT2, 16.0), "Falling from one to two");
+        assertThrows(IllegalArgumentException.class, () -> RULES.with(Bounty.TOTEM_THREAT3, 19.0), "Falling from two to three");
+        assertThrows(IllegalArgumentException.class, () -> RULES.with(Bounty.TOTEM_THREAT2, 18.5));
+        var partial = new TreeMap<>(RULES.combatValues());
+        partial.remove(Bounty.TOTEM_THREAT2);
+        assertThrows(IllegalArgumentException.class, () -> new RulesConfig(RULES.minecraftVersion(), RULES.difficulty(), RULES.generationRule(), partial,
+                RULES.startCountdownMillis(), RULES.successCelebrationMillis(), RULES.failureDisplayMillis()));
+    }
+
+    @Test void aSavedRoundReadsTheBonusFromTheBuildThatRestoresIt() {
+        // Rules travel as their difficulty alone, so a round saved before the bonus existed restores with its defaults.
+        var snapshot = new RoundSnapshot(round, 1, 2, 3, RULES, RoundPhase.RUNNING, PauseReason.NONE, 0, 0,
+                Map.of(strong, holder(strong, true, 0, 1)), false, false, null);
+        var restored = RoundSnapshotCodec.decode(RoundSnapshotCodec.encode(snapshot));
+        assertEquals(17, restored.rules().intValue(Bounty.TOTEM_THREAT1));
+        assertEquals(3, Bounty.stars(restored.rules(), restored.participants().get(strong)));
+    }
+
     private Participant camp() {
         return Participant.of(monster, "Monster", d -> {
             d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
