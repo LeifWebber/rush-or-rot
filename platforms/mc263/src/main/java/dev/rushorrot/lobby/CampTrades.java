@@ -272,6 +272,8 @@ public final class CampTrades {
         private boolean buying;
         /** The last refusal told under this screen, withdrawn if a retry succeeds before the player sees it. */
         private String refusal;
+        /** The row the buyer last picked, which the native menu keeps without telling; -1 before any. */
+        private int selected = -1;
 
         private Menu(int containerId, Inventory inventory, Shelf shelf) {
             super(containerId, inventory, shelf);
@@ -284,6 +286,11 @@ public final class CampTrades {
             setShowProgressBar(false);
             setCanRestock(false);
             shelf.player.sendMerchantOffers(containerId, shelf.getOffers(), 1, 0, false, false);
+        }
+
+        @Override public void setSelectionHint(int hint) {
+            selected = hint;
+            super.setSelectionHint(hint);
         }
 
         @Override public void clicked(int slot, int button, ContainerInput input, Player player) {
@@ -316,10 +323,18 @@ public final class CampTrades {
             if (player instanceof ServerPlayer server) CampKit.refresh(server);
         }
 
+        /**
+         * The paid projections leave the payment slots and the backpack shows what is left; then, as the native screen
+         * keeps the rest of the payment in place, the picked trade is paid for again from it, so its result can be taken
+         * once more without picking the trade again.
+         */
         private void afterTrade() {
             slots.get(0).set(ItemStack.EMPTY); slots.get(1).set(ItemStack.EMPTY);
             CampKit.refresh(shelf.player);
             refresh();
+            if (shelf.player.containerMenu != this || selected < 0) return;
+            tryMoveItems(selected);
+            resync();
         }
 
         /**

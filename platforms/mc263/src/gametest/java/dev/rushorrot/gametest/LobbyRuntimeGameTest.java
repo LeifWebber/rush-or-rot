@@ -779,7 +779,8 @@ public final class LobbyRuntimeGameTest {
                 .thenWaitUntil(() -> f.await(!dev.rushorrot.lobby.RevivalAltar.channeling(hunter.player)
                         && hunter.participant().revivalEntitled() && CampTransferFixtures.actionsReady(f.session),
                         "Stepping off cancels the rite and keeps the totem"));
-        // More than one batch can take, and an odd count, so every exchange can be tried and one coin is left over.
+        // More than one batch can take after two single exchanges, and an odd count, so every exchange can be tried and one
+        // coin is left over.
         var granted = new AtomicReference<RoundSession.Reply>();
         sequence.thenExecute(() -> {
                     var p = hunter.participant();
@@ -834,7 +835,19 @@ public final class LobbyRuntimeGameTest {
                                     && p.wallet().dues().spent() == was.wallet().dues().spent()
                                     && p.merchant().totemSpend() == was.merchant().totemSpend(),
                             "Two coins for one emerald, and no spending: no rebate, no totem spending");
+                    var menu = (net.minecraft.world.inventory.MerchantMenu) hunter.player.containerMenu;
+                    // As natively, what is left stays laid out: the same trade is taken again without picking it again.
+                    f.test.assertTrue(dev.rushorrot.lobby.CampKit.isCoin(menu.getSlot(0).getItem()) && !menu.getSlot(2).getItem().isEmpty(),
+                            "The picked trade is paid for again once it went through");
                     before.set(p);
+                    take(hunter, menu, ContainerInput.PICKUP);
+                })
+                .thenWaitUntil(() -> f.await(hunter.participant().wallet().emeralds() == before.get().wallet().emeralds() + 1
+                        && CampTransferFixtures.actionsReady(f.session), "The same trade, taken again, commits"))
+                .thenExecute(() -> {
+                    f.test.assertValueEqual(hunter.participant().wallet().coins(), before.get().wallet().coins() - Emeralds.COINS_PER_EMERALD,
+                            "Taken again, it costs its two coins again");
+                    before.set(hunter.participant());
                     takeExchange(hunter, (net.minecraft.world.inventory.MerchantMenu) hunter.player.containerMenu, 1, ContainerInput.PICKUP);
                 })
                 .thenWaitUntil(() -> f.await(hunter.participant().wallet().emeralds()
@@ -872,6 +885,11 @@ public final class LobbyRuntimeGameTest {
                                      ContainerInput input) {
         hunter.player.connection.handleSelectTrade(new net.minecraft.network.protocol.game.ServerboundSelectTradePacket(row));
         if (menu.getSlot(2).getItem().isEmpty()) throw new AssertionError("The projected coins pay for exchange row " + row);
+        take(hunter, menu, input);
+    }
+
+    /** Takes the result of the trade laid out in {@code menu} with {@code input}, as the native screen sends it. */
+    private static void take(Fixture.Peer hunter, net.minecraft.world.inventory.MerchantMenu menu, ContainerInput input) {
         hunter.player.connection.handleContainerClick(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId(),
                 (short) 2, (byte) 0, input, new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
     }
