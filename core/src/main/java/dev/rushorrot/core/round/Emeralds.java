@@ -21,6 +21,22 @@ public final class Emeralds {
 
     private Emeralds() {}
 
+    /**
+     * The emeralds the witch's exchange makes of {@code coins} all at once (a shift-click on her exchange): every whole
+     * emerald they buy, the odd coin left over.
+     */
+    public static int exchangeAll(int coins) { return Math.max(0, coins) / COINS_PER_EMERALD; }
+
+    /**
+     * The coins her batch trade asks of {@code coins}: all that make whole emeralds, at most what one trade can ask
+     * ({@link MonsterCoins#MAX_PRICE}), and never less than two emeralds' worth, so it is never her single trade again.
+     * The trade stays listed when it asks for more than is held, so the native screen's rows never shift.
+     */
+    public static int exchangeBatch(int coins) {
+        return Math.clamp((long) exchangeAll(coins) * COINS_PER_EMERALD, 2 * COINS_PER_EMERALD,
+                MonsterCoins.MAX_PRICE / COINS_PER_EMERALD * COINS_PER_EMERALD);
+    }
+
     /** The emeralds of a human that died with {@code stars}, granted beside the coin fund ({@link MonsterCoins#starter}). */
     public static int starter(RulesConfig rules, int stars) {
         return rules.intValue(STARTER_PREFIX + HuntPressure.tier(stars));

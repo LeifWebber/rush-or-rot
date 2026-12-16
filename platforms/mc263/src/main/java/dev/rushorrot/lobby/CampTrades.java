@@ -147,6 +147,8 @@ public final class CampTrades {
         final ServerPlayer player;
         private MerchantOffers offers = new MerchantOffers();
         private final Map<MerchantOffer, Deal> deals = new IdentityHashMap<>();
+        /** What a shift-click on a trade's result asks instead of its {@link #deals deal}, for the trades that say so. */
+        private final Map<MerchantOffer, Deal> shiftDeals = new IdentityHashMap<>();
 
         Shelf(ServerPlayer player) { this.player = player; }
 
@@ -178,6 +180,7 @@ public final class CampTrades {
         final void rebuild(RoundSnapshot round, Participant buyer) {
             offers = new MerchantOffers();
             deals.clear();
+            shiftDeals.clear();
             stock(round, buyer);
         }
 
@@ -185,6 +188,21 @@ public final class CampTrades {
         final void add(MerchantOffer trade, Deal deal) {
             offers.add(trade);
             if (deal != null) deals.put(trade, deal);
+        }
+
+        /**
+         * Lists {@code trade} with a click taking its result asking {@code deal}, and a shift-click {@code shiftDeal}: as
+         * the native shift-click trades as often as the payment allows, a shelf may let it ask for more than one.
+         */
+        final void add(MerchantOffer trade, Deal deal, Deal shiftDeal) {
+            add(trade, deal);
+            shiftDeals.put(trade, shiftDeal);
+        }
+
+        /** What taking {@code trade}'s result asks, by how it was clicked; null for a trade that is only shown. */
+        final Deal deal(MerchantOffer trade, ContainerInput input) {
+            var shift = input == ContainerInput.QUICK_MOVE ? shiftDeals.get(trade) : null;
+            return shift != null ? shift : deals.get(trade);
         }
 
         /**
@@ -254,6 +272,8 @@ public final class CampTrades {
         private boolean buying;
         /** The last refusal told under this screen, withdrawn if a retry succeeds before the player sees it. */
         private String refusal;
+        /** The row the buyer last picked, which the native menu keeps without telling; -1 before any. */
+        private int selected = -1;
 
         private Menu(int containerId, Inventory inventory, Shelf shelf) {
             super(containerId, inventory, shelf);
@@ -268,18 +288,26 @@ public final class CampTrades {
             shelf.player.sendMerchantOffers(containerId, shelf.getOffers(), 1, 0, false, false);
         }
 
+        @Override public void setSelectionHint(int hint) {
+            selected = hint;
+            super.setSelectionHint(hint);
+        }
+
         @Override public void clicked(int slot, int button, ContainerInput input, Player player) {
             if (slot == 2 && !buying && (input == ContainerInput.PICKUP || input == ContainerInput.QUICK_MOVE)
                     && player instanceof ServerPlayer server
                     && slots.get(2).container instanceof MerchantContainer container && container.getActiveOffer() != null
                     && !slots.get(2).getItem().isEmpty()) {
-                var deal = shelf.deals.get(container.getActiveOffer());
+                var deal = shelf.deal(container.getActiveOffer(), input);
                 if (deal != null) { trade(server, this, deal); resync(); return; }
             }
             resync();
         }
 
-        /** Never the native shift-click trade, which would also cast this entity-less merchant to an entity for its sound. */
+        /**
+         * Never the native shift-click trade, which would also cast this entity-less merchant to an entity for its sound; a
+         * shift-click on the result is a trade of its own instead ({@link Shelf#add(MerchantOffer, Deal, Deal)}).
+         */
         @Override public ItemStack quickMoveStack(Player player, int slot) { return ItemStack.EMPTY; }
 
         @Override public boolean stillValid(Player player) {
@@ -295,10 +323,18 @@ public final class CampTrades {
             if (player instanceof ServerPlayer server) CampKit.refresh(server);
         }
 
+        /**
+         * The paid projections leave the payment slots and the backpack shows what is left; then, as the native screen
+         * keeps the rest of the payment in place, the picked trade is paid for again from it, so its result can be taken
+         * once more without picking the trade again.
+         */
         private void afterTrade() {
             slots.get(0).set(ItemStack.EMPTY); slots.get(1).set(ItemStack.EMPTY);
             CampKit.refresh(shelf.player);
             refresh();
+            if (shelf.player.containerMenu != this || selected < 0) return;
+            tryMoveItems(selected);
+            resync();
         }
 
         /**
