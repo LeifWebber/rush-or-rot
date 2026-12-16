@@ -13,6 +13,8 @@ import java.util.List;
 public final class Emeralds {
     /** The emeralds a dead human's monster life begins with, by the stars that human died with. */
     public static final String STARTER_PREFIX = "emerald.starter.star";
+    /** What a dead human is owed on top of {@link #STARTER_PREFIX} when it died holding a totem and lost its belongings. */
+    public static final String REFIT_PREFIX = "emerald.refit.star";
     /**
      * Monster coins per emerald, both for the witch's rebate (one emerald per this many coins spent, the odd one dropped)
      * and for her exchange. Fixed on purpose, never a rule: her prices are even so that the rebate leaves nothing over.
@@ -40,6 +42,15 @@ public final class Emeralds {
     /** The emeralds of a human that died with {@code stars}, granted beside the coin fund ({@link MonsterCoins#starter}). */
     public static int starter(RulesConfig rules, int stars) {
         return rules.intValue(STARTER_PREFIX + HuntPressure.tier(stars));
+    }
+
+    /**
+     * The emeralds added to {@link #starter} for a human that died with {@code stars} holding a revival totem, whose
+     * belongings were not kept for it (docs/plan/持图腾阵亡的绿宝石补偿.md): it may not hunt for coins before it revives,
+     * so this stands in for the coin fund it is never granted, one emerald per coin.
+     */
+    public static int refit(RulesConfig rules, int stars) {
+        return rules.intValue(REFIT_PREFIX + HuntPressure.tier(stars));
     }
 
     /**

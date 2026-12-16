@@ -171,6 +171,29 @@ class DeathBatchRevivalTest {
                 Optional.ofNullable(credit), false);
     }
 
+    /** docs/plan/持图腾阵亡的绿宝石补偿.md: the trader owes more to a totem holder whose belongings were not kept. */
+    @Test void aTotemHolderWhoseBelongingsAreLostIsOwedMoreEmeralds() {
+        var holder = Participant.of(human, "Human", d -> {
+            d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100;
+            d.joinedAtChallengeNanos = 0; d.lifeSequence = 1; d.revivalCharges = 1;
+        });
+        record Case(String name, boolean totem, boolean byMonster, CombatOrigin killer, int owed) {}
+        var cases = List.of(
+                new Case("natural death", true, false, null, 28 + 8),
+                new Case("killed by a human", true, false, origin(other, ParticipantRole.HUMAN_ACTIVE, AttackKind.MELEE), 28 + 8),
+                new Case("killed by a monster player", true, true, origin(monster, ParticipantRole.MONSTER_DEPLOYED, AttackKind.MELEE), 28),
+                new Case("no totem", false, false, null, 28));
+        for (var c : cases) {
+            var engine = fixture(c.totem() ? holder : human(human, true), human(other, true), monster(true, false));
+            if (c.byMonster()) deploy(engine);
+            apply(engine, batch(engine, death(engine, human, c.killer())));
+            var dead = engine.view().participants().get(human);
+            assertEquals(c.totem(), dead.revivalEntitled(), c.name() + ": the holder keeps its totem");
+            assertEquals(c.totem() ? 0 : 8, dead.wallet().dues().starterCoins(), c.name() + ": no fund for a holder");
+            assertEquals(c.owed(), dead.wallet().dues().starterEmeralds(), c.name());
+        }
+    }
+
     @Test void fallsAndBurnsAfterAnAttributedHitCreditThatHumanOrMonster() {
         for (var attacker : List.of(origin(human, ParticipantRole.HUMAN_ACTIVE, AttackKind.MELEE),
                 origin(human, ParticipantRole.HUMAN_ACTIVE, AttackKind.ARROW))) {
