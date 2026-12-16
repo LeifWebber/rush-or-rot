@@ -888,6 +888,8 @@ public final class MonsterRoleGameTest {
         client.acknowledge();
         return player;
     }
+    /** The fixture client behind an {@link #actor}: the packets the server sent that player. */
+    public static TestClient client(ServerPlayer player) { return CLIENTS.get(player.getUUID()); }
     public static void remove(ServerPlayer player) {
         MonsterRoles.clear(player); MonsterDisguise.clear(player);
         var client=CLIENTS.remove(player.getUUID());

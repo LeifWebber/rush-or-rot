@@ -68,5 +68,7 @@ public abstract class MonsterInventoryMixin {
     @Inject(method="handlePunch", at=@At("TAIL"))
     private void miningPunch(ServerboundPunchPacket packet, CallbackInfo callback) {
         MonsterMining.punch(player);
+        // Every left click ends in a punch, on a creature, a block or the air: each readies a blow.
+        dev.rushorrot.monster.MonsterMelee.click(player, null);
     }
 }

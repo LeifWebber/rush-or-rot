@@ -161,6 +161,9 @@ public final class MonsterMining {
         if (work.finished()) { cancel(player); releaseHeldInput(player); }
     }
 
+    /** Whether a break is under way: its punches are digging, not swings at a creature. */
+    static boolean digging(ServerPlayer player) { return ACTIVE.containsKey(player.getUUID()); }
+
     public static void clear(ServerPlayer player) {
         cancel(player);
         HELD_LATCH.remove(player.getUUID());

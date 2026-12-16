@@ -124,7 +124,11 @@ public record RulesConfig(
                 START_COUNTDOWN_MILLIS, 90_000, FAILURE_DISPLAY_MILLIS);
     }
 
-    /** Native role attributes and the round's own timers. */
+    /**
+     * Native role attributes and the round's own timers. A monster's melee reaches {@code monster.meleeReach} blocks
+     * from its eyes to the target's hitbox by hand or with a weapon of no reach of its own: past a native mob's
+     * (1.1–1.6), short of a human's 3 (docs/plan/怪物近战.md).
+     */
     private static final Map<String, Double> BASE_DEFAULTS = Map.ofEntries(
             Map.entry("zombie.maxHealth", 20.0),
             Map.entry("zombie.movementAttribute", 0.23),
@@ -140,6 +144,7 @@ public record RulesConfig(
             Map.entry("creeper.armor", 0.0),
             Map.entry("creeper.fuseTicks", 30.0),
             Map.entry("creeper.explosionStrength", 3.0),
+            Map.entry("monster.meleeReach", 1.8),
             Map.entry("monster.deployCooldownMillis", 45_000.0),
             Map.entry("monster.returnChannelMillis", 4_000.0),
             Map.entry("round.rescueMillis", 90_000.0));

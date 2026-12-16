@@ -256,7 +256,7 @@ public final class MonsterBow {
      * and nothing is loosed: the profile fixed at the draw belongs to the bow it was drawn with.
      */
     public static void release(ServerPlayer player) {
-        var body = MonsterRoles.bowBody(player); if (body == null) return;
+        var body = MonsterRoles.body(player); if (body == null) return;
         var bow = body.bow();
         int started = bow.chargeTick; bow.chargeTick = -1;
         var profile = bow.drawProfile; bow.drawProfile = null;

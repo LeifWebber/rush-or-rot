@@ -74,6 +74,7 @@
       "dev.rushorrot.record.RecordDeskGameTest",
       "dev.rushorrot.monster.MonsterGachaGameTest",
       "dev.rushorrot.monster.MonsterNativeWeaponsGameTest",
+      "dev.rushorrot.monster.MonsterMeleeGameTest",
       "dev.rushorrot.monster.MonsterCreeperGameTest",
       "dev.rushorrot.death.DeathNarrationGameTest",
       "dev.rushorrot.monster.MonsterMiningGameTest",
