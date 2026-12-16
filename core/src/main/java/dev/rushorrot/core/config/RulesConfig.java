@@ -91,6 +91,9 @@ public record RulesConfig(
             if (copy.get("emerald.starter.star" + (star - 1)) > copy.get("emerald.starter.star" + star)) {
                 throw new IllegalArgumentException("阵亡发放的绿宝石必须逐级不减");
             }
+            if (copy.get("emerald.refit.star" + (star - 1)) > copy.get("emerald.refit.star" + star)) {
+                throw new IllegalArgumentException("持图腾阵亡多发的绿宝石必须逐级不减");
+            }
         }
         if (copy.get("worth.baseLevel") > copy.get("worth.maxLevel")) {
             throw new IllegalArgumentException("身价基础等级不能超过身价上限");
@@ -227,6 +230,11 @@ public record RulesConfig(
             Map.entry("emerald.starter.star1", 28.0), Map.entry("emerald.starter.star2", 60.0),
             Map.entry("emerald.starter.star3", 88.0), Map.entry("emerald.starter.star4", 108.0),
             Map.entry("emerald.starter.star5", 128.0),
+            // Added to those when the human died holding a revival totem and its belongings were not kept for it: it can
+            // neither hunt for coins nor get its things back (docs/plan/持图腾阵亡的绿宝石补偿.md).
+            Map.entry("emerald.refit.star1", 8.0), Map.entry("emerald.refit.star2", 32.0),
+            Map.entry("emerald.refit.star3", 52.0), Map.entry("emerald.refit.star4", 68.0),
+            Map.entry("emerald.refit.star5", 80.0),
             // Revival supplies (docs/plan/复生补给解锁与商人对话.md 1.2), the wandering trader's for emeralds, in his shelf's
             // order. Bread, coal, arrows, fire charges, ender pearls, beds and longer blessings keep one price
             // (ShopOffer.flatPrice); every other one doubles per purchase. Prices are multiples of four but the compass's.

@@ -300,7 +300,7 @@ public final class RoundEngine {
             if (player.role().isActiveHuman()) {
                 players.put(player.id(), player.fallToMonster(deployCooldownNanos(before.rules()),
                         becameMonster(before.rules(), player, Bounty.standing(before.rules(),
-                                before.participants(), player.id()).stars())));
+                                before.participants(), player.id()).stars(), belongingsKept(before, death))));
             } else {
                 // A defeat no longer benches the monster: only the humans it locks get their respite (applied below).
                 players.put(player.id(), endSortie(before.rules(), player, 0));
@@ -1074,11 +1074,23 @@ public final class RoundEngine {
     /**
      * {@code stars}: what the human died with, read before its death is applied; the coin fund and the emeralds go by the
      * same stars, and both wait for the player to claim them (docs/plan/复生补给解锁与商人对话.md 4.1, 4.2). A human that
-     * died holding a revival totem is owed no coin fund, and nothing in its stead; its emeralds are owed all the same.
+     * died holding a revival totem is owed no coin fund, as it may not hunt before reviving; when its belongings were not
+     * kept either, the trader owes it {@link Emeralds#refit} more instead (docs/plan/持图腾阵亡的绿宝石补偿.md).
      */
-    private static MonsterWallet becameMonster(RulesConfig rules, Participant human, int stars) {
-        int fund = human.revivalEntitled() ? 0 : MonsterCoins.starter(rules, stars);
-        return human.wallet().becameMonster(stars, fund, Emeralds.starter(rules, stars));
+    private static MonsterWallet becameMonster(RulesConfig rules, Participant human, int stars, boolean belongingsKept) {
+        boolean entitled = human.revivalEntitled();
+        int fund = entitled ? 0 : MonsterCoins.starter(rules, stars);
+        int emeralds = Emeralds.starter(rules, stars) + (entitled && !belongingsKept ? Emeralds.refit(rules, stars) : 0);
+        return human.wallet().becameMonster(stars, fund, emeralds);
+    }
+
+    /**
+     * Whether this human death keeps the body's belongings for its next life: exactly when its totem goes to a monster
+     * player, the judgement the adapter sealed the inventory by at death (RoundRuntime.keepBelongingsAtDeath), here taken
+     * as it stands on commit like the totem itself.
+     */
+    private static boolean belongingsKept(RoundSnapshot before, RoundDeath death) {
+        return TotemDrop.release(before, death).orElse(null) instanceof TotemDrop.Release.ToMonster;
     }
 
     /** Choosing another role gives up a paused sortie: its parked body could not become the new one. */

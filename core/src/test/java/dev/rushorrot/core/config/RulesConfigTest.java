@@ -178,6 +178,11 @@ class RulesConfigTest {
         assertThrows(IllegalArgumentException.class, () -> rules.with("emerald.starter.star3", 110.0),
                 "Emeralds granted at death never fall with more stars");
         assertDoesNotThrow(() -> rules.with("emerald.starter.star3", 108.0));
+        assertEquals(java.util.List.of(8, 32, 52, 68, 80), java.util.stream.IntStream.rangeClosed(1, 5)
+                .mapToObj(star -> dev.rushorrot.core.round.Emeralds.refit(rules, star)).toList());
+        assertThrows(IllegalArgumentException.class, () -> rules.with("emerald.refit.star3", 70.0),
+                "The holder's extra emeralds never fall with more stars");
+        assertDoesNotThrow(() -> rules.with("emerald.refit.star3", 68.0));
         assertThrows(IllegalArgumentException.class, () -> rules.with("emerald.price.shield", 129.0),
                 "A trade's two payment slots hold at most two stacks of emeralds");
         assertEquals(1, rules.with(dev.rushorrot.core.round.TotemTrade.SPEND_KEY, 1.0).intValue(dev.rushorrot.core.round.TotemTrade.SPEND_KEY));
