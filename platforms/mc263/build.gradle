@@ -276,6 +276,9 @@ def gameTestSuites = [
     totemBlessing    : [filter: 'totem_blessing_game_test*'],
     // The fate totem's whole-server line reaches every player of the server, so it never runs beside other fixtures.
     totemHerald      : [filter: 'totem_herald_game_test*'],
+    // 命运图腾's fortress guide binds the server's one fortress marker aim and scripts it, so it never runs beside the
+    // fortress reveal fixture of the baseline.
+    totemFortressGuide: [filter: 'totem_fortress_guide_game_test*'],
     duskPact         : [flag: false, filter: 'dusk_pact_game_test*'],
     revivalTotems    : [flag: false, filter: 'revival_totem_game_test*'],
     totemDrops       : [flag: false, filter: 'totem_drop_game_test*'],

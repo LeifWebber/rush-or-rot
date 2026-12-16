@@ -9,10 +9,13 @@ import java.util.function.BooleanSupplier;
 /** One arbiter per viewer; callers refresh leases, then render once per tick. Monotonic milliseconds. */
 public final class LobbyHints {
     /**
-     * {@code ITEM} is the usage line of the special item just taken into the hand; it briefly outranks ambient
-     * guidance but never an ongoing countdown. {@code NOTICE} is a one-shot reaction to the player's own action.
+     * Lowest first. {@code BEARING} is a held item's standing line about where something lies (命运图腾's nether fortress
+     * coordinates, docs/plan/命运图腾与下界要塞.md 3): it stays while the item is held, so it yields to everything that
+     * says something new and comes back once they have faded. {@code ITEM} is the usage line of the special item just
+     * taken into the hand; it briefly outranks ambient guidance but never an ongoing countdown. {@code NOTICE} is a
+     * one-shot reaction to the player's own action.
      */
-    public enum Priority { GUIDANCE, FACILITY, TARGET, READY, ITEM, PROGRESS, NOTICE, RECOVERY }
+    public enum Priority { GUIDANCE, FACILITY, TARGET, READY, BEARING, ITEM, PROGRESS, NOTICE, RECOVERY }
     /** {@code flash} lines are sent once, never refreshed, and blank the bar when withdrawn while shown. */
     private record Hint(Priority priority, String text, long expires, boolean flash) {}
     /** A line waiting for the bar to come into view; its lease only starts once {@code covered} stops holding. */

@@ -63,6 +63,17 @@ class RuleBookTextTest {
         assertTrue(page(pages(rules), "图腾去向与幸运").contains("地上的图腾 30 秒没人捡就回到营地"));
     }
 
+    @Test void theFortressPageTellsTheRevealAndTheTotemsGuide() {
+        var hardcore = pages();
+        var page = page(hardcore, "下界要塞");
+        assertTrue(page.contains("有人类走进一座下界要塞后，它会在 3 分钟后公布，下界的人类都能在定位栏上看到深红色蝴蝶结。"), page);
+        assertTrue(page.contains("手持命运图腾时，下界的定位栏改指附近最近、仍有烈焰人刷怪笼的要塞，动作栏显示它的坐标。"), page);
+        assertTrue(page.contains("怪物玩家毁不掉要塞的刷怪笼。"), page);
+        assertEquals(hardcore.indexOf(page(hardcore, "图腾去向与幸运")) + 1, hardcore.indexOf(page), "Right after the totem whereabouts");
+        var rules = RulesConfig.defaults().with("fortress.revealSeconds", 45.0);
+        assertTrue(page(pages(rules), "下界要塞").contains("它会在 45 秒后公布"));
+    }
+
     @Test void diggingPageReadsTheRoundsCap() {
         var hardcore = pages();
         var dig = page(hardcore, "挖掘");

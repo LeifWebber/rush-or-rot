@@ -284,6 +284,16 @@ class TotemClaimsTest {
         assertThrows(IllegalArgumentException.class, () -> TotemClaims.gainHint(0, 1, 1));
     }
 
+    @Test void theGainHintSaysTheTopBountyWhenTheSameGainMadeIt() {
+        assertEquals("抢夺 **I** · 幸运 **I** · 成为**头号悬赏** **★★★☆☆**", TotemClaims.gainHint(1, 1, 3, true),
+                "The rise and the top bounty in one line");
+        assertEquals("抢夺 **II** · 幸运 **II** · 成为**头号悬赏** **★★★★☆**", TotemClaims.gainHint(2, 4, 4, true),
+                "Top without a rise still names the stars");
+        assertEquals(TotemClaims.gainHint(1, 1, 3), TotemClaims.gainHint(1, 1, 3, false), "Without it, the line as before");
+        // The longest it gets stays within the action bar's thirty characters.
+        assertTrue(TotemClaims.gainHint(3, 4, 5, true).replace("**", "").length() <= 30);
+    }
+
     /** Bob's totem from his life {@code life}, dropped by Alice's kill. */
     private LooseTotem bobsDrop(int life) {
         return new LooseTotem(victim, life, LooseTotem.Source.HUMAN, Optional.of(killer), 0, PLACE);

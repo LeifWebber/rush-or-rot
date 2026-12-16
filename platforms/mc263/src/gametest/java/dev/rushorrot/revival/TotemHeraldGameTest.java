@@ -1,5 +1,6 @@
 package dev.rushorrot.revival;
 
+import dev.rushorrot.bounty.BountyRuntime;
 import dev.rushorrot.core.config.RulesConfig;
 import dev.rushorrot.core.round.*;
 import dev.rushorrot.gametest.TestClient;
@@ -33,7 +34,7 @@ import net.minecraft.world.phys.Vec3;
  * (docs/plan/命运图腾与下界要塞.md 4「夺得与拾取」「物品说明和个人提示」, 5「播报」「声音」), on fixture players: floor totems
  * taken through {@link TotemDrops} as players touch them, and the commits of a scripted round handed to
  * {@link TotemHerald#onCommitted} as {@code RoundRuntime.applyPlayers} does, with the engine's record of where each
- * struck life's totem went. Its own JVM ({@code -ProrTotemHerald=true}): the line goes to every player of the server, so
+ * struck life's totem went; last, a gain that makes the taker the top bounty, with the bounty board running. Its own JVM ({@code -ProrTotemHerald=true}): the line goes to every player of the server, so
  * other fixtures' chat would hear it.
  */
 public final class TotemHeraldGameTest {
@@ -46,12 +47,12 @@ public final class TotemHeraldGameTest {
         var server = level.getServer();
         var s = new Script(server);
         var alice = client(test, "Alice"); var bob = client(test, "Bob"); var charlie = client(test, "Charlie");
-        var mona = client(test, "Mona"); var outsider = client(test, "Nobody");
+        var mona = client(test, "Mona"); var outsider = client(test, "Nobody"); var dana = client(test, "Dana");
         var all = List.of(alice, bob, charlie, mona, outsider);
         for (var c : List.of(alice, bob, charlie)) s.put(c.id(), c.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0);
         s.put(mona.id(), mona.name(), ParticipantRole.MONSTER_DEPLOYED, 1, 0, 1);
         TotemDrops.configure(server, s);
-        TestTeardown.atEnd(test, () -> TotemDrops.unconfigure(server));
+        TestTeardown.atEnd(test, () -> { TotemDrops.unconfigure(server); BountyRuntime.close(server); });
         var at = test.absoluteVec(new Vec3(2, 2, 2));
         var told = new ArrayList<String>();
 
@@ -163,6 +164,27 @@ public final class TotemHeraldGameTest {
                 for (var note : TotemHerald.TUNE) test.assertValueEqual(notes.stream()
                         .filter(p -> Math.abs(p.getPitch() - note.pitch()) < 1e-4).count(), (long) told.size(), "Each note once a line: " + note);
             }
+        }).thenExecute(() -> {
+            // Dana's first totem makes her the top bounty in the same moment: one line tells both, and the bounty board,
+            // which would have pushed it off the bar with its own line, stays quiet but for its sound.
+            s.put(dana.id(), dana.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0);
+            BountyRuntime.configure(server, new BountyRuntime.Board() {
+                @Override public Optional<RoundSnapshot> view() { return Optional.of(s.snapshot()); }
+                @Override public void threatMilestone(UUID roundId, UUID playerId, int lifeSequence, String advancement) {}
+            });
+            BountyRuntime.tick(server, s.snapshot());
+            test.assertFalse(Bounty.standing(s.rules, s.players, dana.id()).leader(), "Nobody is the top bounty yet");
+            dana.clearPackets();
+            var token = UUID.randomUUID();
+            s.register(token, bob.id(), 1, Optional.of(dana.id()));
+            s.spawn(level, at, token).playerTouch(dana.player());
+            test.assertTrue(Bounty.standing(s.rules, s.players, dana.id()).leader(), "Her totem makes her the top bounty");
+            BountyRuntime.tick(server, s.snapshot());
+            BountyRuntime.tick(server, s.snapshot());
+            test.assertValueEqual(dana.packets(ClientboundSetActionBarTextPacket.class).stream().map(p -> p.text().getString()).toList(),
+                    List.of("抢夺 I · 幸运 I · 成为头号悬赏 " + Bounty.starText(3)), "One line with both, and no other");
+            test.assertValueEqual(dana.packets(ClientboundSoundPacket.class).stream()
+                    .filter(p -> p.getSound().value() == SoundEvents.APPLY_EFFECT_BAD_OMEN).count(), 1L, "The top bounty's sound once");
         }).thenSucceed();
     }
 

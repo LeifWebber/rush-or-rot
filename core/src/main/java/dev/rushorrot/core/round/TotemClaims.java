@@ -105,9 +105,19 @@ public final class TotemClaims {
      * starsAfter}. The rise the totems made is told here alone. Markup; {@code charges} is at least one.
      */
     public static String gainHint(int charges, int starsBefore, int starsAfter) {
+        return gainHint(charges, starsBefore, starsAfter, false);
+    }
+
+    /**
+     * {@link #gainHint(int, int, int)}, told when the same gain also made the human the top bounty ({@code topBounty}):
+     * the bounty's part then says so with the stars it has, risen or not, so the top bounty's own line need not follow
+     * and push this one off the action bar.
+     */
+    public static String gainHint(int charges, int starsBefore, int starsAfter, boolean topBounty) {
         if (charges < 1) throw new IllegalArgumentException("A gain leaves at least one totem");
         String level = ROMAN[level(charges) - 1];
         String hint = "抢夺 **" + level + "** · 幸运 **" + level + "**";
+        if (topBounty) return hint + " · 成为**头号悬赏** **" + Bounty.starText(starsAfter) + "**";
         return starsAfter > starsBefore ? hint + " · 悬赏升至 **" + Bounty.starText(starsAfter) + "**" : hint;
     }
 }
