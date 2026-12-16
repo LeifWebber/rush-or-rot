@@ -115,6 +115,7 @@
       "dev.rushorrot.locator.TotemWaypointGameTest",
       "dev.rushorrot.locator.EndPortalRevealGameTest",
       "dev.rushorrot.fortress.FortressRevealGameTest",
+      "dev.rushorrot.fortress.FortressSpawnerGameTest",
       "dev.rushorrot.lobby.pack.PackRoundTripGameTest",
       "dev.rushorrot.lobby.pack.LobbyInstallGameTest",
       "dev.rushorrot.gametest.LobbyAdminGameTest",

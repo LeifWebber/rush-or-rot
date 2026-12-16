@@ -1209,11 +1209,19 @@ public final class MonsterRoles {
         var stack = player.getItemInHand(hand);
         return MonsterItems.matches(player, stack, MonsterCreeper.IGNITER) || isEgg(player, stack) ? "施放技能" : fallback;
     }
-    static void nativeCreeperBlast(Creeper creeper, UUID owner, Vec3 position, float strength) {
+    /**
+     * The creeper player's blast from {@code creeper}, its native body, owned by {@code owner}: it hurts only the targets
+     * the owner may, and leaves a fortress's spawners in the round's nether standing (下界要塞的怪物拆笼保护).
+     */
+    public static void nativeCreeperBlast(Creeper creeper, UUID owner, Vec3 position, float strength) {
         var level = (ServerLevel) creeper.level();
         var calculator = new ExplosionDamageCalculator() {
             @Override public boolean shouldDamageEntity(Explosion explosion, Entity target) { return legalTarget(owner, level, target); }
             @Override public float getKnockbackMultiplier(Entity target) { return legalTarget(owner, level, target) ? super.getKnockbackMultiplier(target) : 0; }
+            @Override public boolean shouldBlockExplode(Explosion explosion, net.minecraft.world.level.BlockGetter blocks,
+                    net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState state, float power) {
+                return !dev.rushorrot.fortress.FortressSpawners.spared(level, pos, state) && super.shouldBlockExplode(explosion, blocks, pos, state, power);
+            }
         };
         level.explode(creeper, null, calculator, position, strength, false, Level.ExplosionInteraction.MOB);
     }

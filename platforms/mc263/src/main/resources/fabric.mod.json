@@ -22,6 +22,7 @@
     "rush_or_rot.protection.mixins.json",
     "rush_or_rot.combat.monster.mixins.json",
     "rush_or_rot.locator.mixins.json",
+    "rush_or_rot.fortress.mixins.json",
     "rush_or_rot.revival.mixins.json",
     "rush_or_rot.death.mixins.json",
     "rush_or_rot.dialog.mixins.json",

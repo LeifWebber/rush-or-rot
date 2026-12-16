@@ -676,6 +676,10 @@ public final class RoundWorldBundle implements AutoCloseable {
         return level instanceof RoundRuntimeLevel round && round.owner() != null
                 && round.owner().state != State.CLOSED && round.owner().handles.values().stream().anyMatch(handle -> handle.asLevel() == level);
     }
+    /** The round {@code level}'s worlds were created for, if it is one of a round's levels, ready or not. */
+    public static java.util.Optional<java.util.UUID> roundOf(ServerLevel level) {
+        return owns(level) ? java.util.Optional.of(((RoundRuntimeLevel) level).owner().roundId()) : java.util.Optional.empty();
+    }
     public static ResourceKey<Level> semanticDimension(ServerLevel level) {
         if (!owns(level)) return level.dimension();
         var owner = ((RoundRuntimeLevel) level).owner();
