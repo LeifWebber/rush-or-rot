@@ -271,7 +271,7 @@ public final class MonsterShop {
         CampTrades.open(new Witch(player, p.monsterRole()), buyer);
     }
 
-    /** Her exchange for a monster holding a totem (3.7): two monster coins for one emerald, as often as it likes. */
+    /** Her exchange for a monster holding a totem (3.7): two monster coins for one emerald, as many as it likes. */
     static void openExchange(ServerPlayer player) {
         var buyer = trading(player).orElse(null);
         if (buyer == null || !CampTrades.near(player, LobbyFunction.MERCHANT)) return;
@@ -373,18 +373,41 @@ public final class MonsterShop {
     }
 
     /**
-     * Her exchange (3.7): one trade, {@link Emeralds#COINS_PER_EMERALD} monster coins for a camp emerald, never sold out.
-     * It is no spending, so it neither grows the totem's spending nor any rebate.
+     * Her exchange (3.7): {@link Emeralds#COINS_PER_EMERALD} monster coins for a camp emerald, never sold out, first one
+     * at a time, then as many as one trade takes ({@link Emeralds#exchangeBatch}). A shift-click on either exchanges every
+     * coin that makes a whole emerald. It is no spending, so it neither grows the totem's spending nor any rebate.
+     *
+     * <p>Both trades are always listed: the native screen reads its selected row without a bounds check, so a row that
+     * came and went with the balance could crash the buyer's client.
      */
     private static final class Exchange extends CampTrades.Shelf {
+        private static final String SHIFT_ALL = "按住 " + Notices.key("Shift") + " 点击：把怪物币全部换成绿宝石";
+
         Exchange(ServerPlayer player) { super(player); }
 
         @Override String title() { return "女巫商人"; }
 
         @Override void stock(RoundSnapshot round, Participant buyer) {
-            add(new MerchantOffer(payment(Emeralds.COINS_PER_EMERALD), Optional.empty(), CampKit.emerald(1), 0, Integer.MAX_VALUE, 0, 0),
-                    (session, r, p, reply) -> session.requestEmeraldExchange(r.roundId(), p.id(), p.lifeSequence(),
-                            p.monsterDeploymentSequence(), 1, reply));
+            CampTrades.Deal all = (session, r, p, reply) -> exchange(session, r, p, Math.max(1, Emeralds.exchangeAll(held(p))), reply);
+            add(new MerchantOffer(payment(Emeralds.COINS_PER_EMERALD), Optional.empty(),
+                            dev.rushorrot.notice.ItemText.lore(CampKit.emerald(1), SHIFT_ALL), 0, Integer.MAX_VALUE, 0, 0),
+                    (session, r, p, reply) -> exchange(session, r, p, 1, reply), all);
+            int price = Emeralds.exchangeBatch(held(buyer)), emeralds = price / Emeralds.COINS_PER_EMERALD;
+            var lore = price == MonsterCoins.MAX_PRICE
+                    ? List.of("一次最多换 " + Notices.key(emeralds) + " 颗", SHIFT_ALL) : List.of(SHIFT_ALL);
+            add(priced(price, price, dev.rushorrot.notice.ItemText.lore(CampKit.emerald(emeralds), lore), 0, Integer.MAX_VALUE),
+                    (session, r, p, reply) -> exchange(session, r, p, emeralds, reply), all);
+        }
+
+        /** The coins {@code buyer} holds, less those on their way to the ground: what the backpack shows to pay with. */
+        private int held(Participant buyer) {
+            return Math.max(0, buyer.wallet().coins() - CampTransfers.pending(player));
+        }
+
+        private static void exchange(RoundSession session, RoundSnapshot round, Participant buyer, int emeralds,
+                                     java.util.function.Consumer<RoundSession.Reply> reply) {
+            session.requestEmeraldExchange(round.roundId(), buyer.id(), buyer.lifeSequence(), buyer.monsterDeploymentSequence(),
+                    emeralds, reply);
         }
 
         @Override ItemCost payment(int count) { return coins(count); }

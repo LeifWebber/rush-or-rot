@@ -779,11 +779,12 @@ public final class LobbyRuntimeGameTest {
                 .thenWaitUntil(() -> f.await(!dev.rushorrot.lobby.RevivalAltar.channeling(hunter.player)
                         && hunter.participant().revivalEntitled() && CampTransferFixtures.actionsReady(f.session),
                         "Stepping off cancels the rite and keeps the totem"));
-        // Two coins at least, so the exchange can be tried.
+        // More than one batch can take, and an odd count, so every exchange can be tried and one coin is left over.
         var granted = new AtomicReference<RoundSession.Reply>();
         sequence.thenExecute(() -> {
                     var p = hunter.participant();
-                    f.session.admin().adminCoins(f.round().roundId(), p.id(), p.lifeSequence(), p.wallet().coins(), 4, "gametest",
+                    int grant = MonsterCoins.MAX_PRICE + 13 + (p.wallet().coins() % 2 == 0 ? 0 : 1);
+                    f.session.admin().adminCoins(f.round().roundId(), p.id(), p.lifeSequence(), p.wallet().coins(), grant, "gametest",
                             "女巫兑换测试", granted::set);
                 })
                 .thenWaitUntil(() -> f.await(granted.get() != null && CampTransferFixtures.actionsReady(f.session), "The coins for the exchange"))
@@ -811,15 +812,18 @@ public final class LobbyRuntimeGameTest {
                     f.test.assertTrue(dev.rushorrot.lobby.MonsterShop.isExchange(hunter.player), "Her talk ends in her exchange");
                     var menu = (net.minecraft.world.inventory.MerchantMenu) hunter.player.containerMenu;
                     var offers = menu.getOffers();
-                    f.test.assertTrue(offers.size() == 1 && offers.getFirst().getCostA().is(Items.AMETHYST_SHARD)
-                                    && offers.getFirst().getCostA().getCount() == Emeralds.COINS_PER_EMERALD
-                                    && offers.getFirst().getResult().is(Items.EMERALD) && offers.getFirst().getResult().getCount() == 1,
-                            "One trade: two monster coins for an emerald");
+                    var single = offers.getFirst();
+                    f.test.assertTrue(offers.size() == 2 && single.getCostA().is(Items.AMETHYST_SHARD)
+                                    && single.getCostA().getCount() == Emeralds.COINS_PER_EMERALD && single.getCostB().isEmpty()
+                                    && single.getResult().is(Items.EMERALD) && single.getResult().getCount() == 1,
+                            "First, two monster coins for an emerald");
+                    var batch = offers.get(1);
+                    f.test.assertTrue(batch.getCostA().getCount() + batch.getCostB().getCount() == MonsterCoins.MAX_PRICE
+                                    && batch.getResult().is(Items.EMERALD)
+                                    && batch.getResult().getCount() == MonsterCoins.MAX_PRICE / Emeralds.COINS_PER_EMERALD,
+                            "Then as many as one trade takes, with more coins held than that");
                     before.set(p);
-                    hunter.player.connection.handleSelectTrade(new net.minecraft.network.protocol.game.ServerboundSelectTradePacket(0));
-                    f.test.assertFalse(menu.getSlot(2).getItem().isEmpty(), "The projected coins pay for it");
-                    hunter.player.connection.handleContainerClick(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId(),
-                            (short) 2, (byte) 0, ContainerInput.PICKUP, new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
+                    takeExchange(hunter, menu, 0, ContainerInput.PICKUP);
                 })
                 .thenWaitUntil(() -> f.await(hunter.participant().wallet().emeralds() == before.get().wallet().emeralds() + 1
                         && CampTransferFixtures.actionsReady(f.session), "The exchange commits"))
@@ -830,8 +834,46 @@ public final class LobbyRuntimeGameTest {
                                     && p.wallet().dues().spent() == was.wallet().dues().spent()
                                     && p.merchant().totemSpend() == was.merchant().totemSpend(),
                             "Two coins for one emerald, and no spending: no rebate, no totem spending");
+                    before.set(p);
+                    takeExchange(hunter, (net.minecraft.world.inventory.MerchantMenu) hunter.player.containerMenu, 1, ContainerInput.PICKUP);
+                })
+                .thenWaitUntil(() -> f.await(hunter.participant().wallet().emeralds()
+                                == before.get().wallet().emeralds() + MonsterCoins.MAX_PRICE / Emeralds.COINS_PER_EMERALD
+                        && CampTransferFixtures.actionsReady(f.session), "The batch commits"))
+                .thenExecute(() -> {
+                    var p = hunter.participant();
+                    f.test.assertValueEqual(p.wallet().coins(), before.get().wallet().coins() - MonsterCoins.MAX_PRICE,
+                            "One batch takes one trade's worth of coins");
+                    var batch = ((net.minecraft.world.inventory.MerchantMenu) hunter.player.containerMenu).getOffers().get(1);
+                    f.test.assertValueEqual(batch.getCostA().getCount() + batch.getCostB().getCount(),
+                            Emeralds.exchangeBatch(p.wallet().coins()),
+                            "The batch now asks every coin left that makes a whole emerald");
+                    before.set(p);
+                    // A shift-click on the single trade exchanges them all at once.
+                    takeExchange(hunter, (net.minecraft.world.inventory.MerchantMenu) hunter.player.containerMenu, 0, ContainerInput.QUICK_MOVE);
+                })
+                .thenWaitUntil(() -> f.await(hunter.participant().wallet().coins() == 1
+                        && CampTransferFixtures.actionsReady(f.session), "Shift-click exchanges every coin but the odd one"))
+                .thenExecute(() -> {
+                    var p = hunter.participant();
+                    var was = before.get();
+                    f.test.assertTrue(p.wallet().emeralds() == was.wallet().emeralds() + was.wallet().coins() / Emeralds.COINS_PER_EMERALD
+                                    && p.wallet().dues().spent() == was.wallet().dues().spent()
+                                    && p.merchant().totemSpend() == was.merchant().totemSpend(),
+                            "Every whole emerald at once, and still no spending");
+                    f.test.assertValueEqual(((net.minecraft.world.inventory.MerchantMenu) hunter.player.containerMenu).getOffers().size(), 2,
+                            "Both trades stay listed with too few coins for either, so the selected row never shifts");
                     hunter.player.closeContainer();
                 });
+    }
+
+    /** Selects the witch's exchange {@code row} as the native screen does and takes its result with {@code input}. */
+    private static void takeExchange(Fixture.Peer hunter, net.minecraft.world.inventory.MerchantMenu menu, int row,
+                                     ContainerInput input) {
+        hunter.player.connection.handleSelectTrade(new net.minecraft.network.protocol.game.ServerboundSelectTradePacket(row));
+        if (menu.getSlot(2).getItem().isEmpty()) throw new AssertionError("The projected coins pay for exchange row " + row);
+        hunter.player.connection.handleContainerClick(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId(),
+                (short) 2, (byte) 0, input, new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
     }
 
     /** The witch's call from where she stands, as heard by this monster's client. */
