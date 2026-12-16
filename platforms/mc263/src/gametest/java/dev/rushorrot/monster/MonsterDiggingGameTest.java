@@ -134,6 +134,29 @@ public final class MonsterDiggingGameTest {
         test.succeed();
     }
 
+    @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
+    public void aSneakAsTheDigStartsKeepsTheAimedBlockAloneAndIsTaughtUntilUsed(GameTestHelper test) {
+        try (var f = new Fixture(test)) {
+            f.wall(Blocks.STONE, Blocks.STONE);
+            test.assertTrue(f.begin(f.front).contains("潜行时只挖一格"), "A pair dig mentions the sneak");
+            f.player.setShiftKeyDown(true);
+            f.finish(f.front);
+            test.assertTrue(f.air(f.front) && f.air(f.front.above()), "A sneak pressed after the start keeps the pair");
+            f.release();
+            // Sneaking as it starts, at head height too: only the aimed block, however the sneak goes afterwards.
+            f.wall(Blocks.STONE, Blocks.STONE);
+            f.begin(f.front.above());
+            f.player.setShiftKeyDown(false);
+            f.finish(f.front.above());
+            test.assertTrue(f.air(f.front.above()) && f.solid(f.front), "A sneak at the start opens the aimed block alone");
+            f.release();
+            f.wall(Blocks.STONE, Blocks.STONE);
+            test.assertTrue(f.begin(f.front).contains("松开或移开准星会中断"), "Once used, a pair dig no longer mentions it");
+            f.release();
+        }
+        test.succeed();
+    }
+
     /** Soul sand (14/16 high) and a bottom slab floor the feet inside the floor block; the pair still fits the body. */
     @GameTest(maxTicks = 200, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void lowFloorsStillOpenTheCellsTheBodyFills(GameTestHelper test) {
@@ -669,6 +692,16 @@ public final class MonsterDiggingGameTest {
         /** Holds until the dig completes, at most the cap. */
         void dig(BlockPos pos) {
             start(pos);
+            finish(pos);
+        }
+        /** Starts a dig on a clear action bar and returns the hint it shows. */
+        String begin(BlockPos pos) {
+            LobbyInteractions.get(level.getServer()).ifPresent(router -> router.hints(player).clear("notice"));
+            client.clearPackets();
+            start(pos);
+            return shown();
+        }
+        void finish(BlockPos pos) {
             for (int i = 0; i < 160 && !air(pos); i++) hold(1);
             test.assertTrue(air(pos), "Dig completes within the cap: " + pos);
         }

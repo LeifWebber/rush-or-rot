@@ -115,6 +115,19 @@ public final class Notices {
     }
 
     /**
+     * Whether {@link #firstInRound} already recorded {@code tip} for this player in this round, recording nothing.
+     * For a tip that repeats until the player has acted on it, rather than one shown only the first time.
+     */
+    public static boolean taughtInRound(ServerPlayer player, java.util.UUID roundId, String tip) {
+        var server = player.level().getServer();
+        synchronized (TAUGHT) {
+            var players = TAUGHT.get(server);
+            var tips = players == null ? null : players.get(player.getUUID());
+            return tips != null && roundId.equals(tips.get(tip));
+        }
+    }
+
+    /**
      * T3 status bar text: plain white like a vanilla boss bar name, since the bar itself already stands out.
      * Highlight markers in shared wording are dropped rather than coloured; only {@link #TOTEM} keeps its gold.
      */
