@@ -17,9 +17,12 @@ import java.util.UUID;
  *                        totems nobody took returned to her ({@link TotemExpiry})
  * @param endPortals      the round's End portals counting down or revealed, and since when its End is occupied
  *                        ({@link EndPortalReveal})
+ * @param netherFortresses the round's nether fortresses discovered, counting down or revealed, and the spawners
+ *                        removed from its nether ({@link FortressReveal})
  */
-public record RoundCommons(Map<UUID, LooseTotem> looseTotems, int witchTotemStock, EndPortals endPortals) {
-    /** Nothing shared: no loose totem, a witch holding none, and no End portal known. */
+public record RoundCommons(Map<UUID, LooseTotem> looseTotems, int witchTotemStock, EndPortals endPortals,
+        NetherFortresses netherFortresses) {
+    /** Nothing shared: no loose totem, a witch holding none, no End portal and no nether fortress known. */
     public static final RoundCommons EMPTY = new RoundCommons(Map.of(), 0);
 
     /** Commons that know no End portal. */
@@ -27,8 +30,13 @@ public record RoundCommons(Map<UUID, LooseTotem> looseTotems, int witchTotemStoc
         this(looseTotems, witchTotemStock, EndPortals.EMPTY);
     }
 
+    /** Commons that know no nether fortress. */
+    public RoundCommons(Map<UUID, LooseTotem> looseTotems, int witchTotemStock, EndPortals endPortals) {
+        this(looseTotems, witchTotemStock, endPortals, NetherFortresses.EMPTY);
+    }
+
     public RoundCommons {
-        Objects.requireNonNull(looseTotems); Objects.requireNonNull(endPortals);
+        Objects.requireNonNull(looseTotems); Objects.requireNonNull(endPortals); Objects.requireNonNull(netherFortresses);
         if (witchTotemStock < 0) throw new IllegalArgumentException("Invalid round counters");
         looseTotems.forEach((token, totem) -> { Objects.requireNonNull(token); Objects.requireNonNull(totem); });
         if (looseTotems.size() > LooseTotem.MAX_REGISTERED) throw new IllegalArgumentException("Too many loose totems");
@@ -36,14 +44,18 @@ public record RoundCommons(Map<UUID, LooseTotem> looseTotems, int witchTotemStoc
     }
 
     public RoundCommons withLooseTotems(Map<UUID, LooseTotem> looseTotems) {
-        return new RoundCommons(looseTotems, witchTotemStock, endPortals);
+        return new RoundCommons(looseTotems, witchTotemStock, endPortals, netherFortresses);
     }
 
     public RoundCommons withWitchTotemStock(int witchTotemStock) {
-        return new RoundCommons(looseTotems, witchTotemStock, endPortals);
+        return new RoundCommons(looseTotems, witchTotemStock, endPortals, netherFortresses);
     }
 
     public RoundCommons withEndPortals(EndPortals endPortals) {
-        return new RoundCommons(looseTotems, witchTotemStock, endPortals);
+        return new RoundCommons(looseTotems, witchTotemStock, endPortals, netherFortresses);
+    }
+
+    public RoundCommons withNetherFortresses(NetherFortresses netherFortresses) {
+        return new RoundCommons(looseTotems, witchTotemStock, endPortals, netherFortresses);
     }
 }

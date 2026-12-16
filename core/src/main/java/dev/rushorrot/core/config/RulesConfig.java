@@ -332,6 +332,12 @@ public record RulesConfig(
      */
     private static final Map<String, Double> END_PORTAL_DEFAULTS = dev.rushorrot.core.round.EndPortalReveal.DEFAULTS;
 
+    /**
+     * A nether fortress is revealed to every human three minutes of challenge time after a human first walked into it
+     * (下界要塞的发现与公布). See {@link dev.rushorrot.core.round.FortressReveal}.
+     */
+    private static final Map<String, Double> FORTRESS_DEFAULTS = dev.rushorrot.core.round.FortressReveal.DEFAULTS;
+
     /** How long the assembly circle counts down once someone is ready (2026-12-01: 30 seconds became 15). */
     private static final long START_COUNTDOWN_MILLIS = 15_000;
 
@@ -340,7 +346,7 @@ public record RulesConfig(
 
     /** Every rule value a round carries, and the only key set a round may carry: the groups above merged. */
     private static final Map<String, Double> DEFAULT_COMBAT_VALUES = merged(BASE_DEFAULTS, COIN_DEFAULTS, EMERALD_DEFAULTS,
-            BOUNTY_DEFAULTS, WORTH_DEFAULTS, SPOILS_DEFAULTS, SORTIE_DEFAULTS, TOTEM_DEFAULTS, END_PORTAL_DEFAULTS);
+            BOUNTY_DEFAULTS, WORTH_DEFAULTS, SPOILS_DEFAULTS, SORTIE_DEFAULTS, TOTEM_DEFAULTS, END_PORTAL_DEFAULTS, FORTRESS_DEFAULTS);
 
     @SafeVarargs
     private static Map<String, Double> merged(Map<String, Double>... groups) {
@@ -486,6 +492,10 @@ public record RulesConfig(
         // Positive also by the "Distance" suffix above; stated here so the radius' own rule matches its message.
         if (key.equals(dev.rushorrot.core.round.TotemExpiry.RADIUS_KEY) && (value <= 0 || value != Math.rint(value) || value > 30_000_000)) {
             throw new IllegalArgumentException("图腾判定半径必须是不超过 30000000 的正整数格数: " + key);
+        }
+        if (key.equals(dev.rushorrot.core.round.FortressReveal.KEY)
+                && (value <= 0 || value != Math.rint(value) || value > dev.rushorrot.core.round.FortressReveal.MAX_SECONDS)) {
+            throw new IllegalArgumentException("下界要塞公布延迟必须是不超过 " + dev.rushorrot.core.round.FortressReveal.MAX_SECONDS + " 的正整数秒数: " + key);
         }
     }
 

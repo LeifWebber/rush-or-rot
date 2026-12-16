@@ -629,6 +629,45 @@ public final class RoundEngine {
                 before.result(), false, before.timingUncertain(), before.commons().withEndPortals(entry.next()));
     }
 
+    /** Event type of {@link #proposeFortressDiscovery}. */
+    public static final String FORTRESS_DISCOVERY = "FORTRESS_DISCOVERY";
+
+    /**
+     * {@code playerId}'s life {@code expectedLifeSequence} walked into the nether fortress started in {@code start}, whose
+     * markers aim at {@code anchor} (下界要塞的发现与公布, docs/plan/命运图腾与下界要塞.md §3). The change and what the
+     * platform says about it are {@link FortressReveal#discover} on this transition's {@code before}: the platform
+     * recomputes that {@link FortressReveal.Discovery} from the committed transition to tell whether the reporter became
+     * its discoverer. Like {@link #proposeEndPortalEntry}, a report that means nothing (not that life of an active human,
+     * a round no longer live, a fortress discovered already) leaves the round untouched instead of failing; only a stale
+     * round id is refused. A fortress among the reporter's deeds is {@link #proposeDeed}'s, apart from this.
+     */
+    public RoundTransition proposeFortressDiscovery(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,
+            NetherFortresses.Start start, StructurePlace anchor) {
+        Objects.requireNonNull(playerId); Objects.requireNonNull(start); Objects.requireNonNull(anchor);
+        RoundSnapshot before = capture();
+        if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale fortress round");
+        var discovery = FortressReveal.discover(before, playerId, expectedLifeSequence, start, anchor);
+        return proposal(eventId, FORTRESS_DISCOVERY, before, before.phase(), before.remainingPhaseNanos(), before.participants(),
+                before.result(), false, before.timingUncertain(), before.commons().withNetherFortresses(discovery.next()));
+    }
+
+    /** Event type of {@link #proposeSpawnerBroken}. */
+    public static final String SPAWNER_BROKEN = "SPAWNER_BROKEN";
+
+    /**
+     * A spawner was removed at {@code place} in the round's nether, by anyone or anything ({@link FortressReveal#recordBrokenSpawner}
+     * on this transition's {@code before}). A repeat, or a report once the round's world no longer stands, leaves the
+     * round untouched instead of failing; only a stale round id is refused.
+     */
+    public RoundTransition proposeSpawnerBroken(UUID eventId, UUID roundId, StructurePlace place) {
+        Objects.requireNonNull(place);
+        RoundSnapshot before = capture();
+        if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale spawner round");
+        var next = FortressReveal.recordBrokenSpawner(before, place);
+        return proposal(eventId, SPAWNER_BROKEN, before, before.phase(), before.remainingPhaseNanos(), before.participants(),
+                before.result(), false, before.timingUncertain(), before.commons().withNetherFortresses(next));
+    }
+
     /** Event type of {@link #proposeArrowSpent}. */
     public static final String ARROW_SPENT = "ARROW_SPENT";
     /** Event type of {@link #proposeArrowRestar}. */
@@ -1551,7 +1590,8 @@ public final class RoundEngine {
      * <p>
      * {@code inEnd} holds the participants whose bodies stand in the round's End now ({@link EndPortalReveal#tick}:
      * cancelled and revealed End portals, the End's occupancy). The portals a tick revealed are
-     * {@link EndPortalReveal#newlyRevealed}.
+     * {@link EndPortalReveal#newlyRevealed}; the nether fortresses it revealed ({@link FortressReveal#tick}) are
+     * {@link FortressReveal#newlyRevealed}.
      */
     public RoundTransition proposeTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems,
             java.util.Set<UUID> inEnd) {
@@ -1581,7 +1621,7 @@ public final class RoundEngine {
                     : before.result().kind() == RoundResult.Kind.COMPLETED ? RoundPhase.CELEBRATING : RoundPhase.SETTLING;
         }
         var commons = withLooseTotems(before, looseTotems).withWitchTotemStock(Math.addExact(before.witchTotemStock(), returned))
-                .withEndPortals(EndPortalReveal.tick(before, inEnd));
+                .withEndPortals(EndPortalReveal.tick(before, inEnd)).withNetherFortresses(FortressReveal.tick(before));
         return proposal(eventId, returned > 0 ? TOTEM_RETURN : "TICK", before, phase, remaining, players, before.result(), false,
                 before.timingUncertain(), commons);
     }

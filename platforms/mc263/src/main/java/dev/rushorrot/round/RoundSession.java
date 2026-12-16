@@ -1345,6 +1345,46 @@ public final class RoundSession implements AutoCloseable {
         });
     }
 
+    /**
+     * A human life walked into the nether fortress started in {@code start}, whose markers aim at {@code anchor}
+     * (下界要塞的发现与公布). Queued once like {@link #endPortalEntered}; whether it made the reporter the discoverer is
+     * {@code FortressReveal.discover} on the committed transition's {@code before}. True once nothing is left to report:
+     * queued (by this call or an earlier one), or meaningless (another round, no longer this active human life, the
+     * fortress discovered already). False while the round takes no event; the caller reports it again.
+     */
+    public boolean fortressDiscovered(UUID roundId, UUID playerId, int lifeSequence,
+            dev.rushorrot.core.round.NetherFortresses.Start start, dev.rushorrot.core.round.StructurePlace anchor) {
+        var key = "fortress/" + playerId + "/" + lifeSequence + "/" + start.chunkX() + "/" + start.chunkZ();
+        if (queuedOnce.contains(key)) return true;
+        if (engine == null || !engine.committed().roundId().equals(roundId)) return true;
+        var now = projected();
+        if (!dev.rushorrot.core.round.FortressReveal.mayDiscover(now, playerId, lifeSequence)
+                || now.commons().netherFortresses().fortresses().containsKey(start)) return true;
+        if (stopping || state != State.OPEN || competitionLocked()) return false;
+        return enqueueOnce(key, e -> e.committed().roundId().equals(roundId)
+                ? e.proposeFortressDiscovery(UUID.randomUUID(), roundId, playerId, lifeSequence, start, anchor)
+                : e.proposeCheckpoint(UUID.randomUUID(), false));
+    }
+
+    /**
+     * A spawner was removed at {@code place} in the round's nether, by anyone or anything (下界要塞的有笼判定). Queued once
+     * per place. True once nothing is left to report: queued, recorded already, or meaningless (another round, its world
+     * no longer standing). False while the round takes no event; the caller reports it again.
+     */
+    public boolean spawnerBroken(UUID roundId, dev.rushorrot.core.round.StructurePlace place) {
+        var key = "spawner/" + place.x() + "/" + place.y() + "/" + place.z();
+        if (queuedOnce.contains(key)) return true;
+        if (engine == null || !engine.committed().roundId().equals(roundId)) return true;
+        var now = projected();
+        if (!dev.rushorrot.core.round.FortressReveal.worldStands(now)
+                || dev.rushorrot.core.round.FortressReveal.spawnerBroken(now, place)) return true;
+        // Not competitionLocked(): the world stands before the race runs too, and a report then is not to be retried forever.
+        if (stopping || state != State.OPEN || fullCheckpointSaving || fullCheckpointResumePending || competitionEnding()) return false;
+        return enqueueOnce(key, e -> e.committed().roundId().equals(roundId)
+                ? e.proposeSpawnerBroken(UUID.randomUUID(), roundId, place)
+                : e.proposeCheckpoint(UUID.randomUUID(), false));
+    }
+
     private static boolean portalEntrant(RoundSnapshot round, UUID playerId, int lifeSequence) {
         var player = round.participants().get(playerId);
         return (round.phase() == RoundPhase.RUNNING || round.phase() == RoundPhase.RESCUE) && round.result() == null
