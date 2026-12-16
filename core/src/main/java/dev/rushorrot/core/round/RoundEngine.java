@@ -312,8 +312,10 @@ public final class RoundEngine {
         // life releases one totem: a qualifying monster gains it, anything else drops it where the human fell (a
         // human's kill, or unclaimed). A settling batch keeps no registration.
         var looseTotems = new LinkedHashMap<>(before.looseTotems());
+        var releases = new LinkedHashMap<UUID, TotemDrop.Release>();
         for (RoundDeath death : deaths) {
             TotemDrop.release(before, death).ifPresent(release -> {
+                releases.put(death.playerId(), release);
                 release(before, players, looseTotems, release, death.playerId(), death.lifeSequence(),
                         death.drop(), death.trophy());
                 // The kill the head goes with is the one the records count (a 头号猎手 of the round).
@@ -345,15 +347,28 @@ public final class RoundEngine {
                             standings.getOrDefault(death.playerId(), Bounty.Standing.NONE).stars()))));
         }
         if (completion != null) {
-            return proposal(eventId, "DEATH_BATCH", before, RoundPhase.SETTLING,
-                    millisToNanos(before.rules().successCelebrationMillis()), withoutEntitlements(players), completion, false);
+            return withReleases(proposal(eventId, "DEATH_BATCH", before, RoundPhase.SETTLING,
+                    millisToNanos(before.rules().successCelebrationMillis()), withoutEntitlements(players), completion, false),
+                    releases);
         }
         if (!hasHuman(players)) {
-            return lastHumanGone(eventId, "DEATH_BATCH", before, players, "ALL_HUMANS_DEAD", false, looseTotems);
+            return withReleases(lastHumanGone(eventId, "DEATH_BATCH", before, players, "ALL_HUMANS_DEAD", false, looseTotems),
+                    releases);
         }
         // With humans left the phase follows from who is still connected; see live().
-        return proposal(eventId, "DEATH_BATCH", before, RoundPhase.RUNNING, 0, players, null, false,
-                before.timingUncertain(), withLooseTotems(before, looseTotems));
+        return withReleases(proposal(eventId, "DEATH_BATCH", before, RoundPhase.RUNNING, 0, players, null, false,
+                before.timingUncertain(), withLooseTotems(before, looseTotems)), releases);
+    }
+
+    /**
+     * {@code transition}, now the pending one, carrying where each struck life's totem went
+     * ({@link RoundTransition#totemReleases}), so the platform reads the engine's own judgement rather than guessing it.
+     */
+    private RoundTransition withReleases(RoundTransition transition, Map<UUID, TotemDrop.Release> releases) {
+        if (releases.isEmpty()) return transition;
+        pending = new RoundTransition(transition.eventId(), transition.eventType(), transition.before(), transition.after(),
+                transition.capturedNanos(), releases);
+        return pending;
     }
 
     /**
@@ -460,10 +475,13 @@ public final class RoundEngine {
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         players.put(playerId, player.spendRevivalCharge());
         var looseTotems = new LinkedHashMap<>(before.looseTotems());
-        TotemDrop.release(before, playerId, killCredit).ifPresent(release ->
-                release(before, players, looseTotems, release, playerId, expectedLifeSequence, drop, Optional.empty()));
-        return proposal(eventId, "TOTEM_SAVE", before, before.phase(), before.remainingPhaseNanos(), players,
-                before.result(), false, before.timingUncertain(), withLooseTotems(before, looseTotems));
+        var releases = new LinkedHashMap<UUID, TotemDrop.Release>();
+        TotemDrop.release(before, playerId, killCredit).ifPresent(release -> {
+            releases.put(playerId, release);
+            release(before, players, looseTotems, release, playerId, expectedLifeSequence, drop, Optional.empty());
+        });
+        return withReleases(proposal(eventId, "TOTEM_SAVE", before, before.phase(), before.remainingPhaseNanos(), players,
+                before.result(), false, before.timingUncertain(), withLooseTotems(before, looseTotems)), releases);
     }
 
     /**

@@ -21,7 +21,8 @@ import net.minecraft.sounds.SoundSource;
 
 /**
  * The single outlet for player-facing messages, one method per channel of docs/plan/玩家消息分级.md:
- * {@link #hint} (T1 action bar), {@link #title} (T2), {@link #personal} (T4 chat) and {@link #broadcast} (T5 chat).
+ * {@link #hint} (T1 action bar), {@link #title} (T2), {@link #personal} (T4 chat) and {@link #broadcast} (T5 chat), with
+ * {@link #herald} the T5 line of a fate totem changing hands.
  * T0 is a sound or a visible change and never goes through here; T3 status bars go through {@link StatusBars}.
  *
  * <p>Text is written in a small markup so the core rule layer can produce hints without Minecraft types:
@@ -49,6 +50,8 @@ public final class Notices {
     private static final Style END = Style.EMPTY.withColor(TextColor.fromRgb(dev.rushorrot.locator.MarkerColors.END_PURPLE))
             .withItalic(false);
     private static final Style WARN = Style.EMPTY.withColor(ChatFormatting.GOLD).withBold(true).withItalic(false);
+    /** A fate totem changing hands, told in chat ({@link #herald}); it looks like a warning, which is the action bar's. */
+    private static final Style HERALD = WARN;
     /** Opens a whole-line warning; see {@link #warn}. */
     public static final String WARNING = "!!";
     /** The coin currency's name in the colour of its item. */
@@ -338,6 +341,19 @@ public final class Notices {
     public static void broadcast(MinecraftServer server, String markup) {
         server.getPlayerList().broadcastSystemMessage(format(markup), false);
     }
+
+    /**
+     * T5 for a fate totem changing hands (docs/plan/命运图腾与下界要塞.md 4「夺得与拾取」), told once to everybody: the
+     * whole line bold gold, its {@link #TOTEM} still showing what the totem does on mouse-over. Chat only and nothing
+     * else wears it there; the bold gold of the action bar stays the warning's ({@link #warn}). {@code text} is plain,
+     * never markup: names in it need no {@link #name}.
+     */
+    public static void herald(MinecraftServer server, String text) {
+        server.getPlayerList().broadcastSystemMessage(heraldLine(text), false);
+    }
+
+    /** The line {@link #herald} sends. */
+    public static Component heraldLine(String text) { return styled(text, HERALD); }
 
     /** Diagnostic detail for online real 2-level operators; players only ever get the generic wording. */
     public static void operators(MinecraftServer server, String text) {

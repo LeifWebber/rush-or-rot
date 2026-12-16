@@ -77,8 +77,6 @@ public final class TotemDrops {
      * a race without a connected human, and the drop of the death that opened a rescue would otherwise never be takeable.
      */
     static final long PICKUP_DELAY_NANOS = 2_000_000_000L;
-    static final String PICKUP_TIP = "获得命运图腾 · 拿在手上阵亡时原地复生";
-    private static final String PICKUP_TAUGHT = "revival_totem_pickup";
     private static final String DROP_TOLD = "revival_totem_drop";
     private static final String FORCED_TOLD = "revival_totem_forced";
     private static final String OWN_TOLD = "revival_totem_own";
@@ -528,8 +526,8 @@ public final class TotemDrops {
             // A stale object (unloaded or carried through a portal meanwhile) is left to the patrol: its token is gone.
             if (!item.isRemoved()) { player.take(item, 1); item.discard(); }
             access.refresh(player);
-            // A monster's gain is told like a kill's, with the altar (LobbyRuntime).
-            if (human && Notices.firstInRound(player, roundId, PICKUP_TAUGHT)) Notices.hint(player, PICKUP_TIP);
+            // The gain is told on its commit: to everyone, and to a human what the totems now give (TotemHerald); a
+            // monster's also like a kill's, with the altar (LobbyRuntime).
         });
     }
 

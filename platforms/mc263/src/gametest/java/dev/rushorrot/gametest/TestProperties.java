@@ -52,5 +52,6 @@ public final class TestProperties {
     public static final String TEN_ROUNDS = "ror.test.tenRounds";
     public static final String TOTEM_BLESSING = "ror.test.totemBlessing";
     public static final String TOTEM_SAVE = "ror.test.totemSave";
+    public static final String TOTEM_HERALD = "ror.test.totemHerald";
     public static final String WORKSHOP = "ror.test.workshop";
 }

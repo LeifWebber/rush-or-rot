@@ -141,6 +141,7 @@ public final class RoundSession implements AutoCloseable {
     // commit listener (committedEndPortalEntry).
     private final java.util.Map<UUID, EndPortalEntered> endPortalProposals = new java.util.HashMap<>();
     private EndPortalEntered committedEndPortalEntry;
+    private java.util.Map<UUID, dev.rushorrot.core.round.TotemDrop.Release> committedTotemReleases = java.util.Map.of();
     private long lastCheckpointNanos;
     private RoundTransition pendingTransition;
     private CompletableFuture<CommitResult> pendingWrite;
@@ -437,6 +438,9 @@ public final class RoundSession implements AutoCloseable {
 
     /** While the commit listener runs for an End portal entry ({@code RoundEngine.END_PORTAL_ENTRY}): whose, and which portal. */
     public Optional<EndPortalEntered> committedEndPortalEntry() { return Optional.ofNullable(committedEndPortalEntry); }
+
+    /** While the commit listener runs: where each struck life's totem went ({@code RoundTransition.totemReleases}). */
+    public java.util.Map<UUID, dev.rushorrot.core.round.TotemDrop.Release> committedTotemReleases() { return committedTotemReleases; }
 
     public void onCommitted(BiConsumer<RoundSnapshot, RoundSnapshot> listener) {
         committedListener = Objects.requireNonNull(listener);
@@ -1711,9 +1715,10 @@ public final class RoundSession implements AutoCloseable {
                 if (transition.after().phase() != RoundPhase.COUNTDOWN) { recoveringCountdown = false; restoredReady.clear(); }
                 committedEventType = transition.eventType();
                 committedEndPortalEntry = endPortalProposals.remove(transition.eventId());
+                committedTotemReleases = transition.totemReleases();
                 try { committedListener.accept(transition.before(), transition.after()); }
                 catch (RuntimeException failure) { fail("已持久化状态的玩家应用失败", failure); }
-                finally { committedEventType = ""; committedEndPortalEntry = null; }
+                finally { committedEventType = ""; committedEndPortalEntry = null; committedTotemReleases = java.util.Map.of(); }
             }
         }
         else {

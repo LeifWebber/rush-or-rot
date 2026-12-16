@@ -798,6 +798,7 @@ public final class RoundRuntime {
         dev.rushorrot.pact.DuskPactRuntime.tick(server);
         if (before.result() == null && CelebrationRuntime.successful(after)) CelebrationRuntime.start(server, after);
         dev.rushorrot.revival.TotemDrops.onCommitted(server, eventType, before, after);
+        dev.rushorrot.revival.TotemHerald.onCommitted(server, eventType, before, after, SESSIONS.get(server).committedTotemReleases());
         SESSIONS.get(server).committedEndPortalEntry().ifPresent(entry ->
                 dev.rushorrot.endportal.EndPortalEntries.committed(server, entry.playerId(), entry.place(), before, after));
         dev.rushorrot.locator.EndPortalWaypoints.committed(server, before, after);

@@ -108,6 +108,7 @@
       "dev.rushorrot.lobby.MerchantDialogGameTest",
       "dev.rushorrot.revival.RevivalTotemGameTest",
       "dev.rushorrot.revival.TotemDropGameTest",
+      "dev.rushorrot.revival.TotemHeraldGameTest",
       "dev.rushorrot.revival.TotemSaveGameTest",
       "dev.rushorrot.revival.TotemBlessingGameTest",
       "dev.rushorrot.revival.TotemTabGameTest",

@@ -298,13 +298,13 @@ public final class TotemDropGameTest {
             for (int i = 0; i < inventory.getNonEquipmentItems().size(); i++) inventory.setItem(i, ItemStack.EMPTY);
             s.put(human.id(), human.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0, true);
 
-            // A human takes it: one more charge, the totem in the inventory, the entity gone, the first-pickup line.
+            // A human takes it: one more charge, the totem in the inventory, the entity gone. What it gives is told on
+            // the commit (TotemHerald, TotemHeraldGameTest), not here.
             refs.first.playerTouch(human.player);
             test.assertValueEqual(s.requests, 2, "The human asks to take it");
             test.assertTrue(refs.first.isRemoved() && f.drops(refs.firstToken).isEmpty(), "The entity goes once committed");
             test.assertValueEqual(s.players.get(human.id()).revivalCharges(), 1, "One more charge");
             test.assertValueEqual(total(human.player), 1, "The inventory holds it");
-            test.assertValueEqual(human.bars.getLast(), Notices.format(TotemDrops.PICKUP_TIP).getString(), "The first pickup explains it");
             int told = human.bars.size();
             refs.first.playerTouch(human.player);
             test.assertValueEqual(s.requests, 2, "A taken token is never asked for again");
