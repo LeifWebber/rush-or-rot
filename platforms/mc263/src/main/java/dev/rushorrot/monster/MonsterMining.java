@@ -33,8 +33,9 @@ import net.minecraft.world.phys.HitResult;
 /**
  * A monster's hands on the world, driven by vanilla mining input while the authoritative body stays in adventure mode:
  * a zombie breaks a wooden door with the native door goal, and a zombie or skeleton digs whatever
- * {@link MonsterDiggable} allows, two blocks at a time so the opening fits its own body. Held items dig at the same
- * bare-handed speed; the client's survival input turns on only while that dig is actually held.
+ * {@link MonsterDiggable} allows, two blocks at a time so the opening fits its own body, or only the aimed block when it
+ * sneaks as the dig starts. Held items dig at the same bare-handed speed; the client's survival input turns on only
+ * while that dig is actually held.
  */
 public final class MonsterMining {
     private static final Map<UUID, Progress> ACTIVE = new HashMap<>();
@@ -51,6 +52,10 @@ public final class MonsterMining {
      * reached it, a round trip later: wait this long for the stream before giving up.
      */
     private static final int ARMING_GRACE_TICKS = 20;
+    /** Taught by doing: a two-block dig mentions sneaking until the monster has once sneaked a dig down to one block. */
+    private static final String SINGLE_DIG_TAUGHT = "dig:single";
+    /** A body outside a formal round (gametests, debug bodies) learns as if in one long round. */
+    private static final UUID NO_ROUND = new UUID(0, 0);
     /** Vanilla only sends block-breaking progress this close ({@code ServerLevel.destroyBlockProgress}). */
     private static final double CRACK_RANGE_SQR = 1024;
 
@@ -359,6 +364,11 @@ public final class MonsterMining {
         return state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER ? pos.immutable() : pos.above();
     }
 
+    private static UUID round(ServerPlayer player) {
+        return dev.rushorrot.round.RoundRuntime.snapshot(player.level().getServer())
+                .map(dev.rushorrot.core.round.RoundSnapshot::roundId).orElse(NO_ROUND);
+    }
+
     /**
      * The second block of a dig, so the opening fits the digger: beside its own column, a cut at foot or head height
      * opens both; above head height it opens the block below too and keeps the floor as a step up; below the feet,
@@ -386,8 +396,13 @@ public final class MonsterMining {
 
     private record DigAim(BlockPos primary) implements Aim {
         @Override public boolean accepts(ServerLevel level, BlockPos clicked) { return primary.equals(clicked); }
-        /** The pair is fixed here, on the ground; jumping afterwards cannot move it. */
-        @Override public Progress begin(ServerPlayer player) { return player.onGround() ? new DigWork(player, primary, partner(player, primary)) : null; }
+        /** The pair is fixed here, on the ground; jumping or sneaking afterwards cannot change it. A sneak keeps the aimed block alone. */
+        @Override public Progress begin(ServerPlayer player) {
+            if (!player.onGround()) return null;
+            var partner = partner(player, primary);
+            boolean single = partner != null && player.isShiftKeyDown();
+            return new DigWork(player, primary, single ? null : partner, single);
+        }
     }
 
     private abstract static class Progress {
@@ -478,18 +493,21 @@ public final class MonsterMining {
     }
 
     /**
-     * The monster's own digging: a fixed pair of blocks, timed by the slower of the two and broken together without
-     * drops. Cracks show on both blocks to everyone nearby, the digger included; a client keeps one crack per breaker
-     * ID, so the two blocks use two IDs no entity has.
+     * The monster's own digging: a fixed pair of blocks, or the aimed block alone, timed by the slower of the two and
+     * broken together without drops. Cracks show on both blocks to everyone nearby, the digger included; a client keeps
+     * one crack per breaker ID, so the two blocks use two IDs no entity has.
      */
     private static final class DigWork extends Progress {
         private final List<BlockPos> cells = new ArrayList<>();
         private final List<BlockState> states = new ArrayList<>();
         private final int duration;
+        /** A sneak left out the partner the body would otherwise have opened. */
+        private final boolean single;
         private int elapsed, shown = -1;
 
-        DigWork(ServerPlayer player, BlockPos primary, BlockPos partner) {
+        DigWork(ServerPlayer player, BlockPos primary, BlockPos partner, boolean single) {
             super(player);
+            this.single = single;
             cells.add(primary);
             if (partner != null) cells.add(partner);
             int cap = MonsterDiggable.capTicks(player), longest = 1;
@@ -503,7 +521,9 @@ public final class MonsterMining {
 
         @Override String label() { return "挖掘"; }
         @Override String hint() {
-            return "按住左键挖开，约 " + dev.rushorrot.notice.Notices.key(MonsterDiggable.seconds(duration)) + " 秒 · 松开或移开准星会中断";
+            boolean teach = cells.size() == 2 && !dev.rushorrot.notice.Notices.taughtInRound(owner, round(owner), SINGLE_DIG_TAUGHT);
+            return "按住左键挖开，约 " + dev.rushorrot.notice.Notices.key(MonsterDiggable.seconds(duration)) + " 秒 · "
+                    + (teach ? "潜行时只挖一格" : "松开或移开准星会中断");
         }
         @Override void start() { }
 
@@ -519,6 +539,7 @@ public final class MonsterMining {
             elapsed++;
             if (elapsed >= duration) {
                 for (var cell : cells) level.destroyBlock(cell, false, owner);
+                if (single) dev.rushorrot.notice.Notices.firstInRound(owner, round(owner), SINGLE_DIG_TAUGHT);
                 return;
             }
             int progress = elapsed * 10 / duration;
