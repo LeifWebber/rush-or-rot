@@ -25,7 +25,7 @@ public final class TraderShelfText {
     /** Why a fully bought longer blessing is struck out. */
     public static final String BLESSING_FULL = "庇护之力已到达最长时间";
     /** Why every supply is struck out for a buyer without a revival totem. */
-    public static final String NO_TOTEM = "拿到复生图腾后才能买";
+    public static final String NO_TOTEM = "拿到命运图腾后才能买";
     private static final String COMPASS_UNLOCK = "到过下界要塞或要塞后解锁";
     // Deliberately never lists which of the ways counts (docs/plan/复生补给解锁与商人对话.md 11).
     private static final String NETHER_UNLOCK = "更充分的探索下界后解锁";

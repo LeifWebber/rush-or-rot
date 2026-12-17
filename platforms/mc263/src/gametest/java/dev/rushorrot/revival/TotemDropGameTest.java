@@ -224,7 +224,7 @@ public final class TotemDropGameTest {
             test.assertTrue(item.position().distanceTo(victim.player.position()) < 2, "It lies where the victim fell");
             var stack = item.getItem();
             test.assertTrue(RevivalTotems.is(stack) && stack.is(Items.TOTEM_OF_UNDYING) && stack.getCount() == 1, "One revival totem");
-            test.assertValueEqual(stack.getHoverName().getString(), "复生图腾", "The held item's gold name");
+            test.assertValueEqual(stack.getHoverName().getString(), "命运图腾", "The held item's gold name");
             test.assertFalse(stack.has(DataComponents.DEATH_PROTECTION), "Never a native death guard");
             test.assertTrue(Boolean.TRUE.equals(stack.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)), "The held item's glint");
             test.assertValueEqual(stack.get(DataComponents.LORE).lines().stream().map(Component::getString).toList(), RevivalTotems.DROP_USAGE,
@@ -233,7 +233,7 @@ public final class TotemDropGameTest {
                     "Known by its token, never mistaken for a projected copy");
             test.assertTrue(stack.get(DataComponents.DAMAGE_RESISTANT).isResistantTo(f.level.damageSources().lava()), "Fireproof");
             test.assertTrue(item.isInvulnerable() && item.hasPickUpDelay() && item.hasGlowingTag() && item.isCustomNameVisible()
-                    && "复生图腾".equals(item.getCustomName().getString()), "Invulnerable, never natively picked up, glowing, named");
+                    && "命运图腾".equals(item.getCustomName().getString()), "Invulnerable, never natively picked up, glowing, named");
             test.assertValueEqual(item.getAge(), UNLIMITED_LIFETIME, "It never despawns on its own");
             test.assertTrue(human.team(p -> p.getPlayerAction() == ClientboundSetPlayerTeamPacket.Action.ADD
                     && p.getPlayers().contains(item.getStringUUID())), "Its UUID joins the gold team for everyone");
@@ -265,7 +265,7 @@ public final class TotemDropGameTest {
                 s.register(refs.otherToken, second.id(), 1, killer.id(), lying(refs.other));
             });
             test.assertTrue(!refs.first.isRemoved() && !refs.other.isRemoved(), "Registered drops stay");
-            String both = victim.name() + " 等 2 人被人类击杀，掉落了复生图腾";
+            String both = victim.name() + " 等 2 人被人类击杀，掉落了命运图腾";
             for (var c : List.of(human, camp, deployed)) test.assertValueEqual(c.bars, List.of(both), "Told once: " + c.name());
             for (var c : List.of(killer, victim, second, withdrawn, outsider))
                 test.assertValueEqual(c.bars.size(), 0, "Killer, victims, those out of the round and outsiders are not told: " + c.name());
@@ -298,13 +298,13 @@ public final class TotemDropGameTest {
             for (int i = 0; i < inventory.getNonEquipmentItems().size(); i++) inventory.setItem(i, ItemStack.EMPTY);
             s.put(human.id(), human.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0, true);
 
-            // A human takes it: one more charge, the totem in the inventory, the entity gone, the first-pickup line.
+            // A human takes it: one more charge, the totem in the inventory, the entity gone. What it gives is told on
+            // the commit (TotemHerald, TotemHeraldGameTest), not here.
             refs.first.playerTouch(human.player);
             test.assertValueEqual(s.requests, 2, "The human asks to take it");
             test.assertTrue(refs.first.isRemoved() && f.drops(refs.firstToken).isEmpty(), "The entity goes once committed");
             test.assertValueEqual(s.players.get(human.id()).revivalCharges(), 1, "One more charge");
             test.assertValueEqual(total(human.player), 1, "The inventory holds it");
-            test.assertValueEqual(human.bars.getLast(), Notices.format(TotemDrops.PICKUP_TIP).getString(), "The first pickup explains it");
             int told = human.bars.size();
             refs.first.playerTouch(human.player);
             test.assertValueEqual(s.requests, 2, "A taken token is never asked for again");
@@ -416,7 +416,7 @@ public final class TotemDropGameTest {
                 s.put(second.id(), second.name(), ParticipantRole.MONSTER_LOBBY, 2, 0, 0, true);
                 s.register(single, second.id(), 2, killer.id(), singlePlace);
             });
-            test.assertValueEqual(late.bars, List.of(second.name() + " 被人类击杀，掉落了复生图腾"), "A single victim is named alone");
+            test.assertValueEqual(late.bars, List.of(second.name() + " 被人类击杀，掉落了命运图腾"), "A single victim is named alone");
             test.assertValueEqual(entering.bars, late.bars, "A player still entering is told too");
             test.assertTrue(human.bars.size() == humanBars && camp.bars.size() == campBars, "Everyone else was already told this round");
 

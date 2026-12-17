@@ -1,5 +1,6 @@
 package dev.rushorrot.revival;
 
+import dev.rushorrot.core.round.WaypointText;
 import dev.rushorrot.notice.ItemText;
 import dev.rushorrot.notice.Notices;
 import dev.rushorrot.world.RoundWorldBundle;
@@ -29,9 +30,6 @@ import net.minecraft.world.level.Level;
  * Only the custom data tells the kinds apart; the target travels with the item, so a compass outlives restarts.
  */
 public final class WaypointCompass {
-    /** A height gap beyond this many blocks is spelled out, since the needle and the distance are horizontal. */
-    static final int HEIGHT_GAP = 8;
-
     /** What a compass points back to; each kind has its own custom data key, name and description. */
     public enum Kind {
         /** 遗落之地 (docs/plan/遗落之地.md): where the owner's previous human life fell. */
@@ -161,13 +159,9 @@ public final class WaypointCompass {
         var spot = at.get();
         String where = place(player.level().getServer(), spot);
         if (!spot.dimension().equals(player.level().dimension())) return Optional.of(where + " · 不在当前维度");
-        double dx = spot.pos().getX() + .5 - player.getX(), dz = spot.pos().getZ() + .5 - player.getZ();
-        String hint = where + " · 距离 " + Notices.key(Math.round(Math.sqrt(dx * dx + dz * dz))) + " 格";
-        // The distance is horizontal like the needle, which cannot tell a deep cave or a cliff top from the spot;
-        // a height gap beyond HEIGHT_GAP says which way to go.
-        int dy = spot.pos().getY() - player.getBlockY();
-        if (Math.abs(dy) > HEIGHT_GAP) hint += " · " + (dy < 0 ? "下方 " : "上方 ") + Notices.key(Math.abs(dy)) + " 格";
-        return Optional.of(hint);
+        // The distance is horizontal like the needle; WaypointText spells out a wide height gap.
+        return Optional.of(where + WaypointText.bearing(spot.pos().getX() + .5 - player.getX(), spot.pos().getZ() + .5 - player.getZ(),
+                spot.pos().getY() - player.getBlockY()));
     }
 
     /**
@@ -212,6 +206,6 @@ public final class WaypointCompass {
         String name = Level.NETHER.equals(dimension) ? "下界" : Level.END.equals(dimension) ? "末地"
                 : Level.OVERWORLD.equals(dimension) ? "主世界" : "未知维度";
         var p = at.pos();
-        return name + " " + Notices.key(p.getX() + " " + p.getY() + " " + p.getZ());
+        return WaypointText.place(name, p.getX(), p.getY(), p.getZ());
     }
 }

@@ -53,7 +53,7 @@ public final class AdminCommands {
     private static final int BATCH_RETRIES = 200;
 
     public enum Item {
-        TOTEM("totem", "复生图腾", " 个复生图腾"), COINS("coins", "怪物币", " 枚怪物币"), EMERALDS("emeralds", "绿宝石", " 颗绿宝石");
+        TOTEM("totem", "命运图腾", " 个命运图腾"), COINS("coins", "怪物币", " 枚怪物币"), EMERALDS("emeralds", "绿宝石", " 颗绿宝石");
 
         /** The command's literal, the noun and the counted phrase its replies use. */
         final String literal, noun, counted;
@@ -372,7 +372,7 @@ public final class AdminCommands {
                 ? p -> (p.role().isMonster() || p.role().isActiveHuman()) && p.lifeSequence() > 0 && p.joinedAtChallengeNanos() >= 0
                 : p -> p.role().isMonster();
         var targets = resolve(source, round, input, eligible,
-                totem ? "只能调整本轮已参赛的人类或怪物的复生图腾。" : "只有怪物持有" + item.noun + "。", after);
+                totem ? "只能调整本轮已参赛的人类或怪物的命运图腾。" : "只有怪物持有" + item.noun + "。", after);
         if (targets == null) return 0;
         String noun = item.noun;
         ToIntFunction<Participant> held = switch (item) {
@@ -405,7 +405,7 @@ public final class AdminCommands {
             var left = session.snapshot().map(r -> r.participants().get(p.id())).orElse(p);
             // A grant of coins or totems is announced by the camp itself; nothing else announces emeralds given.
             if (n > 0) tell(source.getServer(), p, switch (item) {
-                case TOTEM -> "管理员收回了 " + Notices.key(n) + " 个复生图腾 · 还剩 " + Notices.key(left.revivalCharges()) + " 个";
+                case TOTEM -> "管理员收回了 " + Notices.key(n) + " 个命运图腾 · 还剩 " + Notices.key(left.revivalCharges()) + " 个";
                 case COINS -> Notices.key("-" + n) + " " + Notices.COINS + "（管理员收回） · 共 " + Notices.key(left.wallet().coins());
                 case EMERALDS -> Notices.key("-" + n) + " " + Notices.EMERALDS + "（管理员收回） · 共 " + Notices.key(left.wallet().emeralds());
             });

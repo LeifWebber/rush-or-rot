@@ -99,6 +99,34 @@ class CreeperUnlockTest {
         assertTrue(hunter(engine).wallet().creeperTicket().unlocked());
     }
 
+    @Test void aTotemLiftsAOneStarHumanToTheCreepersGateAndSpendingItClosesItForNewHuntsOnly() {
+        // docs/plan/命运图腾与下界要塞.md 2: one totem takes a one-star human to three, the creeper's least.
+        var engine = engine(RULES, camp(50), true);
+        var holding = engine.committed().participants().get(oneStar).addRevivalCharges(1);
+        var players = new java.util.LinkedHashMap<>(engine.committed().participants());
+        players.put(oneStar, holding);
+        engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING,
+                PauseReason.SERVER_STOPPED, 0, 0, players, true, false, null), () -> 0);
+        for (UUID id : List.of(oneStar, twoStars, threeStars, hunter)) online(engine, id, true);
+        assertEquals(3, standing(engine, oneStar).stars());
+        select(engine, MonsterRole.CREEPER);
+        hunt(engine, oneStar);
+        assertEquals(ParticipantRole.MONSTER_DEPLOYED, hunter(engine).role());
+
+        // The totem saves its holder: one star again. The creeper already out keeps hunting it.
+        accept(engine, engine.proposeTotemSave(UUID.randomUUID(), round, oneStar, 1, Optional.empty(), Optional.empty()));
+        assertEquals(1, standing(engine, oneStar).stars());
+        assertEquals(ParticipantRole.MONSTER_DEPLOYED, hunter(engine).role());
+        assertEquals(Optional.of(oneStar), hunter(engine).quarry());
+
+        // A new outing is checked against the stars of now.
+        accept(engine, engine.proposeMonsterReturn(UUID.randomUUID(), round, hunter, 1, 1, "creeper-body"));
+        var back = engine;
+        assertEquals(Refusal.CREEPER_LOW_STARS, huntRefusal(back, oneStar));
+        hunt(back, threeStars);
+        assertEquals(Optional.of(threeStars), hunter(back).quarry());
+    }
+
     @Test void detonationInADeathBatchSpendsTheTicket() {
         var engine = deployed();
         var death = new RoundDeath(hunter, 1, 1, Optional.empty(), Optional.empty(), false);

@@ -19,9 +19,9 @@ public final class DuskPact {
 
     private DuskPact() {}
 
-    public static final String RELEASED_SUBTITLE = "夜幕降临 · 击杀人类可夺得复生图腾";
+    public static final String RELEASED_SUBTITLE = "夜幕降临，击杀人类，夺取命运图腾！";
 
-    /** The warning names the revival totem a human kill drops after dusk. */
+    /** The warning only says the protection ends; the rules of what follows are taught in chat ({@link DuskPactLessons}). */
     public static Display display(long ticks, float partialTick, float clockRate, double ticksPerSecond, boolean paused) {
         double remaining = Math.max(0, DUSK_TICKS - ticks - partialTick);
         boolean advancing = !paused && clockRate > 0 && ticksPerSecond > 0;
@@ -31,7 +31,7 @@ public final class DuskPact {
         String time = advancing ? "%02d:%02d".formatted(seconds / 60, seconds % 60) : "昼夜暂停";
         String text = switch (color) {
             case GREEN -> "黄昏契约 · 日落前暂息纷争 · " + time;
-            case YELLOW -> "夜幕将至，击杀人类可夺得复生图腾 · " + time;
+            case YELLOW -> "夜幕将至，契约保护即将解除 · " + time;
             case RED -> seconds <= FINAL_SECONDS ? "准备作战 · " + seconds : "准备作战";
         };
         String blocked = advancing ? BLOCKED + " · " + time : BLOCKED;

@@ -184,6 +184,27 @@ class HuntLockTest {
         assertEquals(Refusal.HUNT_FULL, full.refusal());
     }
 
+    @Test void aTotemRaisesTheCapAndSpendingItLowersItForNewHuntsOnly() {
+        // docs/plan/命运图腾与下界要塞.md 2: no score but a totem is three stars, which two monsters may hunt at once.
+        var engine = deployed(HumanThreat.NONE, HumanThreat.NONE, 1);
+        accept(engine, engine.proposeOnline(UUID.randomUUID(), second, "Second", true));
+        accept(engine, engine.proposeTotemSave(UUID.randomUUID(), round, quarry, 1, Optional.empty(), Optional.empty()));
+        // Back to one star: the monster already out keeps hunting, a second one is refused.
+        assertEquals(1, RoundEngine.huntersOn(engine.committed(), quarry));
+        assertEquals(ParticipantRole.MONSTER_DEPLOYED, engine.committed().participants().get(monster).role());
+        var full = assertThrows(Refusal.Exception.class, () -> engine.proposePersonalHunt(UUID.randomUUID(),
+                new PersonalHuntRequest(round, second, 1, 0, MonsterRole.ZOMBIE, quarry, 1), 0));
+        assertEquals(Refusal.HUNT_FULL, full.refusal());
+
+        var held = deployed(HumanThreat.NONE, HumanThreat.NONE, 1);
+        accept(held, held.proposeOnline(UUID.randomUUID(), second, "Second", true));
+        accept(held, held.proposePersonalHunt(UUID.randomUUID(),
+                new PersonalHuntRequest(round, second, 1, 0, MonsterRole.ZOMBIE, quarry, 1), 0));
+        assertEquals(2, RoundEngine.huntersOn(held.committed(), quarry), "Held, the totem's three stars take two");
+        accept(held, held.proposeTotemSave(UUID.randomUUID(), round, quarry, 1, Optional.empty(), Optional.empty()));
+        assertEquals(2, RoundEngine.huntersOn(held.committed(), quarry), "Both monsters out keep hunting when it falls to one star");
+    }
+
     @Test void aHumansHeadPaysNoCoinsOnlyItsTotem() {
         for (var threat : List.of(HumanThreat.NONE, NETHER)) {
             var engine = deployed(threat, HumanThreat.NONE);
@@ -234,12 +255,18 @@ class HuntLockTest {
 
     /** A monster out on its third sortie, hunting {@link #quarry}; a second monster waits in the camp. */
     private RoundEngine deployed(HumanThreat quarryThreat, HumanThreat killerThreat) {
+        return deployed(quarryThreat, killerThreat, 0);
+    }
+
+    /** As {@link #deployed(HumanThreat, HumanThreat)}, the quarry holding {@code quarryTotems} fate totems. */
+    private RoundEngine deployed(HumanThreat quarryThreat, HumanThreat killerThreat, int quarryTotems) {
         var players = new LinkedHashMap<UUID, Participant>();
         var waiting = Participant.of(second, "Second", d -> {
             d.role = ParticipantRole.MONSTER_LOBBY; d.online = true; d.humanNanos = 70; d.joinedAtChallengeNanos = 20;
             d.lifeSequence = 1;
         });
-        for (var p : List.of(human(quarry, quarryThreat), human(killer, killerThreat), human(other, HumanThreat.NONE), camp(), waiting))
+        var hunted = quarryTotems == 0 ? human(quarry, quarryThreat) : human(quarry, quarryThreat).addRevivalCharges(quarryTotems);
+        for (var p : List.of(hunted, human(killer, killerThreat), human(other, HumanThreat.NONE), camp(), waiting))
             players.put(p.id(), p);
         var engine = RoundEngine.restore(new RoundSnapshot(round, 1, 2, 0, RULES, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null), () -> now[0]);

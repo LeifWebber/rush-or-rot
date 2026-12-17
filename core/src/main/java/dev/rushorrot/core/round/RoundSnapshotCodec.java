@@ -34,7 +34,7 @@ import java.util.UUID;
 public final class RoundSnapshotCodec {
     private static final int MAGIC = 0x48525331;
     /** The one statement of the current version: keep it a literal here, scripts/server-restart.py reads this line. */
-    static final int SCHEMA = 41;
+    static final int SCHEMA = 42;
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final int MAX_PARTICIPANTS = 10_000;
     /**
@@ -76,6 +76,7 @@ public final class RoundSnapshotCodec {
             // The order participants entered play, which the locator bar's colours follow.
             out.writeInt(snapshot.joinOrder().size());
             for (var id : snapshot.joinOrder()) writeUuid(out, id);
+            writeNetherFortresses(out, snapshot.commons().netherFortresses());
             writeEndPortals(out, snapshot.commons().endPortals());
             out.flush();
             if (bytes.size() > limit) throw new IllegalArgumentException("Snapshot exceeds size limit");
@@ -128,6 +129,7 @@ public final class RoundSnapshotCodec {
             if (entered < 0 || entered > players.size()) throw new IOException("Invalid join order count");
             var joinOrder = new ArrayList<UUID>();
             for (int i = 0; i < entered; i++) joinOrder.add(readUuid(in));
+            var netherFortresses = readNetherFortresses(in, players);
             var endPortals = readEndPortals(in, players);
             // The heads come last: the size limit bounds what precedes them, never the heads with it.
             if (bytes.length - in.available() > MAX_BYTES) throw new IOException("Snapshot exceeds size limit");
@@ -136,7 +138,8 @@ public final class RoundSnapshotCodec {
             if (in.available() != 0) throw new IOException("Trailing snapshot data");
             if (remaining < 0) throw new IOException("Invalid remaining phase time");
             return new RoundSnapshot(id, sequence, seed, version, rules, phase, pause, challenge, remaining,
-                    players, clean, uncertain, result, new RoundCommons(looseTotems, witchTotemStock, endPortals), adminPaused, joinOrder);
+                    players, clean, uncertain, result, new RoundCommons(looseTotems, witchTotemStock, endPortals, netherFortresses), adminPaused,
+                    joinOrder);
         } catch (UnsupportedSnapshotSchemaException otherVersion) {
             throw otherVersion;
         } catch (IOException | IllegalArgumentException invalid) {
@@ -399,6 +402,44 @@ public final class RoundSnapshotCodec {
             if (totems.put(token, totem) != null) throw new IOException("Duplicate loose totem token");
         }
         return totems;
+    }
+
+    /**
+     * The discovered nether fortresses in discovery order (start chunk, anchor, discoverer, discovery time, revealed),
+     * then the broken spawners, sorted.
+     */
+    private static void writeNetherFortresses(DataOutputStream out, NetherFortresses state) throws IOException {
+        out.writeInt(state.fortresses().size());
+        for (var entry : state.fortresses().entrySet()) {
+            var start = entry.getKey(); var fortress = entry.getValue();
+            out.writeInt(start.chunkX()); out.writeInt(start.chunkZ());
+            writePlace(out, fortress.anchor());
+            writeUuid(out, fortress.discoverer());
+            out.writeLong(fortress.discoveredNanos());
+            out.writeBoolean(fortress.revealed());
+        }
+        out.writeInt(state.brokenSpawners().size());
+        for (var place : state.brokenSpawners()) writePlace(out, place);
+    }
+
+    /** Discoverers must be participants and each fortress and spawner appear once; constructors check the rest. */
+    private static NetherFortresses readNetherFortresses(DataInputStream in, Map<UUID, Participant> players) throws IOException {
+        int count = in.readInt();
+        if (count < 0 || count > NetherFortresses.MAX_FORTRESSES) throw new IOException("Invalid nether fortress count");
+        var fortresses = new LinkedHashMap<NetherFortresses.Start, NetherFortresses.Fortress>();
+        for (int i = 0; i < count; i++) {
+            var start = new NetherFortresses.Start(in.readInt(), in.readInt());
+            var anchor = readPlace(in);
+            UUID discoverer = readUuid(in);
+            if (!players.containsKey(discoverer)) throw new IOException("Nether fortress discoverer unknown");
+            var fortress = new NetherFortresses.Fortress(anchor, discoverer, in.readLong(), in.readBoolean());
+            if (fortresses.put(start, fortress) != null) throw new IOException("Duplicate nether fortress");
+        }
+        int broken = in.readInt();
+        if (broken < 0 || broken > NetherFortresses.MAX_BROKEN_SPAWNERS) throw new IOException("Invalid broken spawner count");
+        var spawners = new HashSet<StructurePlace>();
+        for (int i = 0; i < broken; i++) if (!spawners.add(readPlace(in))) throw new IOException("Duplicate broken spawner");
+        return new NetherFortresses(fortresses, spawners);
     }
 
     /**

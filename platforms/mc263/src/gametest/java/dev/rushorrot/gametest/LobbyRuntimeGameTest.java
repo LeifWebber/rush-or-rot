@@ -466,7 +466,7 @@ public final class LobbyRuntimeGameTest {
                         if (iteration != 0) return;
                         var held = java.util.stream.IntStream.range(0, 9).mapToObj(hunter.player.getInventory()::getItem)
                                 .filter(RevivalTotems::is).findFirst().orElseThrow();
-                        f.test.assertValueEqual(held.getHoverName().getString(), "复生图腾", "The totem explains itself by name");
+                        f.test.assertValueEqual(held.getHoverName().getString(), "命运图腾", "The totem explains itself by name");
                         f.test.assertFalse(held.has(net.minecraft.core.component.DataComponents.DEATH_PROTECTION), "A revival totem never guards against death");
                         f.test.assertValueEqual(held.getMaxStackSize(), RevivalTotems.MAX_STACK, "Charges stack in one native slot");
                         throwTotem(hunter.player);
@@ -1263,7 +1263,7 @@ public final class LobbyRuntimeGameTest {
             String totemLore = String.join("\n", totem.getResult().getOrDefault(net.minecraft.core.component.DataComponents.LORE,
                     net.minecraft.world.item.component.ItemLore.EMPTY).lines().stream().map(Component::getString).toList());
             test.assertTrue(totem.getResult().is(Items.TOTEM_OF_UNDYING) && totem.isOutOfStock()
-                            && totemLore.contains("怪物币才可以兑换这个哦") && totemLore.contains("女巫手上还没有复生图腾")
+                            && totemLore.contains("怪物币才可以兑换这个哦") && totemLore.contains("女巫手上还没有命运图腾")
                             && totemLore.contains("换到后可以在复生祭坛复生"),
                     "Her totem leads the shelf, struck out with every reason that holds: " + totemLore);
             test.assertTrue(totem.getCostA().is(Items.AMETHYST_SHARD) && totem.getCostA().getCount() == TotemTrade.PRICE,

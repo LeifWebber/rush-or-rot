@@ -112,6 +112,10 @@ public record RulesConfig(
                 && copy.get("bounty.star4Multiplier") <= copy.get("bounty.star5Multiplier"))) {
             throw new IllegalArgumentException("悬赏倍率必须逐级不减");
         }
+        if (!(copy.get("bounty.totemThreat1") <= copy.get("bounty.totemThreat2")
+                && copy.get("bounty.totemThreat2") <= copy.get("bounty.totemThreat3"))) {
+            throw new IllegalArgumentException("持有命运图腾的悬赏加成必须逐档不减");
+        }
         combatValues = Collections.unmodifiableSortedMap(copy);
         requireDuration(startCountdownMillis, "startCountdownMillis");
         requireDuration(successCelebrationMillis, "successCelebrationMillis");
@@ -288,7 +292,12 @@ public record RulesConfig(
             Map.entry("bounty.star2Multiplier", 1.25),
             Map.entry("bounty.star3Multiplier", 1.5),
             Map.entry("bounty.star4Multiplier", 2.0),
-            Map.entry("bounty.star5Multiplier", 2.5));
+            Map.entry("bounty.star5Multiplier", 2.5),
+            // The whole threat a human holding one, two, or three and more fate totems carries on top of what its life
+            // earned (docs/plan/命运图腾与下界要塞.md 2): the first totem alone lifts a one-star human to three.
+            Map.entry("bounty.totemThreat1", 17.0),
+            Map.entry("bounty.totemThreat2", 20.0),
+            Map.entry("bounty.totemThreat3", 23.0));
 
     /** Worth runs from level 10 to 30, one level per damage point; a slain body sprays 10 experience per level and leaves a book from level 15. */
     private static final Map<String, Double> WORTH_DEFAULTS = Map.ofEntries(
@@ -332,6 +341,12 @@ public record RulesConfig(
      */
     private static final Map<String, Double> END_PORTAL_DEFAULTS = dev.rushorrot.core.round.EndPortalReveal.DEFAULTS;
 
+    /**
+     * A nether fortress is revealed to every human three minutes of challenge time after a human first walked into it
+     * (下界要塞的发现与公布). See {@link dev.rushorrot.core.round.FortressReveal}.
+     */
+    private static final Map<String, Double> FORTRESS_DEFAULTS = dev.rushorrot.core.round.FortressReveal.DEFAULTS;
+
     /** How long the assembly circle counts down once someone is ready (2026-12-01: 30 seconds became 15). */
     private static final long START_COUNTDOWN_MILLIS = 15_000;
 
@@ -340,7 +355,7 @@ public record RulesConfig(
 
     /** Every rule value a round carries, and the only key set a round may carry: the groups above merged. */
     private static final Map<String, Double> DEFAULT_COMBAT_VALUES = merged(BASE_DEFAULTS, COIN_DEFAULTS, EMERALD_DEFAULTS,
-            BOUNTY_DEFAULTS, WORTH_DEFAULTS, SPOILS_DEFAULTS, SORTIE_DEFAULTS, TOTEM_DEFAULTS, END_PORTAL_DEFAULTS);
+            BOUNTY_DEFAULTS, WORTH_DEFAULTS, SPOILS_DEFAULTS, SORTIE_DEFAULTS, TOTEM_DEFAULTS, END_PORTAL_DEFAULTS, FORTRESS_DEFAULTS);
 
     @SafeVarargs
     private static Map<String, Double> merged(Map<String, Double>... groups) {
@@ -431,6 +446,13 @@ public record RulesConfig(
     private static void validateCombatValue(String key, double value) {
         // An immediate re-hunt after a deliberate return is the default, not a misconfiguration.
         if (value == 0 && key.equals("monster.returnCooldownMillis")) return;
+        // A totem bonus may be nothing, but is whole threat (docs/plan/命运图腾与下界要塞.md 2).
+        if (key.startsWith("bounty.totemThreat")) {
+            if (value != Math.rint(value) || value > 1_000_000) {
+                throw new IllegalArgumentException("命运图腾的悬赏加成必须是不超过 1000000 的非负整数: " + key);
+            }
+            return;
+        }
         // A blind box chance of zero turns that draw off (docs/plan/女巫药水与药水盲盒.md §3.3).
         boolean chance = key.startsWith("coin.potionBox.") && key.endsWith("Permille");
         // Round-long upgrades may count nothing toward worth.
@@ -486,6 +508,10 @@ public record RulesConfig(
         // Positive also by the "Distance" suffix above; stated here so the radius' own rule matches its message.
         if (key.equals(dev.rushorrot.core.round.TotemExpiry.RADIUS_KEY) && (value <= 0 || value != Math.rint(value) || value > 30_000_000)) {
             throw new IllegalArgumentException("图腾判定半径必须是不超过 30000000 的正整数格数: " + key);
+        }
+        if (key.equals(dev.rushorrot.core.round.FortressReveal.KEY)
+                && (value <= 0 || value != Math.rint(value) || value > dev.rushorrot.core.round.FortressReveal.MAX_SECONDS)) {
+            throw new IllegalArgumentException("下界要塞公布延迟必须是不超过 " + dev.rushorrot.core.round.FortressReveal.MAX_SECONDS + " 的正整数秒数: " + key);
         }
     }
 

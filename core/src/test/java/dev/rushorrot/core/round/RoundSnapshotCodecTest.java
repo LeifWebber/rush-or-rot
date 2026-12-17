@@ -175,16 +175,19 @@ class RoundSnapshotCodecTest {
     /** The End portal section of a round that knows none: no occupancy flag set, then empty counts of occupants, of those awaited back and of portals. */
     static final int END_PORTALS = 1 + 4 + 4 + 4;
 
+    /** The nether fortress section of a round that knows none: empty counts of fortresses and of broken spawners. */
+    static final int NETHER_FORTRESSES = 4 + 4;
+
     /** The heads of a round where nobody owns one: an empty skin count, then each participant's flag that it owns none. */
     static int headsTail(RoundSnapshot snapshot) { return 4 + snapshot.participants().size(); }
 
     /**
      * What follows the last participant's record in a round with no result, no loose totem, no End portal and no head:
-     * the result flag, the administrator's pause, the witch's stock, the loose totem count, the join order, the End
-     * portals and the heads.
+     * the result flag, the administrator's pause, the witch's stock, the loose totem count, the join order, the nether
+     * fortresses, the End portals and the heads.
      */
     static int roundTail(RoundSnapshot snapshot) {
-        return 1 + 1 + 4 + 4 + (4 + 16 * snapshot.joinOrder().size()) + END_PORTALS + headsTail(snapshot);
+        return 1 + 1 + 4 + 4 + (4 + 16 * snapshot.joinOrder().size()) + NETHER_FORTRESSES + END_PORTALS + headsTail(snapshot);
     }
 
     /**
@@ -710,8 +713,8 @@ class RoundSnapshotCodecTest {
         var token = UUID.fromString("00000000-0000-0000-0000-0000000000aa");
         var snapshot = withTotems(Map.of(token, byKiller(1, 5)));
         byte[] one = RoundSnapshotCodec.encode(snapshot);
-        // The registry is followed by the join order, the End portals and the heads.
-        int countAt = one.length - headsTail(snapshot) - END_PORTALS - (4 + 16 * snapshot.joinOrder().size()) - HUMAN_ENTRY - 4;
+        // The registry is followed by the join order, the nether fortresses, the End portals and the heads.
+        int countAt = one.length - headsTail(snapshot) - END_PORTALS - NETHER_FORTRESSES - (4 + 16 * snapshot.joinOrder().size()) - HUMAN_ENTRY - 4;
         assertEquals(1, ByteBuffer.wrap(one).getInt(countAt));
         for (int count : new int[]{-1, LooseTotem.MAX_REGISTERED + 1, 2}) {
             byte[] corrupt = one.clone();

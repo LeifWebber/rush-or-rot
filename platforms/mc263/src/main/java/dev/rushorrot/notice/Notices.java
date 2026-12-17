@@ -1,9 +1,11 @@
 package dev.rushorrot.notice;
 
 import dev.rushorrot.core.lobby.LobbyHints;
+import dev.rushorrot.core.round.TotemText;
 import dev.rushorrot.lobby.LobbyInteractions;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
@@ -19,7 +21,8 @@ import net.minecraft.sounds.SoundSource;
 
 /**
  * The single outlet for player-facing messages, one method per channel of docs/plan/玩家消息分级.md:
- * {@link #hint} (T1 action bar), {@link #title} (T2), {@link #personal} (T4 chat) and {@link #broadcast} (T5 chat).
+ * {@link #hint} (T1 action bar), {@link #title} (T2), {@link #personal} (T4 chat) and {@link #broadcast} (T5 chat), with
+ * {@link #herald} the T5 line of a fate totem changing hands.
  * T0 is a sound or a visible change and never goes through here; T3 status bars go through {@link StatusBars}.
  *
  * <p>Text is written in a small markup so the core rule layer can produce hints without Minecraft types:
@@ -30,6 +33,8 @@ import net.minecraft.sounds.SoundSource;
  * is a warning ({@link #warn}): all of it bold gold but its {@code ·} separators, other markers dropped. The other colour the rules allow needs
  * no markup: every {@link #TOTEM} in player-facing text wears the totem item's gold wherever it is said, applied here at
  * the outlets ({@link #format}, {@link #bar}, {@link #title}, and {@link #styled} for text that never passes them).
+ * Wherever it is drawn with a mouse (chat, books, dialogs) the gold name also shows what the totem does on mouse-over
+ * ({@link TotemText#TIPS}); the action bar, titles, boss bars and item descriptions ignore the event.
  * Wrap dynamic values with {@link #key} or {@link #name} so they cannot inject markup.
  */
 public final class Notices {
@@ -45,6 +50,8 @@ public final class Notices {
     private static final Style END = Style.EMPTY.withColor(TextColor.fromRgb(dev.rushorrot.locator.MarkerColors.END_PURPLE))
             .withItalic(false);
     private static final Style WARN = Style.EMPTY.withColor(ChatFormatting.GOLD).withBold(true).withItalic(false);
+    /** A fate totem changing hands, told in chat ({@link #herald}); it looks like a warning, which is the action bar's. */
+    private static final Style HERALD = WARN;
     /** Opens a whole-line warning; see {@link #warn}. */
     public static final String WARNING = "!!";
     /** The coin currency's name in the colour of its item. */
@@ -53,7 +60,7 @@ public final class Notices {
      * The revival totem's name. Each outlet draws it in the gold of the totem item's own name, keeping the rest of the
      * text's style, so new wording follows the convention without marking it (docs/plan/玩家消息分级.md, 颜色).
      */
-    public static final String TOTEM = "复生图腾";
+    public static final String TOTEM = TotemText.NAME;
     /**
      * "末地传送门" in the End's purple, the colour of the revealed End portals' bowtie. Marked explicitly, unlike
      * {@link #TOTEM}: only the two action-bar lines about that bowtie use it (docs/plan/玩家消息分级.md, 颜色), so the
@@ -155,11 +162,33 @@ public final class Notices {
         int from = 0;
         for (int at; (at = text.indexOf(TOTEM, from)) >= 0; from = at + TOTEM.length()) {
             if (at > from) parts.add(Component.literal(text.substring(from, at)).setStyle(style));
-            parts.add(Component.literal(TOTEM).setStyle(style.withColor(ChatFormatting.GOLD)));
+            parts.add(Component.literal(TOTEM).setStyle(style.withColor(ChatFormatting.GOLD)
+                    .withHoverEvent(new HoverEvent.ShowText(totemHover()))));
         }
         if (from < text.length() || parts.isEmpty()) parts.add(Component.literal(text.substring(from)).setStyle(style));
         return parts;
     }
+
+    /**
+     * The totem's mouse-over text, built once from {@link TotemText#TIPS}. Its lines never contain the term, so
+     * building it does not come back here for another hover; a holder class keeps it clear of this class's own
+     * initialization order.
+     */
+    private static final class TotemHover {
+        static final Component TEXT = build();
+
+        private static Component build() {
+            MutableComponent out = Component.empty();
+            for (int i = 0; i < TotemText.TIPS.size(); i++) {
+                if (i > 0) out.append(Component.literal("\n"));
+                out.append(format(TotemText.TIPS.get(i)));
+            }
+            return out;
+        }
+    }
+
+    /** What the gold {@link #TOTEM} shows on mouse-over, for text built as components that bypass these outlets. */
+    public static Component totemHover() { return TotemHover.TEXT; }
 
     public static Component format(String markup) {
         if (markup.startsWith(WARNING)) return warning(markup.substring(WARNING.length()));
@@ -229,6 +258,15 @@ public final class Notices {
      * server opened (a chest menu, the witch's trades) covers the bar, so the line waits there without ageing and
      * shows its full seconds once the player is back in the world; nothing is moved to chat.
      */
+    /**
+     * Whether a {@link #hint}, {@link #hintNext} or {@link #hintLast} line is on {@code hints} now: a one-shot line of
+     * another source and the same tier waits for them to fade rather than share their three seconds unseen.
+     */
+    public static boolean speaking(LobbyHints hints, long nowMillis) {
+        return hints.offered("notice", nowMillis).isPresent() || hints.offered("notice~next", nowMillis).isPresent()
+                || hints.offered("notice~~", nowMillis).isPresent();
+    }
+
     public static void hint(ServerPlayer player, String markup) {
         if (!online(player)) return;
         var router = LobbyInteractions.get(player.level().getServer()).orElse(null);
@@ -312,6 +350,19 @@ public final class Notices {
     public static void broadcast(MinecraftServer server, String markup) {
         server.getPlayerList().broadcastSystemMessage(format(markup), false);
     }
+
+    /**
+     * T5 for a fate totem changing hands (docs/plan/命运图腾与下界要塞.md 4「夺得与拾取」), told once to everybody: the
+     * whole line bold gold, its {@link #TOTEM} still showing what the totem does on mouse-over. Chat only and nothing
+     * else wears it there; the bold gold of the action bar stays the warning's ({@link #warn}). {@code text} is plain,
+     * never markup: names in it need no {@link #name}.
+     */
+    public static void herald(MinecraftServer server, String text) {
+        server.getPlayerList().broadcastSystemMessage(heraldLine(text), false);
+    }
+
+    /** The line {@link #herald} sends. */
+    public static Component heraldLine(String text) { return styled(text, HERALD); }
 
     /** Diagnostic detail for online real 2-level operators; players only ever get the generic wording. */
     public static void operators(MinecraftServer server, String text) {

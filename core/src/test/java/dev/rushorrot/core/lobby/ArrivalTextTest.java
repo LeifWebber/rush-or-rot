@@ -14,21 +14,21 @@ class ArrivalTextTest {
     private static final String ALTAR = "站上祭坛 **4** 秒，重返人间";
 
     @Test void aHuntNamesItsVictim() {
-        assertEquals(new Title("猎杀成功", "通过击杀 **Alice** 获得了复生图腾", true), ArrivalText.hunt(List.of("**Alice**"), 1, false));
-        assertEquals(new Title("大仇得报", "通过击杀 **Alice** 获得了复生图腾", true), ArrivalText.hunt(List.of("**Alice**"), 1, true));
+        assertEquals(new Title("猎杀成功", "通过击杀 **Alice** 获得了命运图腾", true), ArrivalText.hunt(List.of("**Alice**"), 1, false));
+        assertEquals(new Title("大仇得报", "通过击杀 **Alice** 获得了命运图腾", true), ArrivalText.hunt(List.of("**Alice**"), 1, true));
     }
 
     @Test void severalVictimsAreCounted() {
         var two = List.of("**Alice**", "**Bob**");
-        assertEquals(new Title("猎杀成功", "通过击杀 **Alice** 等 **2** 人获得了 **2** 个复生图腾", true), ArrivalText.hunt(two, 2, false));
-        assertEquals(new Title("大仇得报", "通过击杀 **Alice** 等 **2** 人获得了 **2** 个复生图腾", true), ArrivalText.hunt(two, 2, true));
-        assertEquals("通过击杀 **Alice** 等 **2** 人获得了 **2** 个复生图腾", ArrivalText.hunt(List.of("**Alice**"), 2, false).subtitle(),
+        assertEquals(new Title("猎杀成功", "通过击杀 **Alice** 等 **2** 人获得了 **2** 个命运图腾", true), ArrivalText.hunt(two, 2, false));
+        assertEquals(new Title("大仇得报", "通过击杀 **Alice** 等 **2** 人获得了 **2** 个命运图腾", true), ArrivalText.hunt(two, 2, true));
+        assertEquals("通过击杀 **Alice** 等 **2** 人获得了 **2** 个命运图腾", ArrivalText.hunt(List.of("**Alice**"), 2, false).subtitle(),
                 "A second victim nobody can name is still counted");
         assertEquals("你获得了复生机会", ArrivalText.hunt(List.of(), 1, false).subtitle(), "No victim can be named");
     }
 
     @Test void seizedTotems() {
-        assertEquals(new Title("夺得图腾", "你夺得了 **Alice** 的复生图腾", true), ArrivalText.forcedOut("**Alice**"));
+        assertEquals(new Title("夺得图腾", "你夺得了 **Alice** 的命运图腾", true), ArrivalText.forcedOut("**Alice**"));
         assertEquals(new Title("夺得图腾", "你获得了复生机会", true), ArrivalText.pickedUp());
     }
 
@@ -76,7 +76,7 @@ class ArrivalTextTest {
         assertEquals("你在出击中倒下，回到了庭院 · 苦力怕需重新解锁", ArrivalText.defeated(List.of(), true));
         assertEquals("你在出击中倒下 · **A**、**B** 暂时会提防你，可以先去追猎别人", ArrivalText.defeated(List.of("**A**", "**B**"), false));
         assertEquals("你在出击中倒下 · **A** 暂时会提防你 · 苦力怕需重新解锁", ArrivalText.defeated(List.of("**A**"), true));
-        assertEquals("获得 **3** 个复生图腾 · 可在营地祭坛复生", ArrivalText.granted(3));
+        assertEquals("获得 **3** 个命运图腾 · 可在营地祭坛复生", ArrivalText.granted(3));
     }
 
     @Test void coinReasonsFollowTheCommit() {

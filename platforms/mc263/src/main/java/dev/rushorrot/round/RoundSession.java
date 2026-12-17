@@ -141,6 +141,7 @@ public final class RoundSession implements AutoCloseable {
     // commit listener (committedEndPortalEntry).
     private final java.util.Map<UUID, EndPortalEntered> endPortalProposals = new java.util.HashMap<>();
     private EndPortalEntered committedEndPortalEntry;
+    private java.util.Map<UUID, dev.rushorrot.core.round.TotemDrop.Release> committedTotemReleases = java.util.Map.of();
     private long lastCheckpointNanos;
     private RoundTransition pendingTransition;
     private CompletableFuture<CommitResult> pendingWrite;
@@ -437,6 +438,9 @@ public final class RoundSession implements AutoCloseable {
 
     /** While the commit listener runs for an End portal entry ({@code RoundEngine.END_PORTAL_ENTRY}): whose, and which portal. */
     public Optional<EndPortalEntered> committedEndPortalEntry() { return Optional.ofNullable(committedEndPortalEntry); }
+
+    /** While the commit listener runs: where each struck life's totem went ({@code RoundTransition.totemReleases}). */
+    public java.util.Map<UUID, dev.rushorrot.core.round.TotemDrop.Release> committedTotemReleases() { return committedTotemReleases; }
 
     public void onCommitted(BiConsumer<RoundSnapshot, RoundSnapshot> listener) {
         committedListener = Objects.requireNonNull(listener);
@@ -981,7 +985,7 @@ public final class RoundSession implements AutoCloseable {
     /** The witch's revival totem trade (issue #110); never a {@link dev.rushorrot.core.round.ShopOffer}. */
     public void requestTotemTrade(UUID roundId, UUID playerId, int lifeSequence, int deploymentSequence, Consumer<Reply> reply) {
         requestAction(() -> engine.proposeTotemTrade(UUID.randomUUID(), roundId, playerId, lifeSequence, deploymentSequence),
-                reply, "已从女巫处换得复生图腾。");
+                reply, "已从女巫处换得命运图腾。");
     }
 
     /** A merchant's once-a-round talk opened ({@link dev.rushorrot.core.round.RoundEngine#proposeMerchantMemo}). */
@@ -1041,7 +1045,7 @@ public final class RoundSession implements AutoCloseable {
             Consumer<Reply> reply) {
         requestAction(() -> engine.proposeLooseTotemPickup(UUID.randomUUID(), roundId, token, playerId, lifeSequence,
                 deploymentSequence),
-                reply, "复生图腾已拾取。");
+                reply, "命运图腾已拾取。");
     }
 
     /**
@@ -1343,6 +1347,48 @@ public final class RoundSession implements AutoCloseable {
             endPortalProposals.put(transition.eventId(), entered);
             return transition;
         });
+    }
+
+    /**
+     * A human life walked into the nether fortress started in {@code start}, whose markers aim at {@code anchor}
+     * (下界要塞的发现与公布). Queued once like {@link #endPortalEntered}; whether it made the reporter the discoverer is
+     * {@code FortressReveal.discover} on the committed transition's {@code before}. True once nothing is left to report:
+     * queued (by this call or an earlier one), or meaningless (another round, no longer this active human life, the
+     * fortress discovered already). False while the round takes no event; the caller reports it again.
+     */
+    public boolean fortressDiscovered(UUID roundId, UUID playerId, int lifeSequence,
+            dev.rushorrot.core.round.NetherFortresses.Start start, dev.rushorrot.core.round.StructurePlace anchor) {
+        var key = "fortress/" + playerId + "/" + lifeSequence + "/" + start.chunkX() + "/" + start.chunkZ();
+        if (queuedOnce.contains(key)) return true;
+        if (engine == null || !engine.committed().roundId().equals(roundId)) return true;
+        var now = projected();
+        if (!dev.rushorrot.core.round.FortressReveal.mayDiscover(now, playerId, lifeSequence)
+                || now.commons().netherFortresses().fortresses().containsKey(start)
+                // A full record takes no more; asking again would only commit nothing each time.
+                || now.commons().netherFortresses().fortresses().size() >= dev.rushorrot.core.round.NetherFortresses.MAX_FORTRESSES) return true;
+        if (stopping || state != State.OPEN || competitionLocked()) return false;
+        return enqueueOnce(key, e -> e.committed().roundId().equals(roundId)
+                ? e.proposeFortressDiscovery(UUID.randomUUID(), roundId, playerId, lifeSequence, start, anchor)
+                : e.proposeCheckpoint(UUID.randomUUID(), false));
+    }
+
+    /**
+     * A spawner was removed at {@code place} in the round's nether, by anyone or anything (下界要塞的有笼判定). Queued once
+     * per place. True once nothing is left to report: queued, recorded already, or meaningless (another round, its world
+     * no longer standing). False while the round takes no event; the caller reports it again.
+     */
+    public boolean spawnerBroken(UUID roundId, dev.rushorrot.core.round.StructurePlace place) {
+        var key = "spawner/" + place.x() + "/" + place.y() + "/" + place.z();
+        if (queuedOnce.contains(key)) return true;
+        if (engine == null || !engine.committed().roundId().equals(roundId)) return true;
+        var now = projected();
+        if (!dev.rushorrot.core.round.FortressReveal.worldStands(now)
+                || dev.rushorrot.core.round.FortressReveal.spawnerBroken(now, place)) return true;
+        // Not competitionLocked(): the world stands before the race runs too, and a report then is not to be retried forever.
+        if (stopping || state != State.OPEN || fullCheckpointSaving || fullCheckpointResumePending || competitionEnding()) return false;
+        return enqueueOnce(key, e -> e.committed().roundId().equals(roundId)
+                ? e.proposeSpawnerBroken(UUID.randomUUID(), roundId, place)
+                : e.proposeCheckpoint(UUID.randomUUID(), false));
     }
 
     private static boolean portalEntrant(RoundSnapshot round, UUID playerId, int lifeSequence) {
@@ -1671,9 +1717,10 @@ public final class RoundSession implements AutoCloseable {
                 if (transition.after().phase() != RoundPhase.COUNTDOWN) { recoveringCountdown = false; restoredReady.clear(); }
                 committedEventType = transition.eventType();
                 committedEndPortalEntry = endPortalProposals.remove(transition.eventId());
+                committedTotemReleases = transition.totemReleases();
                 try { committedListener.accept(transition.before(), transition.after()); }
                 catch (RuntimeException failure) { fail("已持久化状态的玩家应用失败", failure); }
-                finally { committedEventType = ""; committedEndPortalEntry = null; }
+                finally { committedEventType = ""; committedEndPortalEntry = null; committedTotemReleases = java.util.Map.of(); }
             }
         }
         else {

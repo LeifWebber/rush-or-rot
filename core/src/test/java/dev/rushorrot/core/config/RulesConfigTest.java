@@ -147,6 +147,16 @@ class RulesConfigTest {
         }
     }
 
+    @Test void fortressRevealDelayMustBeAPositiveWholeSecondCount() {
+        var rules = RulesConfig.defaults();
+        assertEquals(180, rules.value(dev.rushorrot.core.round.FortressReveal.KEY));
+        assertEquals(180_000_000_000L, dev.rushorrot.core.round.FortressReveal.revealNanos(rules));
+        assertEquals(1, dev.rushorrot.core.round.FortressReveal.revealSeconds(rules.with(dev.rushorrot.core.round.FortressReveal.KEY, 1.0)));
+        for (double invalid : new double[] {0, -5, 1.5, dev.rushorrot.core.round.FortressReveal.MAX_SECONDS + 1}) {
+            assertThrows(IllegalArgumentException.class, () -> rules.with(dev.rushorrot.core.round.FortressReveal.KEY, invalid));
+        }
+    }
+
     @Test void emeraldDefaultsAndTheirChecks() {
         var rules = RulesConfig.defaults();
         assertEquals(java.util.List.of(28, 60, 88, 108, 128), java.util.stream.IntStream.rangeClosed(1, 5)

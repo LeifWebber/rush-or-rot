@@ -272,6 +272,6 @@ public final class MonsterLegacy {
         var owner = server.getPlayerList().getPlayer(source.owner());
         if (owner == null) return;
         Notices.personal(owner, "你" + source.kind().told() + "击败了 " + Notices.name(victim.getScoreboardName())
-                + (totem ? "，复生图腾到手" : ""));
+                + (totem ? "，命运图腾到手" : ""));
     }
 }

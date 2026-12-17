@@ -254,8 +254,8 @@ class MonsterCoinsTest {
                 List.of(new RoundDeath(human, 1, 0, Optional.empty())), null));
         var wallet = engine.committed().participants().get(human).wallet();
         assertEquals(0, wallet.coins(), "Nothing enters the wallet at the death");
-        assertEquals(new MonsterWallet.Dues(1, 0, 28 + 8, 0, 0), wallet.dues(),
-                "Died with a totem and lost its belongings: no coin fund, the emeralds and the holder's extra owed");
+        assertEquals(new MonsterWallet.Dues(3, 0, 88 + 52, 0, 0), wallet.dues(),
+                "Died with a totem, three stars by it, and lost its belongings: no coin fund, the emeralds and the holder's extra owed");
         assertFalse(wallet.roleChosen());
         accept(engine, engine.proposeRevival(UUID.randomUUID(), round, human, 1, 0));
         var revived = engine.committed().participants().get(human);

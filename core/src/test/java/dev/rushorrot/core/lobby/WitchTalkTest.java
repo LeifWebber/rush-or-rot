@@ -55,7 +55,7 @@ class WitchTalkTest {
         assertEquals("女巫的对话", talk.title());
         assertEquals(Optional.of(Memo.WITCH_TOTEM_TALK), talk.memo());
         assertEquals(2, talk.pages().size(), "Nothing spent: two pages");
-        assertEquals(List.of("咦，你身上好像有复生图腾诶？", "看来马上你就要变成人类了 QwQ"), text(talk.pages().getFirst()));
+        assertEquals(List.of("咦，你身上好像有命运图腾诶？", "看来马上你就要变成人类了 QwQ"), text(talk.pages().getFirst()));
         assertEquals(new Button("下一页", MerchantTalk.NEXT), talk.pages().getFirst().button());
         assertEquals(List.of("我这里只卖怪物们要用的东西 =x=", "不过，我刚好还有一些没用的绿宝石，", "如果你有怪物币的话，我可以和你换"),
                 text(talk.pages().get(1)));
@@ -127,7 +127,7 @@ class WitchTalkTest {
                 "什么，你想化身成我？这可不行啊，那就没人在这里卖东西了（悲..."), text(pages.get(1)));
         assertEquals(List.of("下面有 2 件事我觉得你肯定想知道（敲黑板！）：", "---", "首先，我只收怪物币", "（只有这些东西才对金子感兴趣吧...",
                 "而怪物币可以通过对人类造成伤害，或者被人类杀死获得。", "追猎被我悬赏的人，能获得更多怪物币！"), text(pages.get(2)));
-        assertEquals(List.of("其次，就算一直没猎杀成功，也别灰心～", "时不时会有没人要的复生图腾流落到我这里", "我自己也用不上，",
+        assertEquals(List.of("其次，就算一直没猎杀成功，也别灰心～", "时不时会有没人要的命运图腾流落到我这里", "我自己也用不上，",
                 "你在我这里多买点东西，我就送给你，就当交交朋友啦 :)"), text(pages.get(3)));
         assertEquals(List.of("对了，我身边的几个家伙  说，", "你生前可是被悬赏 ★★★★☆ 的高手。",
                 "所以，大家给你凑了 68 个怪物币，就当你的启动资金啦~"), text(pages.get(4)));
@@ -148,7 +148,7 @@ class WitchTalkTest {
         var fourth = pages.get(3);
         assertEquals(Optional.of(Icon.TOTEM), ((Paragraph) fourth.blocks().getFirst()).icon());
         assertTrue(spans(fourth).anyMatch(new Words("在我这里多买点东西", Look.KEY)::equals));
-        assertEquals(List.of(new Item(Icon.TOTEM), new Words("复生图腾", Look.GILDED)), following(fourth, Icon.TOTEM));
+        assertEquals(List.of(new Item(Icon.TOTEM), new Words("命运图腾", Look.GILDED)), following(fourth, Icon.TOTEM));
         // Every coin, emerald and totem named in any of her talks has its item right before it.
         for (var talk : List.of(WitchTalk.guide(4, 68), WitchTalk.fundAgain(1, 8), WitchTalk.totemTalk(0, false),
                 WitchTalk.totemTalk(5, false), WitchTalk.rebate(10, 5))) {
@@ -159,11 +159,11 @@ class WitchTalkTest {
                     var expected = switch (words.text()) {
                         case "怪物币" -> Icon.MONSTER_COIN;
                         case "绿宝石" -> Icon.EMERALD;
-                        case "复生图腾" -> Icon.TOTEM;
+                        case "命运图腾" -> Icon.TOTEM;
                         default -> null;
                     };
                     if (expected == null) {
-                        assertFalse(words.text().contains("怪物币") || words.text().contains("绿宝石") || words.text().contains("复生图腾"),
+                        assertFalse(words.text().contains("怪物币") || words.text().contains("绿宝石") || words.text().contains("命运图腾"),
                                 "A keyword stands alone: " + words.text());
                         continue;
                     }

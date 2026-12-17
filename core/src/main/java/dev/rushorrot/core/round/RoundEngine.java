@@ -312,8 +312,10 @@ public final class RoundEngine {
         // life releases one totem: a qualifying monster gains it, anything else drops it where the human fell (a
         // human's kill, or unclaimed). A settling batch keeps no registration.
         var looseTotems = new LinkedHashMap<>(before.looseTotems());
+        var releases = new LinkedHashMap<UUID, TotemDrop.Release>();
         for (RoundDeath death : deaths) {
             TotemDrop.release(before, death).ifPresent(release -> {
+                releases.put(death.playerId(), release);
                 release(before, players, looseTotems, release, death.playerId(), death.lifeSequence(),
                         death.drop(), death.trophy());
                 // The kill the head goes with is the one the records count (a 头号猎手 of the round).
@@ -345,15 +347,28 @@ public final class RoundEngine {
                             standings.getOrDefault(death.playerId(), Bounty.Standing.NONE).stars()))));
         }
         if (completion != null) {
-            return proposal(eventId, "DEATH_BATCH", before, RoundPhase.SETTLING,
-                    millisToNanos(before.rules().successCelebrationMillis()), withoutEntitlements(players), completion, false);
+            return withReleases(proposal(eventId, "DEATH_BATCH", before, RoundPhase.SETTLING,
+                    millisToNanos(before.rules().successCelebrationMillis()), withoutEntitlements(players), completion, false),
+                    releases);
         }
         if (!hasHuman(players)) {
-            return lastHumanGone(eventId, "DEATH_BATCH", before, players, "ALL_HUMANS_DEAD", false, looseTotems);
+            return withReleases(lastHumanGone(eventId, "DEATH_BATCH", before, players, "ALL_HUMANS_DEAD", false, looseTotems),
+                    releases);
         }
         // With humans left the phase follows from who is still connected; see live().
-        return proposal(eventId, "DEATH_BATCH", before, RoundPhase.RUNNING, 0, players, null, false,
-                before.timingUncertain(), withLooseTotems(before, looseTotems));
+        return withReleases(proposal(eventId, "DEATH_BATCH", before, RoundPhase.RUNNING, 0, players, null, false,
+                before.timingUncertain(), withLooseTotems(before, looseTotems)), releases);
+    }
+
+    /**
+     * {@code transition}, now the pending one, carrying where each struck life's totem went
+     * ({@link RoundTransition#totemReleases}), so the platform reads the engine's own judgement rather than guessing it.
+     */
+    private RoundTransition withReleases(RoundTransition transition, Map<UUID, TotemDrop.Release> releases) {
+        if (releases.isEmpty()) return transition;
+        pending = new RoundTransition(transition.eventId(), transition.eventType(), transition.before(), transition.after(),
+                transition.capturedNanos(), releases);
+        return pending;
     }
 
     /**
@@ -397,9 +412,9 @@ public final class RoundEngine {
         if (monster && player.monsterDeploymentSequence() != expectedDeploymentSequence) {
             throw new IllegalStateException("这次出击已经结束。");
         }
-        if (!player.online()) throw new IllegalStateException("离线玩家不能拾取复生图腾。");
-        LooseTotem totem = before.looseTotem(token).orElseThrow(() -> new IllegalStateException("这个复生图腾已被拾取或已消失。"));
-        if (totem.ownedBy(player)) throw new IllegalStateException("用掉复生图腾的这条命不能把它捡回来。");
+        if (!player.online()) throw new IllegalStateException("离线玩家不能拾取命运图腾。");
+        LooseTotem totem = before.looseTotem(token).orElseThrow(() -> new IllegalStateException("这个命运图腾已被拾取或已消失。"));
+        if (totem.ownedBy(player)) throw new IllegalStateException("用掉命运图腾的这条命不能把它捡回来。");
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         if (monster) rewardMonsterKill(before.rules(), players, playerId);
         else if (player.revivalCharges() < Integer.MAX_VALUE) players.put(playerId, player.addRevivalCharges(1));
@@ -460,10 +475,13 @@ public final class RoundEngine {
         Map<UUID, Participant> players = new LinkedHashMap<>(before.participants());
         players.put(playerId, player.spendRevivalCharge());
         var looseTotems = new LinkedHashMap<>(before.looseTotems());
-        TotemDrop.release(before, playerId, killCredit).ifPresent(release ->
-                release(before, players, looseTotems, release, playerId, expectedLifeSequence, drop, Optional.empty()));
-        return proposal(eventId, "TOTEM_SAVE", before, before.phase(), before.remainingPhaseNanos(), players,
-                before.result(), false, before.timingUncertain(), withLooseTotems(before, looseTotems));
+        var releases = new LinkedHashMap<UUID, TotemDrop.Release>();
+        TotemDrop.release(before, playerId, killCredit).ifPresent(release -> {
+            releases.put(playerId, release);
+            release(before, players, looseTotems, release, playerId, expectedLifeSequence, drop, Optional.empty());
+        });
+        return withReleases(proposal(eventId, "TOTEM_SAVE", before, before.phase(), before.remainingPhaseNanos(), players,
+                before.result(), false, before.timingUncertain(), withLooseTotems(before, looseTotems)), releases);
     }
 
     /**
@@ -627,6 +645,45 @@ public final class RoundEngine {
         var entry = EndPortalReveal.enter(before, playerId, place);
         return proposal(eventId, END_PORTAL_ENTRY, before, before.phase(), before.remainingPhaseNanos(), before.participants(),
                 before.result(), false, before.timingUncertain(), before.commons().withEndPortals(entry.next()));
+    }
+
+    /** Event type of {@link #proposeFortressDiscovery}. */
+    public static final String FORTRESS_DISCOVERY = "FORTRESS_DISCOVERY";
+
+    /**
+     * {@code playerId}'s life {@code expectedLifeSequence} walked into the nether fortress started in {@code start}, whose
+     * markers aim at {@code anchor} (下界要塞的发现与公布, docs/plan/命运图腾与下界要塞.md §3). The change and what the
+     * platform says about it are {@link FortressReveal#discover} on this transition's {@code before}: the platform
+     * recomputes that {@link FortressReveal.Discovery} from the committed transition to tell whether the reporter became
+     * its discoverer. Like {@link #proposeEndPortalEntry}, a report that means nothing (not that life of an active human,
+     * a round no longer live, a fortress discovered already) leaves the round untouched instead of failing; only a stale
+     * round id is refused. A fortress among the reporter's deeds is {@link #proposeDeed}'s, apart from this.
+     */
+    public RoundTransition proposeFortressDiscovery(UUID eventId, UUID roundId, UUID playerId, int expectedLifeSequence,
+            NetherFortresses.Start start, StructurePlace anchor) {
+        Objects.requireNonNull(playerId); Objects.requireNonNull(start); Objects.requireNonNull(anchor);
+        RoundSnapshot before = capture();
+        if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale fortress round");
+        var discovery = FortressReveal.discover(before, playerId, expectedLifeSequence, start, anchor);
+        return proposal(eventId, FORTRESS_DISCOVERY, before, before.phase(), before.remainingPhaseNanos(), before.participants(),
+                before.result(), false, before.timingUncertain(), before.commons().withNetherFortresses(discovery.next()));
+    }
+
+    /** Event type of {@link #proposeSpawnerBroken}. */
+    public static final String SPAWNER_BROKEN = "SPAWNER_BROKEN";
+
+    /**
+     * A spawner was removed at {@code place} in the round's nether, by anyone or anything ({@link FortressReveal#recordBrokenSpawner}
+     * on this transition's {@code before}). A repeat, or a report once the round's world no longer stands, leaves the
+     * round untouched instead of failing; only a stale round id is refused.
+     */
+    public RoundTransition proposeSpawnerBroken(UUID eventId, UUID roundId, StructurePlace place) {
+        Objects.requireNonNull(place);
+        RoundSnapshot before = capture();
+        if (!before.roundId().equals(roundId)) throw new IllegalStateException("Stale spawner round");
+        var next = FortressReveal.recordBrokenSpawner(before, place);
+        return proposal(eventId, SPAWNER_BROKEN, before, before.phase(), before.remainingPhaseNanos(), before.participants(),
+                before.result(), false, before.timingUncertain(), before.commons().withNetherFortresses(next));
     }
 
     /** Event type of {@link #proposeArrowSpent}. */
@@ -851,7 +908,7 @@ public final class RoundEngine {
         // A totem in hand leaves only the way back to the race: the wandering trader's revival supplies, and only them.
         if (player.revivalEntitled() != offer.revival()) {
             if (player.revivalEntitled()) throw new Refusal.Exception(Refusal.REVIVAL_FIRST, REVIVAL_FIRST);
-            throw new IllegalStateException("复生补给只卖给持有复生图腾的怪物。");
+            throw new IllegalStateException("复生补给只卖给持有命运图腾的怪物。");
         }
         // A locked supply is laid out but never sold: its unlock is something this participant did as a human this round.
         if (!offer.unlocked(player.deeds())) throw new IllegalStateException(offer.title() + "还没有解锁。");
@@ -879,7 +936,7 @@ public final class RoundEngine {
         if (obstacles.contains(TotemTrade.Obstacle.SPEND_SHORT)) {
             throw new Refusal.Exception(Refusal.TOTEM_SPEND_SHORT, "消费额度还差 " + availability.spendShort() + " 枚怪物币。");
         }
-        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) throw new Refusal.Exception(Refusal.TOTEM_OUT_OF_STOCK, "女巫手上没有复生图腾。");
+        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) throw new Refusal.Exception(Refusal.TOTEM_OUT_OF_STOCK, "女巫手上没有命运图腾。");
         if (obstacles.contains(TotemTrade.Obstacle.NOT_ENOUGH_COINS)) {
             throw new Refusal.Exception(Refusal.NOT_ENOUGH_COINS, "怪物币不足：需要 " + TotemTrade.PRICE + " 枚。");
         }
@@ -919,7 +976,7 @@ public final class RoundEngine {
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
         requireOpenRescue(before);
-        if (claim == Claim.REBATE && !player.revivalEntitled()) throw new IllegalStateException("返利要拿到复生图腾后才能领取。");
+        if (claim == Claim.REBATE && !player.revivalEntitled()) throw new IllegalStateException("返利要拿到命运图腾后才能领取。");
         return monsterProposal(eventId, "MERCHANT_CLAIM_" + claim.name(), before, player.withWallet(player.wallet().claim(claim)));
     }
 
@@ -934,7 +991,7 @@ public final class RoundEngine {
         Participant player = requireMonster(before, roundId, playerId, expectedLifeSequence,
                 expectedDeploymentSequence, ParticipantRole.MONSTER_LOBBY);
         requireOpenRescue(before);
-        if (!player.revivalEntitled()) throw new IllegalStateException("女巫只和持有复生图腾的怪物兑换绿宝石。");
+        if (!player.revivalEntitled()) throw new IllegalStateException("女巫只和持有命运图腾的怪物兑换绿宝石。");
         return monsterProposal(eventId, "EMERALD_EXCHANGE", before, player.withWallet(player.wallet().exchange(emeralds)));
     }
 
@@ -1302,7 +1359,7 @@ public final class RoundEngine {
         Participant player = requirePlayer(before, playerId);
         if ((!player.role().isMonster() && !player.role().isActiveHuman())
                 || player.lifeSequence() == 0 || player.joinedAtChallengeNanos() < 0) {
-            throw new IllegalStateException("只能调整本轮已参赛的人类或怪物的复生图腾。");
+            throw new IllegalStateException("只能调整本轮已参赛的人类或怪物的命运图腾。");
         }
         if (player.lifeSequence() != expectedLifeSequence || player.revivalCharges() != expectedCharges) {
             throw new IllegalStateException("玩家生命或剩余次数已改变，请重新申请。");
@@ -1551,7 +1608,8 @@ public final class RoundEngine {
      * <p>
      * {@code inEnd} holds the participants whose bodies stand in the round's End now ({@link EndPortalReveal#tick}:
      * cancelled and revealed End portals, the End's occupancy). The portals a tick revealed are
-     * {@link EndPortalReveal#newlyRevealed}.
+     * {@link EndPortalReveal#newlyRevealed}; the nether fortresses it revealed ({@link FortressReveal#tick}) are
+     * {@link FortressReveal#newlyRevealed}.
      */
     public RoundTransition proposeTick(UUID eventId, java.util.Set<UUID> eligible, java.util.Set<UUID> attendedTotems,
             java.util.Set<UUID> inEnd) {
@@ -1581,7 +1639,7 @@ public final class RoundEngine {
                     : before.result().kind() == RoundResult.Kind.COMPLETED ? RoundPhase.CELEBRATING : RoundPhase.SETTLING;
         }
         var commons = withLooseTotems(before, looseTotems).withWitchTotemStock(Math.addExact(before.witchTotemStock(), returned))
-                .withEndPortals(EndPortalReveal.tick(before, inEnd));
+                .withEndPortals(EndPortalReveal.tick(before, inEnd)).withNetherFortresses(FortressReveal.tick(before));
         return proposal(eventId, returned > 0 ? TOTEM_RETURN : "TICK", before, phase, remaining, players, before.result(), false,
                 before.timingUncertain(), commons);
     }

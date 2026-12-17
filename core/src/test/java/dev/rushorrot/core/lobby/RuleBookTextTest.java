@@ -17,7 +17,7 @@ class RuleBookTextTest {
     }
 
     @Test void thePactPageAnnouncesTheTotemDrop() {
-        assertTrue(page(pages(), "黄昏契约").endsWith("日落后，人类被人类击杀时会掉落 1 个复生图腾。"));
+        assertTrue(page(pages(), "黄昏契约").endsWith("日落后，人类被人类击杀时会掉落 1 个命运图腾。"));
     }
 
     @Test void theFirstPageTellsWhenAnEndPortalIsRevealed() {
@@ -27,7 +27,7 @@ class RuleBookTextTest {
 
     @Test void theTotemAndRevivalPagesAreSplit() {
         var hardcore = pages();
-        var totem = page(hardcore, "复生图腾");
+        var totem = page(hardcore, "命运图腾");
         assertTrue(totem.contains("人类每阵亡一次、每用掉一个图腾，都会放出 1 个：怪物击杀或逼出的直接归怪物，其余掉在原地，"));
         assertTrue(totem.contains("人类和出击中的怪物都能捡，但放出它的那条命捡不回来。"));
         assertTrue(totem.contains("没有被人击杀或逼出时，掉落会公布坐标"));
@@ -63,6 +63,17 @@ class RuleBookTextTest {
         assertTrue(page(pages(rules), "图腾去向与幸运").contains("地上的图腾 30 秒没人捡就回到营地"));
     }
 
+    @Test void theFortressPageTellsTheRevealAndTheTotemsGuide() {
+        var hardcore = pages();
+        var page = page(hardcore, "下界要塞");
+        assertTrue(page.contains("有人类走进一座下界要塞后，它会在 3 分钟后公布，下界的人类都能在定位栏上看到深红色蝴蝶结。"), page);
+        assertTrue(page.contains("手持命运图腾时，下界的定位栏改指附近最近、仍有烈焰人刷怪笼的要塞，动作栏显示它的坐标。"), page);
+        assertTrue(page.contains("怪物玩家毁不掉要塞的刷怪笼。"), page);
+        assertEquals(hardcore.indexOf(page(hardcore, "图腾去向与幸运")) + 1, hardcore.indexOf(page), "Right after the totem whereabouts");
+        var rules = RulesConfig.defaults().with("fortress.revealSeconds", 45.0);
+        assertTrue(page(pages(rules), "下界要塞").contains("它会在 45 秒后公布"));
+    }
+
     @Test void diggingPageReadsTheRoundsCap() {
         var hardcore = pages();
         var dig = page(hardcore, "挖掘");
@@ -96,6 +107,7 @@ class RuleBookTextTest {
         assertTrue(wary.contains("只有这次追的人类会提防它") && wary.contains("一星 120 秒，五星 30 秒") && wary.contains("几人合打按最高星算") && wary.contains("返回营地不算") && wary.contains("满员时排队"), wary);
         assertFalse(page(hardcore, "悬赏").contains("被怪物从营地追猎"), "Being hunted no longer scores");
         assertTrue(page(hardcore, "悬赏").contains("击杀其他人类按对方星级加分"), "A human's kill of another scores too");
+        assertTrue(page(hardcore, "悬赏").contains("身上有命运图腾时，悬赏威胁值上升"), "docs/plan/命运图腾与下界要塞.md 2");
     }
 
     @Test void theHuntPageTellsBothSidesAboutTheLandingOmen() {

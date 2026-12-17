@@ -42,13 +42,15 @@ public final class BountyRuntime {
         int humanKillPoints;
         int milestones;
         int lock;
+        /** The fate totems held when last seen: a star change they alone made is taken silently. */
+        int totems;
         final Set<Integer> lowTiersTold = new HashSet<>();
         final Map<Integer, Long> toldAt = new HashMap<>();
         Seen(int life) { this.life = life; }
 
-        void record(HumanThreat threat) {
+        void record(HumanThreat threat, int totems) {
             monsterKills = threat.monsterKills(); humanKillPoints = threat.humanKillPoints(); milestones = threat.milestones().size();
-            lock = threat.lockedStars();
+            lock = threat.lockedStars(); this.totems = totems;
         }
 
         /** What the human did since last seen that raised its threat, as the lead of a star notice. */
@@ -59,20 +61,62 @@ public final class BountyRuntime {
         }
     }
 
+    /** What the board reads from and reports to: the round session, or a test's script. */
+    public interface Board {
+        /** {@link RoundSession#view}. */
+        Optional<RoundSnapshot> view();
+        /** {@link RoundSession#threatMilestone}. */
+        void threatMilestone(UUID roundId, UUID playerId, int lifeSequence, String advancement);
+    }
+
     private static final class Binding {
-        final RoundSession session;
+        final Board session;
         UUID round;
         final Map<UUID, Seen> seen = new HashMap<>();
         Set<UUID> leaders;
         final Map<UUID, Long> leaderToldAt = new HashMap<>();
-        Binding(RoundSession session) { this.session = session; }
+        /** Humans whose rise to the top bounty another line has just told ({@link #takeLeaderNotice}). */
+        final Set<UUID> leaderTold = new HashSet<>();
+        Binding(Board session) { this.session = session; }
     }
 
     private static final Map<MinecraftServer, Binding> BINDINGS = new IdentityHashMap<>();
 
     private BountyRuntime() {}
 
-    public static void configure(MinecraftServer server, RoundSession session) { BINDINGS.put(server, new Binding(session)); }
+    public static void configure(MinecraftServer server, RoundSession session) {
+        configure(server, new Board() {
+            @Override public Optional<RoundSnapshot> view() { return session.view(); }
+            @Override public void threatMilestone(UUID roundId, UUID playerId, int lifeSequence, String advancement) {
+                session.threatMilestone(roundId, playerId, lifeSequence, advancement);
+            }
+        });
+    }
+
+    public static void configure(MinecraftServer server, Board board) { BINDINGS.put(server, new Binding(board)); }
+
+    /**
+     * The top-bounty notice of {@code player}'s {@code life}, about to be told inside another line given the same moment
+     * the life becomes the top bounty (a fate totem's gain, {@code TotemHerald}), which the notice would otherwise push
+     * off the action bar. True when the caller is to say it: the board last saw this life below the top and the notice
+     * is no repeat within its interval; its sound then plays here. Either way the board's next look takes the new top
+     * bounty silently. False when the board has not seen this life yet: nothing is told then, here or by the board,
+     * which takes a life it first sees as its baseline.
+     */
+    public static boolean takeLeaderNotice(ServerPlayer player, int life) {
+        var binding = BINDINGS.get(player.level().getServer());
+        var seen = binding == null ? null : binding.seen.get(player.getUUID());
+        if (seen == null || seen.life != life || seen.leader) return false;
+        binding.leaderTold.add(player.getUUID());
+        if (!worthRepeating(seen, LEADER_NOTICE, System.nanoTime() / 1_000_000)) return false;
+        leaderSound(player);
+        return true;
+    }
+
+    private static void leaderSound(ServerPlayer player) {
+        player.connection.send(new ClientboundSoundPacket(net.minecraft.core.Holder.direct(SoundEvents.APPLY_EFFECT_BAD_OMEN), SoundSource.PLAYERS,
+                player.getX(), player.getY(), player.getZ(), 1, 1, player.getRandom().nextLong()));
+    }
     public static void close(MinecraftServer server) { BINDINGS.remove(server); }
 
     /** Called at native award RETURN; only the completing criterion of a scored milestone reaches the session. */
@@ -96,8 +140,9 @@ public final class BountyRuntime {
         if (binding == null) return;
         if (!round.roundId().equals(binding.round)) {
             binding.round = round.roundId(); binding.seen.clear(); binding.leaders = null; binding.leaderToldAt.clear();
+            binding.leaderTold.clear();
         }
-        if (round.phase() != RoundPhase.RUNNING && round.phase() != RoundPhase.RESCUE) return;
+        if (round.phase() != RoundPhase.RUNNING && round.phase() != RoundPhase.RESCUE) { binding.leaderTold.clear(); return; }
         // A milestone event lost to a crash or a refused write is found again on the player's own progress.
         if (server.getTickCount() % RECONCILE_TICKS == 0) reconcile(server, binding, round);
         var standings = Bounty.standings(round.rules(), round.participants());
@@ -133,7 +178,7 @@ public final class BountyRuntime {
                 // A new life, or a restart: the board as it stands is the baseline.
                 seen = new Seen(participant.lifeSequence());
                 seen.stars = standing.stars(); seen.leader = standing.leader();
-                seen.record(threat);
+                seen.record(threat, participant.revivalCharges());
                 binding.seen.put(id, seen);
                 return;
             }
@@ -142,23 +187,29 @@ public final class BountyRuntime {
             String reason = seen.reason(threat);
             // An administrator's lock is told by the command itself; the board only takes it as the new baseline.
             boolean relocked = threat.lockedStars() != seen.lock;
+            // Totems gained or lost move the stars too (docs/plan/命运图腾与下界要塞.md 2); that change is the totem's own
+            // notice to tell, so a rise is told only when the life's score would have made it with the totems last seen.
+            // The stars told are the real ones, the bonus included.
+            boolean scored = Bounty.starsHolding(round.rules(), participant, seen.totems) > seen.stars;
+            // Already told inside the line of what made it (takeLeaderNotice).
+            boolean leaderTold = binding.leaderTold.contains(id);
             if (listening) {
                 if (standing.leader() && !seen.leader) {
                     // Becoming the top bounty again within the interval (a rival dropping in and out) stays quiet.
-                    if (worthRepeating(seen, LEADER_NOTICE, now)) {
-                    Notices.hint(player, "你成为了" + Notices.key("头号悬赏") + "，怪物会优先盯上你");
-                    player.connection.send(new ClientboundSoundPacket(net.minecraft.core.Holder.direct(SoundEvents.APPLY_EFFECT_BAD_OMEN), SoundSource.PLAYERS,
-                            player.getX(), player.getY(), player.getZ(), 1, 1, player.getRandom().nextLong()));
+                    if (!leaderTold && worthRepeating(seen, LEADER_NOTICE, now)) {
+                        Notices.hint(player, "你成为了" + Notices.key("头号悬赏") + "，怪物会优先盯上你");
+                        leaderSound(player);
                     }
                 } else if (!standing.leader() && seen.leader) {
                     Notices.hint(player, "你不再是头号悬赏");
-                } else if (!relocked && standing.stars() > seen.stars && tierWorthTelling(seen, standing.stars(), now)) {
+                } else if (!relocked && scored && standing.stars() > seen.stars && tierWorthTelling(seen, standing.stars(), now)) {
                     Notices.hint(player, reason + "悬赏升至 " + Notices.key(Bounty.starText(standing.stars())));
                 }
             }
             seen.stars = standing.stars(); seen.leader = standing.leader();
-            seen.record(threat);
+            seen.record(threat, participant.revivalCharges());
         });
+        binding.leaderTold.clear();
     }
 
     /** Four and five stars are told on every entry; two and three once per life. Any tier waits 30 seconds to repeat. */

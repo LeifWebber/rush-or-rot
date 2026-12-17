@@ -214,6 +214,24 @@ public final class RoundRuntime {
             dev.rushorrot.endportal.EndPortalEntries.configure(server, endPortals);
             dev.rushorrot.locator.EndPortalWaypoints.configure(server, endPortals);
             session.endPresence(round -> dev.rushorrot.endportal.EndPortalEntries.inEnd(server, round));
+            // 下界要塞的发现与公布: the revealed fortresses' bowties in the round's nether.
+            var fortressMarkers = new dev.rushorrot.locator.FortressWaypoints.Access() {
+                @Override public Optional<RoundSnapshot> view() { return session.view(); }
+                @Override public boolean nether(net.minecraft.server.level.ServerLevel level) { return level != null && formalLevel(server, Level.NETHER) == level; }
+            };
+            dev.rushorrot.locator.FortressWaypoints.configure(server, fortressMarkers);
+            // 命运图腾 in hand: the bowtie points at the nearest fortress still holding a blaze spawner, with its coordinates.
+            dev.rushorrot.locator.FortressWaypoints.aim(server, dev.rushorrot.locator.TotemFortressGuide.configure(server, fortressMarkers,
+                    dev.rushorrot.locator.TotemFortressGuide.Fortresses.LIVE,
+                    player -> dev.rushorrot.lobby.LobbyInteractions.get(server).map(router -> router.hints(player))));
+            // 下界要塞的有笼判定: every spawner removed from the round's nether, 命运图腾's search, and the spawners monsters spare.
+            dev.rushorrot.fortress.FortressSpawners.configure(server, new dev.rushorrot.fortress.FortressSpawners.Access() {
+                @Override public Optional<UUID> netherRound(net.minecraft.server.level.ServerLevel level) {
+                    return dev.rushorrot.fortress.FortressSpawners.roundNether(level);
+                }
+                @Override public Optional<RoundSnapshot> snapshot() { return session.snapshot(); }
+                @Override public boolean report(UUID roundId, dev.rushorrot.core.round.StructurePlace place) { return session.spawnerBroken(roundId, place); }
+            });
             // The records' one listener: the TAB list, the camp's podium and honours and the automatic reports follow corrections.
             session.onRecordsChanged(() -> {
                 refreshTab(server, true);
@@ -419,6 +437,17 @@ public final class RoundRuntime {
                 // Entries are offered to the round, and their entrants' lines given, before feedback renders.
                 try { dev.rushorrot.endportal.EndPortalEntries.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("End portal entry update failed", error); }
+                // Every phase too: a spawner removed while the race does not run yet still counts, and the search's reads
+                // go on. Before the markers, which may aim by the search.
+                try { dev.rushorrot.fortress.FortressSpawners.tick(server); }
+                catch (RuntimeException error) { LOGGER.error("Nether fortress spawner update failed", error); }
+                // Every phase too, so a round's end, leaving the nether or a change of role takes the fortresses' bowtie
+                // away at once.
+                try { dev.rushorrot.locator.FortressWaypoints.tick(server); }
+                catch (RuntimeException error) { LOGGER.error("Nether fortress waypoint update failed", error); }
+                // Right after the markers, which asked it where each receiver's bowtie points; before feedback renders.
+                try { dev.rushorrot.locator.TotemFortressGuide.tick(server); }
+                catch (RuntimeException error) { LOGGER.error("Fate totem fortress guide update failed", error); }
                 // Observers follow the same committed phase; their hints also feed the action bar.
                 try { dev.rushorrot.observe.Observation.tick(server); } catch (RuntimeException error) { LOGGER.error("Observation update failed", error); }
                 // Before feedback renders: a stronghold's notice shares the action bar.
@@ -609,6 +638,10 @@ public final class RoundRuntime {
             dev.rushorrot.death.DeathNarration.unconfigure(server);
             dev.rushorrot.endportal.EndPortalEntries.unconfigure(server);
             dev.rushorrot.locator.EndPortalWaypoints.unconfigure(server);
+            dev.rushorrot.locator.FortressWaypoints.unconfigure(server);
+            dev.rushorrot.locator.TotemFortressGuide.unconfigure(server);
+            dev.rushorrot.fortress.FortressSpawners.unconfigure(server);
+            dev.rushorrot.fortress.FortressDiscoveries.close(server);
             dev.rushorrot.pact.DuskPactRuntime.close(server);
             dev.rushorrot.hunt.LateShelterRuntime.close(server);
             dev.rushorrot.lobby.HumanEntry.close(server);
@@ -787,9 +820,11 @@ public final class RoundRuntime {
         dev.rushorrot.pact.DuskPactRuntime.tick(server);
         if (before.result() == null && CelebrationRuntime.successful(after)) CelebrationRuntime.start(server, after);
         dev.rushorrot.revival.TotemDrops.onCommitted(server, eventType, before, after);
+        dev.rushorrot.revival.TotemHerald.onCommitted(server, eventType, before, after, SESSIONS.get(server).committedTotemReleases());
         SESSIONS.get(server).committedEndPortalEntry().ifPresent(entry ->
                 dev.rushorrot.endportal.EndPortalEntries.committed(server, entry.playerId(), entry.place(), before, after));
         dev.rushorrot.locator.EndPortalWaypoints.committed(server, before, after);
+        dev.rushorrot.fortress.FortressDiscoveries.committed(server, before, after);
         LobbyRuntime.onCommitted(server, before, after);
         // A result settles the round into the records in the same commit, and may crown a new champion or winner.
         if (!before.roundId().equals(after.roundId()) || !java.util.Objects.equals(before.result(), after.result()))

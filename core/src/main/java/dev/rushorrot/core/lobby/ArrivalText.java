@@ -24,14 +24,14 @@ public final class ArrivalText {
     public static Title hunt(List<String> victims, int totems, boolean avenged) {
         int people = Math.max(victims.size(), totems);
         String subtitle = victims.isEmpty() ? "你获得了复生机会"
-                : people == 1 ? "通过击杀 " + victims.getFirst() + " 获得了复生图腾"
-                : "通过击杀 " + victims.getFirst() + " 等 " + key(people) + " 人获得了 " + key(totems) + " 个复生图腾";
+                : people == 1 ? "通过击杀 " + victims.getFirst() + " 获得了命运图腾"
+                : "通过击杀 " + victims.getFirst() + " 等 " + key(people) + " 人获得了 " + key(totems) + " 个命运图腾";
         return new Title(avenged ? "大仇得报" : "猎杀成功", subtitle, true);
     }
 
     /** A revival totem forced out of {@code victim}'s hand. */
     public static Title forcedOut(String victim) {
-        return new Title("夺得图腾", "你夺得了 " + Objects.requireNonNull(victim) + " 的复生图腾", true);
+        return new Title("夺得图腾", "你夺得了 " + Objects.requireNonNull(victim) + " 的命运图腾", true);
     }
 
     /** A revival totem taken from the floor. */
@@ -64,7 +64,7 @@ public final class ArrivalText {
     }
 
     /** Totems a monster was handed outright. */
-    public static String granted(int totems) { return "获得 " + key(totems) + " 个复生图腾 · 可在营地祭坛复生"; }
+    public static String granted(int totems) { return "获得 " + key(totems) + " 个命运图腾 · 可在营地祭坛复生"; }
 
     /**
      * Why monster coins came in with the committed {@code event}; empty for a hit, whose reason is obvious. A dead

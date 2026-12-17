@@ -36,7 +36,7 @@ public final class WitchTotemText {
         if (obstacles.contains(TotemTrade.Obstacle.SPEND_SHORT)) {
             lore.add("在我这里消费满 " + key(threshold) + " 怪物币才可以兑换这个哦 ~（还差 " + key(availability.spendShort()) + "）");
         }
-        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) lore.add("女巫手上还没有复生图腾");
+        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) lore.add("女巫手上还没有命运图腾");
         if (lore.isEmpty()) lore.add("女巫手上有 " + key(stock) + " 个");
         lore.add("换到后可以在复生祭坛复生");
         return new Shelf(!obstacles.isEmpty(), lore);
@@ -44,7 +44,7 @@ public final class WitchTotemText {
 
     /** Told to every monster, in camp or out, when {@code totems} unclaimed totems returned to her. */
     public static String stocked(int totems, int threshold) {
-        return "女巫那里多了 " + key(totems) + " 个复生图腾 · 在她那里消费满 " + key(threshold) + " 怪物币可换取";
+        return "女巫那里多了 " + key(totems) + " 个命运图腾 · 在她那里消费满 " + key(threshold) + " 怪物币可换取";
     }
 
     private static String key(int number) { return "**" + number + "**"; }

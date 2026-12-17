@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.List;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
@@ -18,6 +19,9 @@ class NoticesTest {
     private static final Style SEPARATOR = Style.EMPTY.withColor(ChatFormatting.DARK_GRAY).withItalic(false);
     private static final Style COIN = Style.EMPTY.withColor(ChatFormatting.LIGHT_PURPLE).withItalic(false);
     private static final TextColor GOLD = TextColor.fromLegacyFormat(ChatFormatting.GOLD);
+
+    /** The totem's name: gold, and showing what it does on mouse-over wherever it is drawn with a mouse. */
+    private static Style gold(Style base) { return base.withColor(GOLD).withHoverEvent(new HoverEvent.ShowText(Notices.totemHover())); }
 
     private static MutableComponent run(String text, Style style) { return Component.literal(text).setStyle(style); }
 
@@ -36,40 +40,55 @@ class NoticesTest {
     }
 
     @Test void theTermInBodyTextIsGoldAndTheRestKeepsItsStyle() {
-        assertEquals(joined(run("获得", BODY), run(Notices.TOTEM, BODY.withColor(GOLD)), run(" ", BODY), run("·", SEPARATOR),
-                run(" 拿在手上", BODY)), Notices.format("获得复生图腾 · 拿在手上"));
+        assertEquals(joined(run("获得", BODY), run(Notices.TOTEM, gold(BODY)), run(" ", BODY), run("·", SEPARATOR),
+                run(" 拿在手上", BODY)), Notices.format("获得命运图腾 · 拿在手上"));
     }
 
     @Test void theTermInAKeyIsGoldToo() {
-        assertEquals(joined(run("还剩 ", BODY), run("1 个", KEY), run(Notices.TOTEM, KEY.withColor(GOLD)), run("了", KEY)),
-                Notices.format("还剩 **1 个复生图腾了**"));
+        assertEquals(joined(run("还剩 ", BODY), run("1 个", KEY), run(Notices.TOTEM, gold(KEY)), run("了", KEY)),
+                Notices.format("还剩 **1 个命运图腾了**"));
     }
 
     @Test void everyOccurrenceIsGold() {
-        assertEquals(joined(run(Notices.TOTEM, BODY.withColor(GOLD)), run("和", BODY), run(Notices.TOTEM, BODY.withColor(GOLD))),
-                Notices.format("复生图腾和复生图腾"));
+        assertEquals(joined(run(Notices.TOTEM, gold(BODY)), run("和", BODY), run(Notices.TOTEM, gold(BODY))),
+                Notices.format("命运图腾和命运图腾"));
     }
 
     @Test void aPlayerNameIsNeverTheTerm() {
-        assertEquals(joined(run("复生图腾", NAME), run(" 来了", BODY)), Notices.format("[[复生图腾]] 来了"));
+        assertEquals(joined(run("命运图腾", NAME), run(" 来了", BODY)), Notices.format("[[命运图腾]] 来了"));
     }
 
     @Test void aStatusBarStaysWhiteButForTheTerm() {
-        var bar = Notices.bar("救场 · 找女巫换**复生图腾**");
-        assertEquals(joined(run("救场 · 找女巫换", KEY), run(Notices.TOTEM, KEY.withColor(GOLD))), bar);
-        assertEquals("救场 · 找女巫换复生图腾", bar.getString());
+        var bar = Notices.bar("救场 · 找女巫换**命运图腾**");
+        assertEquals(joined(run("救场 · 找女巫换", KEY), run(Notices.TOTEM, gold(KEY))), bar);
+        assertEquals("救场 · 找女巫换命运图腾", bar.getString());
     }
 
     @Test void styledTextOutsideTheMarkupGildsTheTermOnly() {
-        assertEquals(run(Notices.TOTEM, Style.EMPTY.withColor(GOLD)), Notices.styled(Notices.TOTEM, Style.EMPTY));
-        var line = Notices.styled("险些丧命，靠复生图腾挺了过来", Style.EMPTY);
-        assertEquals(List.of(run("险些丧命，靠", Style.EMPTY), run(Notices.TOTEM, Style.EMPTY.withColor(GOLD)),
+        assertEquals(run(Notices.TOTEM, gold(Style.EMPTY)), Notices.styled(Notices.TOTEM, Style.EMPTY));
+        var line = Notices.styled("险些丧命，靠命运图腾挺了过来", Style.EMPTY);
+        assertEquals(List.of(run("险些丧命，靠", Style.EMPTY), run(Notices.TOTEM, gold(Style.EMPTY)),
                 run("挺了过来", Style.EMPTY)), line.getSiblings());
-        assertEquals("险些丧命，靠复生图腾挺了过来", line.getString());
+        assertEquals("险些丧命，靠命运图腾挺了过来", line.getString());
+    }
+
+    @Test void theMouseOverListsWhatTheTotemDoesOneLineEach() {
+        assertEquals(String.join("\n", dev.rushorrot.core.round.TotemText.TIPS), Notices.totemHover().getString());
+        // The gold name carries it in every outlet, so a chat line, a book page or a dialog needs nothing more.
+        for (Component text : List.of(Notices.format("获得命运图腾"), Notices.bar("命运图腾"), Notices.styled("命运图腾", Style.EMPTY))) {
+            var hovers = new java.util.ArrayList<HoverEvent>();
+            text.visit((style, run) -> { if (style.getHoverEvent() != null) hovers.add(style.getHoverEvent()); return java.util.Optional.empty(); }, Style.EMPTY);
+            assertEquals(List.of(new HoverEvent.ShowText(Notices.totemHover())), hovers);
+        }
+        // Nothing else gets one: a player who happens to bear the name, a warning line, other text.
+        var none = new java.util.ArrayList<HoverEvent>();
+        for (Component text : List.of(Notices.format("[[命运图腾]]"), Notices.format("集结区 · 3 人"), Notices.format(Notices.WARNING + "命运图腾")))
+            text.visit((style, run) -> { if (style.getHoverEvent() != null) none.add(style.getHoverEvent()); return java.util.Optional.empty(); }, Style.EMPTY);
+        assertEquals(List.of(), none);
     }
 
     @Test void plainTextStillDropsEveryMarker() {
-        assertEquals("复生图腾 3", Notices.plain("复生图腾 *3*"));
+        assertEquals("命运图腾 3", Notices.plain("命运图腾 *3*"));
         assertEquals("末地传送门", Notices.plain(Notices.END_PORTAL));
     }
 

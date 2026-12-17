@@ -11,7 +11,7 @@ import org.slf4j.LoggerFactory;
 /** Words a rejected {@link RoundSession.Reply} for players; its diagnostic message only reaches the log. */
 public final class Replies {
     private static final Logger LOGGER = LoggerFactory.getLogger(Replies.class);
-    public static final String REVIVAL_FIRST = "你有复生图腾，现在只能去祭坛复生";
+    public static final String REVIVAL_FIRST = "你有命运图腾，现在只能去祭坛复生";
     private Replies() {}
 
     // A role's star floor ({@link MonsterRole#minQuarryStars}) in words: the one source of these lines, which the
@@ -61,8 +61,8 @@ public final class Replies {
             case KEYS_STORED -> KEYS_STORED;
             case PAUSED -> "比赛已暂停，暂时不能出击";
             // The spending still missing is on the trade's own description; the engine's message only reaches the log.
-            case TOTEM_SPEND_SHORT -> "在女巫那里的消费还不够，换不了复生图腾";
-            case TOTEM_OUT_OF_STOCK -> "女巫手上没有复生图腾了";
+            case TOTEM_SPEND_SHORT -> "在女巫那里的消费还不够，换不了命运图腾";
+            case TOTEM_OUT_OF_STOCK -> "女巫手上没有命运图腾了";
             case NOTHING_TO_CLAIM -> "已经领过了";
             case CREEPER_LOCKED -> "苦力怕的出击资格已用掉 · 回展位付费解锁";
             case CREEPER_NO_QUARRY -> noQuarry(CreeperTicket.ROLE);

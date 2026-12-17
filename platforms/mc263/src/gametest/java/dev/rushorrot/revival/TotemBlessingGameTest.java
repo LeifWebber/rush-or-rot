@@ -55,21 +55,21 @@ public final class TotemBlessingGameTest {
         var human = RevivalTotems.held(registries, new Identity(round, ParticipantRole.HUMAN_ACTIVE, 1, 0), 2, 2, dev.rushorrot.core.lobby.plan.Stay.ANY);
         test.assertValueEqual(human.getEnchantments().getLevel(looting), 1, "The human copy carries a real Looting I");
         var lines = lore(human);
-        test.assertValueEqual(lines.subList(lines.size() - 2, lines.size()), RevivalTotems.HUMAN_BLESSING,
-                "Its description ends with the blessing");
-        test.assertValueEqual(lines.get(0), "拿在手上阵亡时原地复生，消耗 1 个", "The usage line stays first");
+        test.assertValueEqual(lines.subList(0, 5), dev.rushorrot.core.round.TotemText.TIPS,
+                "Its description opens with the totem's five short lines");
+        test.assertValueEqual(lines.get(5), "阵亡不掉落 · 不能丢弃或放进容器", "The keeping line follows them");
         test.assertTrue(ItemStack.isSameItemSameComponents(human,
                 RevivalTotems.held(registries, new Identity(round, ParticipantRole.HUMAN_ACTIVE, 1, 0), 2, 1, dev.rushorrot.core.lobby.plan.Stay.ANY)),
                 "Two builds of the same copy match, so the projection never rebuilds it");
 
         var monster = RevivalTotems.held(registries, new Identity(round, ParticipantRole.MONSTER_LOBBY, 1, 0), 2, 2, dev.rushorrot.core.lobby.plan.Stay.ANY);
         test.assertFalse(monster.isEnchanted(), "The camp monster's copy carries no enchantment");
-        test.assertFalse(lore(monster).stream().anyMatch(RevivalTotems.HUMAN_BLESSING::contains), "Nor the blessing lines");
+        test.assertFalse(lore(monster).stream().anyMatch(dev.rushorrot.core.round.TotemText.TIPS::contains), "Nor the totem's short lines");
         var shelf = RevivalTotems.offered(List.of("货架"));
-        test.assertTrue(!shelf.isEnchanted() && !lore(shelf).stream().anyMatch(RevivalTotems.HUMAN_BLESSING::contains),
+        test.assertTrue(!shelf.isEnchanted() && !lore(shelf).stream().anyMatch(dev.rushorrot.core.round.TotemText.TIPS::contains),
                 "The witch's shelf copy neither");
         var floor = RevivalTotems.dropped(UUID.randomUUID(), round, new TotemDrops.Place(test.getLevel(), Vec3.ZERO));
-        test.assertTrue(!floor.isEnchanted() && !lore(floor).stream().anyMatch(RevivalTotems.HUMAN_BLESSING::contains),
+        test.assertTrue(!floor.isEnchanted() && !lore(floor).stream().anyMatch(dev.rushorrot.core.round.TotemText.TIPS::contains),
                 "Nor a floor copy");
         test.succeed();
     }

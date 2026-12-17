@@ -132,7 +132,7 @@ public final class AltarSeatGameTest {
                     f.c.useBed(f.bedSpot);
                     test.assertTrue(!f.c.player.isSleeping(), "A monster without a totem cannot lie in the altar's bed");
                 })
-                .thenWaitUntil(() -> f.await(f.c.actionBar("你没有复生图腾"), "The bed says why"))
+                .thenWaitUntil(() -> f.await(f.c.actionBar("你没有命运图腾"), "The bed says why"))
                 .thenExecute(() -> f.c.walkTo(f.cushionSpot.south()))
                 .thenWaitUntil(() -> f.await(f.c.arrived(), "C beside the altar's cushion"))
                 .thenExecute(() -> {
@@ -141,7 +141,7 @@ public final class AltarSeatGameTest {
                     test.assertTrue(!f.c.player.isPassenger(), "A monster without a totem cannot sit on the altar's cushion");
                     f.c.walkTo(f.bedSpot.south().east());
                 })
-                .thenWaitUntil(() -> f.await(f.c.actionBar("你没有复生图腾") && f.c.arrived(), "The cushion says why"))
+                .thenWaitUntil(() -> f.await(f.c.actionBar("你没有命运图腾") && f.c.arrived(), "The cushion says why"))
                 // Sitting is being at the altar; getting up cancels and spends nothing.
                 .thenExecute(() -> f.a.walkTo(f.cushionSpot.south()))
                 .thenWaitUntil(() -> f.await(f.a.arrived(), "A beside the altar's cushion"))

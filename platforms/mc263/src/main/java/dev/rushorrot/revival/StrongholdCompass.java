@@ -2,12 +2,15 @@ package dev.rushorrot.revival;
 
 import dev.rushorrot.core.round.Deed;
 import dev.rushorrot.core.round.Deeds;
+import dev.rushorrot.core.round.NetherFortresses;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.core.round.ParticipantRole;
 import dev.rushorrot.core.round.RoundPhase;
 import dev.rushorrot.core.round.RoundSnapshot;
 import dev.rushorrot.core.round.ShopOffer;
 import dev.rushorrot.core.round.StructurePlace;
+import dev.rushorrot.fortress.FortressDiscoveries;
+import dev.rushorrot.fortress.FortressSite;
 import dev.rushorrot.notice.Notices;
 import dev.rushorrot.player.PlayerProfiles;
 import dev.rushorrot.round.RoundSession;
@@ -38,12 +41,12 @@ import net.minecraft.world.level.levelgen.structure.structures.StrongholdPieces;
  * one of its nether's fortresses has it recorded among the round's deeds ({@link Deeds#stronghold},
  * {@link Deeds#fortress}, durable and kept across lives). Either one unlocks the compass on the wandering trader's
  * shelf; a bought compass comes with the revival's supplies, holding both targets ({@link WaypointCompass#strongholdCompass}).
+ * Walking into a fortress is also the round's discovery of it (下界要塞的发现与公布, {@link #fortressEntered}).
  */
 public final class StrongholdCompass {
     /** Ticks between checks; vanilla's own location advancements (隔墙有眼) look this often too. */
     static final int INTERVAL = 20;
     static final String FOUND = "已记下这座要塞的位置";
-    static final String FORTRESS_FOUND = "已记下这座下界要塞的位置";
     private record Reported(UUID round, int life, Deeds.Note note) {}
     /** Server → player and structure kind → the find last reported, so one waiting to commit is not announced again. */
     private static final Map<MinecraftServer, Map<String, Reported>> REPORTED = new WeakHashMap<>();
@@ -65,6 +68,11 @@ public final class StrongholdCompass {
 
     /** One check of every player, {@link #INTERVAL} ticks apart while the round runs. */
     static void check(MinecraftServer server, RoundSnapshot round, RoundSession session) {
+        checkWith(server, round, session == null ? null : reports(session));
+    }
+
+    /** {@link #check} reporting to {@code reports}; a test scripts the round's side. */
+    static void checkWith(MinecraftServer server, RoundSnapshot round, Reports reports) {
         var reported = REPORTED.computeIfAbsent(server, s -> new HashMap<>());
         for (var player : server.getPlayerList().getPlayers()) {
             // A compass that came into these hands since their last level change (out of a shulker box or an ender
@@ -72,17 +80,57 @@ public final class StrongholdCompass {
             WaypointCompass.retarget(player);
             var life = round.participants().get(player.getUUID());
             if (life == null || life.role() != ParticipantRole.HUMAN_ACTIVE || !PlayerProfiles.verifiedRoundBody(player)) continue;
-            var note = within(player.level(), player.blockPosition()).map(place -> Deeds.Note.reached(Deed.STRONGHOLD, place))
-                    .or(() -> fortressWithin(player.level(), player.blockPosition()).map(place -> Deeds.Note.reached(Deed.NETHER_FORTRESS, place)))
-                    .orElse(null);
-            if (note == null || life.deeds().with(note) == life.deeds()) continue;
-            // Reported on every check until the round holds it: the session queues a find once, and one whose queued
-            // event was dropped (a recovery, a refusal) is simply queued again. Only the line to the player is once.
-            if (!session.deed(round.roundId(), player.getUUID(), life.lifeSequence(), note)) continue;
-            var found = new Reported(round.roundId(), life.lifeSequence(), note);
-            if (!found.equals(reported.put(player.getUUID() + "/" + note.deed().id(), found)))
-                Notices.hint(player, note.deed() == Deed.STRONGHOLD ? FOUND : FORTRESS_FOUND);
+            var stronghold = within(player.level(), player.blockPosition());
+            if (stronghold.isPresent()) {
+                var note = Deeds.Note.reached(Deed.STRONGHOLD, stronghold.get());
+                if (life.deeds().with(note) == life.deeds()) continue;
+                // Reported on every check until the round holds it: the session queues a find once, and one whose queued
+                // event was dropped (a recovery, a refusal) is simply queued again. Only the line to the player is once.
+                if (!reports.deed(round.roundId(), player.getUUID(), life.lifeSequence(), note)) continue;
+                var found = new Reported(round.roundId(), life.lifeSequence(), note);
+                if (!found.equals(reported.put(player.getUUID() + "/" + note.deed().id(), found))) Notices.hint(player, FOUND);
+                continue;
+            }
+            var fortress = fortressStartAt(player.level(), player.blockPosition()).orElse(null);
+            if (fortress != null) fortressEntered(server, round, reports, player, life, fortress);
         }
+    }
+
+    /**
+     * {@code life}'s {@code player} stands in a piece of {@code fortress}: reports the round's discovery of it
+     * (下界要塞的发现与公布), then the 要塞指针's record among the deeds, in that order and each until it is taken, so the
+     * deed never commits before the discovery. Neither line is said here: {@link FortressDiscoveries} tells the
+     * discoverer or the recorded once the reports commit.
+     */
+    public static void fortressEntered(MinecraftServer server, RoundSnapshot round, Reports reports, ServerPlayer player,
+                                Participant life, StructureStart fortress) {
+        var site = FortressSite.of(fortress);
+        var note = Deeds.Note.reached(Deed.NETHER_FORTRESS, fortressCentre(fortress));
+        boolean recording = life.deeds().with(note) != life.deeds();
+        // Before either report: a commit may follow at once, and must find which fortress the deed is in.
+        if (recording) FortressDiscoveries.reported(server, round.roundId(), player.getUUID(), site.start(), note.place());
+        if (!reports.fortressDiscovered(round.roundId(), player.getUUID(), life.lifeSequence(), site.start(), site.anchor())) return;
+        if (recording) reports.deed(round.roundId(), player.getUUID(), life.lifeSequence(), note);
+    }
+
+    /** Where a check reports what it found: the round session ({@link #reports}), or a test's script. */
+    public interface Reports {
+        /** {@link RoundSession#deed}. */
+        boolean deed(UUID roundId, UUID playerId, int lifeSequence, Deeds.Note note);
+        /** {@link RoundSession#fortressDiscovered}. */
+        boolean fortressDiscovered(UUID roundId, UUID playerId, int lifeSequence, NetherFortresses.Start start, StructurePlace anchor);
+    }
+
+    private static Reports reports(RoundSession session) {
+        return new Reports() {
+            @Override public boolean deed(UUID roundId, UUID playerId, int lifeSequence, Deeds.Note note) {
+                return session.deed(roundId, playerId, lifeSequence, note);
+            }
+            @Override public boolean fortressDiscovered(UUID roundId, UUID playerId, int lifeSequence,
+                                                        NetherFortresses.Start start, StructurePlace anchor) {
+                return session.fortressDiscovered(roundId, playerId, lifeSequence, start, anchor);
+            }
+        };
     }
 
     /**
@@ -98,7 +146,15 @@ public final class StrongholdCompass {
      * spawner platform, or the whole fortress's centre lacking one; fixed for each fortress like a stronghold's point.
      */
     public static Optional<StructurePlace> fortressWithin(ServerLevel level, BlockPos pos) {
-        return startAt(level, pos, Level.NETHER, BuiltinStructures.FORTRESS).map(StrongholdCompass::fortressCentre);
+        return fortressStartAt(level, pos).map(StrongholdCompass::fortressCentre);
+    }
+
+    /**
+     * The start of the nether fortress {@code pos} lies in a piece of, if {@code level} is a round's nether and the chunk
+     * is loaded: the entry vanilla's location advancements judge, and the one 下界要塞的发现与公布 counts.
+     */
+    public static Optional<StructureStart> fortressStartAt(ServerLevel level, BlockPos pos) {
+        return startAt(level, pos, Level.NETHER, BuiltinStructures.FORTRESS);
     }
 
     private static Optional<StructureStart> startAt(ServerLevel level, BlockPos pos, ResourceKey<Level> dimension,
