@@ -201,9 +201,9 @@ class TotemFortressCourseTest {
         assertStep(world.step(course, false, 0), Optional.of(R), Line.NONE, Optional.empty());
     }
 
-    @Test void enteringTheNetherTellsHowToAimOrWhatTheBowtieIs() {
+    @Test void enteringTheNetherTellsHowToAimOnlyWhenNotHeld() {
         assertEquals(Optional.of(Cue.TAKE_UP), TotemFortressCourse.entered(false, 2));
-        assertEquals(Optional.of(Cue.HELD), TotemFortressCourse.entered(true, 1));
+        assertEquals(Optional.empty(), TotemFortressCourse.entered(true, 1), "Held: the bearing speaks for itself");
         assertEquals(Optional.empty(), TotemFortressCourse.entered(true, 0), "No totem, nothing to say");
         assertEquals(Optional.empty(), TotemFortressCourse.entered(false, 0));
     }

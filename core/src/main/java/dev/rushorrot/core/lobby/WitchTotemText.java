@@ -36,8 +36,8 @@ public final class WitchTotemText {
         if (obstacles.contains(TotemTrade.Obstacle.SPEND_SHORT)) {
             lore.add("在我这里消费满 " + key(threshold) + " 怪物币才可以兑换这个哦 ~（还差 " + key(availability.spendShort()) + "）");
         }
-        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) lore.add("女巫手上还没有命运图腾");
-        if (lore.isEmpty()) lore.add("女巫手上有 " + key(stock) + " 个");
+        if (obstacles.contains(TotemTrade.Obstacle.OUT_OF_STOCK)) lore.add("女巫这还没有命运图腾");
+        if (lore.isEmpty()) lore.add("女巫这有 " + key(stock) + " 个");
         lore.add("换到后可以在复生祭坛复生");
         return new Shelf(!obstacles.isEmpty(), lore);
     }

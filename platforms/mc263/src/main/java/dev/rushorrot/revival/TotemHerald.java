@@ -18,7 +18,7 @@ import net.minecraft.world.level.block.NoteBlock;
 /**
  * Tells everybody who just gained a fate totem and whose it was (docs/plan/命运图腾与下界要塞.md 4「夺得与拾取」, 5「播报」
  * 「声音」): one bold gold chat line and one short tune per totem handed over ({@link TotemClaims}), read from the commit
- * alone. A human who took one is also told on the action bar what the totems now give, and the bounty when the gain
+ * alone. A human who took one is also told on the action bar that the totem now blesses them, and the bounty when the gain
  * raised it (4「物品说明和个人提示」), and the top bounty when the gain made it; a monster's gain keeps its own return and altar guidance (CampArrivals).
  */
 public final class TotemHerald {
@@ -50,19 +50,19 @@ public final class TotemHerald {
     }
 
     /**
-     * What the gainer's totems now give, with the bounty when this gain raised it. When the same gain made the gainer
+     * That the totem now blesses a human gainer, with the bounty when this gain raised it; also for a gain no claim
+     * names (an administrator's grant, told from {@code CampArrivals}). When the same gain made the gainer
      * the top bounty, the one line says that too: the bounty board's own notice would come a moment later and push this
      * one off the action bar, so the board takes it as told ({@link BountyRuntime#takeLeaderNotice}).
      */
-    private static void tellGain(MinecraftServer server, RoundSnapshot before, RoundSnapshot after, UUID gainer) {
+    public static void tellGain(MinecraftServer server, RoundSnapshot before, RoundSnapshot after, UUID gainer) {
         var player = server.getPlayerList().getPlayer(gainer);
         Participant old = before.participants().get(gainer), now = after.participants().get(gainer);
         if (player == null || old == null || now == null) return;
         boolean top = !Bounty.standing(before.rules(), before.participants(), gainer).leader()
                 && Bounty.standing(after.rules(), after.participants(), gainer).leader()
                 && BountyRuntime.takeLeaderNotice(player, now.lifeSequence());
-        Notices.hint(player, TotemClaims.gainHint(now.revivalCharges(),
-                Bounty.stars(before.rules(), old), Bounty.stars(after.rules(), now), top));
+        Notices.hint(player, TotemClaims.gainHint(Bounty.stars(before.rules(), old), Bounty.stars(after.rules(), now), top));
     }
 
     private static String name(RoundSnapshot round, UUID id) {

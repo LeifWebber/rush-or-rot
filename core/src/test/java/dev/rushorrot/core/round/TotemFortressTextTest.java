@@ -22,11 +22,12 @@ class TotemFortressTextTest {
 
     @Test void theLinesFitTheActionBar() {
         for (var line : java.util.List.of(TotemFortressText.SEARCHING, TotemFortressText.NONE, TotemFortressText.CAGES_GONE,
-                TotemFortressText.SPENT, TotemFortressText.TAKE_UP, TotemFortressText.HELD)) {
+                TotemFortressText.SPENT, TotemFortressText.TAKE_UP)) {
             assertTrue(line.length() <= 30, line);
             assertTrue(line.chars().filter(c -> c == '·').count() <= 1, "One separator at most: " + line);
         }
-        assertEquals("命运图腾已用尽 · 定位栏改指已公布的下界要塞", TotemFortressText.SPENT);
+        assertEquals("图腾之力已消散，定位栏改指已公布的下界要塞", TotemFortressText.SPENT);
+        assertEquals("拿起命运图腾，将引导你找到要塞", TotemFortressText.TAKE_UP);
         assertEquals("附近没有带烈焰人刷怪笼的要塞 · 收起图腾查看已公布的要塞", TotemFortressText.NONE);
     }
 }

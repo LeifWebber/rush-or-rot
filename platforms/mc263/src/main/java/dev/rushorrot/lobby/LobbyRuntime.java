@@ -1644,7 +1644,7 @@ public final class LobbyRuntime {
         var worlds = b.worlds.get();
         if (worlds == null || !worlds.ready() || !RoundWorldBundle.safeStanding(worlds.level(Level.OVERWORLD), worlds.spawn())) {
             reportUnsafeSpawn(player, b);
-            return "现在无法复生，命运图腾还在，请联系管理员";
+            return "暂时没有安全的引导位置，过一会重试";
         }
         UUID id = player.getUUID();
         if (b.committing.contains(id) || b.resumptions.containsKey(id) || b.pending.containsKey(id)) return "正在出击，稍等片刻";
@@ -1694,7 +1694,7 @@ public final class LobbyRuntime {
         var worlds = b.worlds.get();
         if (worlds == null || !worlds.ready() || !RoundWorldBundle.safeStanding(worlds.level(Level.OVERWORLD), worlds.spawn())) {
             reportUnsafeSpawn(player, b);
-            Notices.refuse(player, "现在无法复生，命运图腾还在，请联系管理员"); return;
+            Notices.refuse(player, "暂时没有安全的引导位置，过一会重试"); return;
         }
         try {
             b.committing.add(id);

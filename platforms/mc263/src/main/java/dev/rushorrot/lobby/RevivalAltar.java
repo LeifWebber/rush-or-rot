@@ -255,7 +255,7 @@ public final class RevivalAltar {
             // Until the revival commits, the supplies are still the monster's paid orders.
             var wallet = monster == null ? dev.rushorrot.core.round.MonsterWallet.EMPTY : monster.wallet();
             boolean supplied = wallet.revivalSupplied();
-            String text = "复生仪式 · " + (supplied ? "带着流浪商人的补给" : "空手降落在远方荒野") + " · "
+            String text = "引导中 · " + (supplied ? "带着流浪商人的补给" : "空手降落在远方荒野") + " · "
                     + blessingText(wallet.ordered(dev.rushorrot.core.round.ShopOffer.LONGER_BLESSING));
             rite.bar = new ServerBossEvent(UUID.randomUUID(), Component.literal(text),
                     BossEvent.BossBarColor.YELLOW, BossEvent.BossBarOverlay.PROGRESS);
@@ -271,7 +271,7 @@ public final class RevivalAltar {
         rite.stage = stage;
         if (rite.dwell % 2 == 0) player.level().sendParticles(ParticleTypes.TOTEM_OF_UNDYING,
                 player.getX(), player.getY() + .2, player.getZ(), 1 + rite.stage * 2, .35, .1, .35, .25);
-        if (rite.dwell < DWELL_TICKS) { hint(player, LobbyHints.Priority.PROGRESS, "复生仪式进行中 · " + cancel); return; }
+        if (rite.dwell < DWELL_TICKS) { hint(player, LobbyHints.Priority.PROGRESS, "引导中 · " + cancel); return; }
         // A revived life lands far from spawn; the rite holds until a prepared landing is claimed.
         if (!dev.rushorrot.world.FarLandings.reserve(server, player.getUUID())) {
             rite.bar.setName(Component.literal("正在寻找落点……"));
@@ -308,8 +308,7 @@ public final class RevivalAltar {
         player.level().broadcastEntityEvent(player, (byte) 35);
         bless(player, round, life);
         var server = player.level().getServer();
-        dev.rushorrot.notice.Notices.title(player, "重获新生", (dev.rushorrot.revival.RevivalSupplies.any(life) ? "带着流浪商人的补给" : "空装") + " · "
-                + blessingText(dev.rushorrot.revival.RevivalSupplies.count(life, dev.rushorrot.core.round.ShopOffer.LONGER_BLESSING)));
+        dev.rushorrot.notice.Notices.title(player, "重获新生", "藏好自己，做好清理");
         dev.rushorrot.notice.Notices.broadcast(server, dev.rushorrot.notice.Notices.name(player.getScoreboardName())
                 + " 在祭坛重获新生，以人类身份重返挑战");
     }

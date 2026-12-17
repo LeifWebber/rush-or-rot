@@ -62,7 +62,7 @@ public final class Replies {
             case PAUSED -> "比赛已暂停，暂时不能出击";
             // The spending still missing is on the trade's own description; the engine's message only reaches the log.
             case TOTEM_SPEND_SHORT -> "在女巫那里的消费还不够，换不了命运图腾";
-            case TOTEM_OUT_OF_STOCK -> "女巫手上没有命运图腾了";
+            case TOTEM_OUT_OF_STOCK -> "女巫这命运图腾暂时没货";
             case NOTHING_TO_CLAIM -> "已经领过了";
             case CREEPER_LOCKED -> "苦力怕的出击资格已用掉 · 回展位付费解锁";
             case CREEPER_NO_QUARRY -> noQuarry(CreeperTicket.ROLE);

@@ -131,7 +131,7 @@ final class WitchTotemFixtures {
                     before.set(t.participant());
                     var totem = totem(f, menu);
                     f.test.assertFalse(totem.isOutOfStock(), "A qualified buyer finds the totem open");
-                    f.test.assertTrue(lore(totem).contains("女巫手上有 " + stock.get() + " 个"),
+                    f.test.assertTrue(lore(totem).contains("女巫这有 " + stock.get() + " 个"),
                             "The open totem says how many the witch holds: " + lore(totem));
                     t.player.connection.handleSelectTrade(new ServerboundSelectTradePacket(0));
                     f.test.assertTrue(CampKit.isCoin(menu.getSlot(0).getItem()), "Selecting the totem pays with a projected coin");
@@ -216,7 +216,7 @@ final class WitchTotemFixtures {
             if (!raced.get()) { m.player.closeContainer(); return; }
             var totem = totem(f, (MerchantMenu) m.player.containerMenu);
             var lines = lore(totem);
-            f.test.assertTrue(totem.isOutOfStock() && lines.contains("女巫手上还没有命运图腾") && !lines.contains("才可以兑换"),
+            f.test.assertTrue(totem.isOutOfStock() && lines.contains("女巫这还没有命运图腾") && !lines.contains("才可以兑换"),
                     "A qualified buyer facing an empty stock sees the totem struck out and why: " + lines);
             m.player.closeContainer();
         });
