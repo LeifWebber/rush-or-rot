@@ -15,10 +15,6 @@ import java.util.UUID;
  * a settlement, a repeated commit. A commit that settles the round names nobody either: the totem goes with the round.
  */
 public final class TotemClaims {
-    /** The totems' looting and luck stop growing here (one level per totem). */
-    public static final int MAX_LEVEL = 3;
-    private static final String[] ROMAN = {"I", "II", "III"};
-
     private TotemClaims() {}
 
     /** How the totem came to its new holder; judged by identity alone. */
@@ -96,27 +92,14 @@ public final class TotemClaims {
         };
     }
 
-    /** The looting and luck level {@code charges} totems give: one per totem, up to {@link #MAX_LEVEL}. */
-    public static int level(int charges) { return Math.clamp(charges, 0, MAX_LEVEL); }
-
     /**
-     * What a human who just took a totem is told (docs/plan/命运图腾与下界要塞.md 4「物品说明和个人提示」): the looting and
-     * luck its {@code charges} now give, and the bounty when the gain raised it from {@code starsBefore} to {@code
-     * starsAfter}. The rise the totems made is told here alone. Markup; {@code charges} is at least one.
+     * What a human who just gained totems is told (docs/plan/命运图腾与下界要塞.md 4「物品说明和个人提示」): that the
+     * totem now blesses them, and the bounty when the gain raised it from {@code starsBefore} to {@code starsAfter}. When
+     * the same gain also made the human the top bounty ({@code topBounty}), the bounty's part says so with the stars it
+     * has, risen or not, so the top bounty's own line need not follow and push this one off the action bar. Markup.
      */
-    public static String gainHint(int charges, int starsBefore, int starsAfter) {
-        return gainHint(charges, starsBefore, starsAfter, false);
-    }
-
-    /**
-     * {@link #gainHint(int, int, int)}, told when the same gain also made the human the top bounty ({@code topBounty}):
-     * the bounty's part then says so with the stars it has, risen or not, so the top bounty's own line need not follow
-     * and push this one off the action bar.
-     */
-    public static String gainHint(int charges, int starsBefore, int starsAfter, boolean topBounty) {
-        if (charges < 1) throw new IllegalArgumentException("A gain leaves at least one totem");
-        String level = ROMAN[level(charges) - 1];
-        String hint = "抢夺 **" + level + "** · 幸运 **" + level + "**";
+    public static String gainHint(int starsBefore, int starsAfter, boolean topBounty) {
+        String hint = TotemText.GAINED;
         if (topBounty) return hint + " · 成为**头号悬赏** **" + Bounty.starText(starsAfter) + "**";
         return starsAfter > starsBefore ? hint + " · 悬赏升至 **" + Bounty.starText(starsAfter) + "**" : hint;
     }

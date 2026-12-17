@@ -571,7 +571,7 @@ public final class LobbyRuntimeGameTest {
                                 var hint = hints.current(System.nanoTime() / 1_000_000).orElse("");
                                 f.test.assertTrue(hunter.participant().revivalEntitled()
                                                 && hunter.participant().role() == ParticipantRole.MONSTER_LOBBY
-                                                && !dev.rushorrot.lobby.RevivalAltar.channeling(hunter.player) && hint.contains("现在无法复生"),
+                                                && !dev.rushorrot.lobby.RevivalAltar.channeling(hunter.player) && hint.contains("暂时没有安全的引导位置"),
                                         "An unsafe spawn keeps the altar from starting a rite and keeps the entitlement: " + hint);
                             } finally { f.level.getChunkAt(floor).setBlockState(floor, original, 2); }
                         }
@@ -1263,7 +1263,7 @@ public final class LobbyRuntimeGameTest {
             String totemLore = String.join("\n", totem.getResult().getOrDefault(net.minecraft.core.component.DataComponents.LORE,
                     net.minecraft.world.item.component.ItemLore.EMPTY).lines().stream().map(Component::getString).toList());
             test.assertTrue(totem.getResult().is(Items.TOTEM_OF_UNDYING) && totem.isOutOfStock()
-                            && totemLore.contains("怪物币才可以兑换这个哦") && totemLore.contains("女巫手上还没有命运图腾")
+                            && totemLore.contains("怪物币才可以兑换这个哦") && totemLore.contains("女巫这还没有命运图腾")
                             && totemLore.contains("换到后可以在复生祭坛复生"),
                     "Her totem leads the shelf, struck out with every reason that holds: " + totemLore);
             test.assertTrue(totem.getCostA().is(Items.AMETHYST_SHARD) && totem.getCostA().getCount() == TotemTrade.PRICE,

@@ -1,6 +1,5 @@
 package dev.rushorrot.revival;
 
-import dev.rushorrot.core.lobby.ArrivalText;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.Stay;
 import dev.rushorrot.core.round.Participant;
@@ -88,24 +87,24 @@ public final class RevivalTotems {
     }
 
     /**
-     * The action bar shows one line of the description while the totem is held. For a camp monster that is the first,
-     * as for every special item ({@code docs/plan/手持物品提示.md}); a human's description is ordered by where its
-     * lines are needed (carrying, bounty, in hand, Nether, altar, {@link TotemText#TIPS}), so the first is not the one
-     * about holding it: the hint takes {@link TotemText#HELD} from within.
+     * A camp monster's whole description, and its held hint like every special item's first line
+     * ({@code docs/plan/手持物品提示.md}).
      */
-    private static final String HUMAN_HELD_HINT = TotemText.HELD;
-    /** The human description's own lines after {@link TotemText#TIPS}. */
-    private static final String HUMAN_KEEPING = "阵亡不掉落 · 不能丢弃或放进容器";
-
-    /** How a camp monster is told to use it, worded for how the camp's altar is made. */
-    private static String monsterUsage(Stay stay) { return ArrivalText.altar(stay, dev.rushorrot.lobby.RevivalAltar.DWELL_TICKS / 20); }
+    static final String MONSTER_USAGE = "去营地的祭坛，图腾将引导你重返人间";
 
     private static Stay altarStay(MinecraftServer server) { return LobbyWorld.stay(server, LobbyFunction.ALTAR_PAD); }
 
-    /** What the totem is for, on the action bar while held; also the first line of its description. */
+    /**
+     * What the totem says on the action bar as it comes into the main hand. A human's description lists what it gives,
+     * so the hint is {@link TotemText#HELD} instead, and in the round's nether nothing: the fortress bearing
+     * ({@code TotemFortressGuide}) is what holding it there shows.
+     */
     public static Optional<String> heldHint(ServerPlayer player, ItemStack stack) {
         if (!is(stack)) return Optional.empty();
-        return Optional.of(holder(stack) == Holder.HUMAN ? HUMAN_HELD_HINT : monsterUsage(altarStay(player.level().getServer())));
+        if (holder(stack) != Holder.HUMAN) return Optional.of(MONSTER_USAGE);
+        boolean nether = dev.rushorrot.world.RoundWorldBundle.semanticDimension(player.level())
+                .equals(net.minecraft.world.level.Level.NETHER);
+        return nether ? Optional.empty() : Optional.of(TotemText.HELD);
     }
 
     /** Explains why a throw, transfer or placement of a revival totem bounced; nothing for any other stack. */
@@ -116,19 +115,14 @@ public final class RevivalTotems {
     }
 
     /**
-     * The stack {@code identity} holds; its count is the balance capped at {@link #MAX_STACK}. A human's copy carries a
-     * real Looting I, so the vanilla client draws the line itself; it stands for {@link TotemLuck} and
-     * {@link TotemLooting} ({@link TotemText#CARRY} explains them), and is never read as a weapon's ({@link TotemLooting}). The projection compares whole
-     * stacks, so the enchantment is part of what "already the expected copy" means. A camp monster's description follows
-     * {@code stay}, so the projection replaces it when the camp's altar changes shape.
+     * The stack {@code identity} holds, {@code count} of it (the projection caps the balance at {@link #MAX_STACK}). A
+     * human's copy carries a real Looting I, so the vanilla client draws the line itself; it stands for
+     * {@link TotemLuck} and {@link TotemLooting} ({@link TotemText#TIPS} explain them), and is never read as a weapon's
+     * ({@link TotemLooting}). The projection compares whole stacks, so the enchantment is part of what "already the
+     * expected copy" means.
      */
-    static ItemStack held(HolderLookup.Provider registries, Identity identity, int charges, int count, Stay stay) {
-        boolean human = identity.holder() == Holder.HUMAN;
-        var lore = new ArrayList<String>();
-        if (human) { lore.addAll(TotemText.TIPS); lore.add(HUMAN_KEEPING); }
-        else lore.addAll(List.of(monsterUsage(stay), "每个图腾复生一次，复生后空手出发，其余图腾随身带走", "不能丢弃或放进容器 · 本轮结束时清空"));
-        // Beyond a full stack the item count no longer shows every charge; it follows the usage lines.
-        if (charges > MAX_STACK) lore.add(human ? TotemText.TIPS.size() : 1, "共 " + Notices.key(charges) + " 个");
+    static ItemStack held(HolderLookup.Provider registries, Identity identity, int count) {
+        var lore = identity.holder() == Holder.HUMAN ? TotemText.TIPS : List.of(MONSTER_USAGE);
         var stack = look(identity, count, lore);
         if (identity.holder() == Holder.HUMAN)
             stack.enchant(registries.lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.LOOTING), 1);
@@ -196,7 +190,7 @@ public final class RevivalTotems {
     private static final String OFFERED = "offered";
 
     /** What a dropped totem's description says; also the gametest's reference. */
-    static final List<String> DROP_USAGE = List.of("人类捡起即得 · 拿在手上阵亡时原地复生", "出击中的怪物也能捡 · 放出它的那条命捡不回来");
+    static final List<String> DROP_USAGE = List.of("人类捡起将获得命运之力庇护", "怪物捡起将重返人间");
     private static final String DROP = "drop";
     private static final String DROP_LEVEL = "level", DROP_X = "x", DROP_Y = "y", DROP_Z = "z";
 
@@ -318,8 +312,7 @@ public final class RevivalTotems {
                 new Slot(inventory::getContainerSize, i -> inventory.getItem(inventory.getContainerSize() - 1 - i),
                         (stack, i) -> inventory.setItem(inventory.getContainerSize() - 1 - i, stack)));
         boolean projecting = decision.state() == State.PROJECT;
-        var template = projecting ? held(player.registryAccess(), decision.identity(), decision.charges(), 1,
-                altarStay(player.level().getServer())) : ItemStack.EMPTY;
+        var template = projecting ? held(player.registryAccess(), decision.identity(), 1) : ItemStack.EMPTY;
         int want = projecting ? Math.min(MAX_STACK, decision.charges()) : 0;
         int have = 0;
         for (var slot : slots) {

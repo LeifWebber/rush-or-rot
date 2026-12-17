@@ -158,9 +158,9 @@ public final class CampArrivals {
                 continue;
             }
             if (coins > 0) tellCoins(player, coins, p.wallet().coins(), reason);
-            // A human's pickup is told on its commit (TotemHerald); its other gains are used in the world.
+            // A human's pickup is told on its commit (TotemHerald); any other gain (an administrator's) the same way here.
             if (totems > 0 && p.role() == ParticipantRole.HUMAN_ACTIVE && !"TOTEM_PICKUP".equals(event)) {
-                Notices.hint(player, "获得 " + Notices.key(totems) + " 个命运图腾 · 拿在手上阵亡时原地复生");
+                dev.rushorrot.revival.TotemHerald.tellGain(server, before, after, p.id());
                 LobbyRuntime.sound(player, true);
             }
         }

@@ -52,17 +52,15 @@ public final class TotemBlessingGameTest {
         var registries = test.getLevel().registryAccess();
         var looting = enchantment(test.getLevel(), Enchantments.LOOTING);
         var round = UUID.randomUUID();
-        var human = RevivalTotems.held(registries, new Identity(round, ParticipantRole.HUMAN_ACTIVE, 1, 0), 2, 2, dev.rushorrot.core.lobby.plan.Stay.ANY);
+        var human = RevivalTotems.held(registries, new Identity(round, ParticipantRole.HUMAN_ACTIVE, 1, 0), 2);
         test.assertValueEqual(human.getEnchantments().getLevel(looting), 1, "The human copy carries a real Looting I");
         var lines = lore(human);
-        test.assertValueEqual(lines.subList(0, 5), dev.rushorrot.core.round.TotemText.TIPS,
-                "Its description opens with the totem's five short lines");
-        test.assertValueEqual(lines.get(5), "阵亡不掉落 · 不能丢弃或放进容器", "The keeping line follows them");
+        test.assertValueEqual(lines, dev.rushorrot.core.round.TotemText.TIPS, "Its description is the totem's short lines");
         test.assertTrue(ItemStack.isSameItemSameComponents(human,
-                RevivalTotems.held(registries, new Identity(round, ParticipantRole.HUMAN_ACTIVE, 1, 0), 2, 1, dev.rushorrot.core.lobby.plan.Stay.ANY)),
+                RevivalTotems.held(registries, new Identity(round, ParticipantRole.HUMAN_ACTIVE, 1, 0), 1)),
                 "Two builds of the same copy match, so the projection never rebuilds it");
 
-        var monster = RevivalTotems.held(registries, new Identity(round, ParticipantRole.MONSTER_LOBBY, 1, 0), 2, 2, dev.rushorrot.core.lobby.plan.Stay.ANY);
+        var monster = RevivalTotems.held(registries, new Identity(round, ParticipantRole.MONSTER_LOBBY, 1, 0), 2);
         test.assertFalse(monster.isEnchanted(), "The camp monster's copy carries no enchantment");
         test.assertFalse(lore(monster).stream().anyMatch(dev.rushorrot.core.round.TotemText.TIPS::contains), "Nor the totem's short lines");
         var shelf = RevivalTotems.offered(List.of("货架"));
@@ -143,7 +141,7 @@ public final class TotemBlessingGameTest {
             human.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
             test.assertValueEqual(EnchantmentHelper.getEnchantmentLevel(looting, human), 1, "Bare hands and one totem");
             human.setItemInHand(InteractionHand.MAIN_HAND,
-                    RevivalTotems.held(human.registryAccess(), Identity.of(access.roundId, access.participant(human)), 1, 1, dev.rushorrot.core.lobby.plan.Stay.ANY));
+                    RevivalTotems.held(human.registryAccess(), Identity.of(access.roundId, access.participant(human)), 1));
             test.assertValueEqual(EnchantmentHelper.getEnchantmentLevel(looting, human), 1, "A totem in hand is not counted twice");
             monster.setItemInHand(InteractionHand.MAIN_HAND, sword(looting, 2, sharpness));
             test.assertValueEqual(EnchantmentHelper.getEnchantmentLevel(looting, monster), 2, "A camp monster's totems add nothing");

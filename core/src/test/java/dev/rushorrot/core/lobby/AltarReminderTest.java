@@ -80,16 +80,16 @@ class AltarReminderTest {
     @Test void totemLinesAndTheReturnNoticeAreTheOwners() {
         var shelf = WitchTotemText.shelf(new dev.rushorrot.core.round.TotemTrade.Availability(java.util.Set.of(), 0), 3, 200);
         assertFalse(shelf.soldOut());
-        assertEquals(java.util.List.of("女巫手上有 **3** 个", "换到后可以在复生祭坛复生"), shelf.lore());
+        assertEquals(java.util.List.of("女巫这有 **3** 个", "换到后可以在复生祭坛复生"), shelf.lore());
         var both = WitchTotemText.shelf(new dev.rushorrot.core.round.TotemTrade.Availability(java.util.Set.of(
                 dev.rushorrot.core.round.TotemTrade.Obstacle.SPEND_SHORT, dev.rushorrot.core.round.TotemTrade.Obstacle.OUT_OF_STOCK), 50), 0, 200);
         assertTrue(both.soldOut());
-        assertEquals(java.util.List.of("在我这里消费满 **200** 怪物币才可以兑换这个哦 ~（还差 **50**）", "女巫手上还没有命运图腾",
+        assertEquals(java.util.List.of("在我这里消费满 **200** 怪物币才可以兑换这个哦 ~（还差 **50**）", "女巫这还没有命运图腾",
                 "换到后可以在复生祭坛复生"), both.lore());
         var broke = WitchTotemText.shelf(new dev.rushorrot.core.round.TotemTrade.Availability(java.util.Set.of(
                 dev.rushorrot.core.round.TotemTrade.Obstacle.NOT_ENOUGH_COINS), 0), 1, 200);
         assertTrue(broke.soldOut());
-        assertEquals(java.util.List.of("女巫手上有 **1** 个", "换到后可以在复生祭坛复生"), broke.lore(),
+        assertEquals(java.util.List.of("女巫这有 **1** 个", "换到后可以在复生祭坛复生"), broke.lore(),
                 "Short only of the coin it costs: no reason of its own, struck out all the same");
         assertEquals("女巫那里多了 **2** 个命运图腾 · 在她那里消费满 **200** 怪物币可换取", WitchTotemText.stocked(2, 200));
         assertEquals(MerchantRecord.NONE, holder(MonsterWallet.EMPTY, Deeds.NONE).merchant());

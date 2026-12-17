@@ -61,9 +61,7 @@ public final class TotemFortressCourse {
         /** {@link dev.rushorrot.core.round.TotemFortressText#SPENT}. */
         SPENT,
         /** Entering the nether with a totem, none of it in hand: {@link dev.rushorrot.core.round.TotemFortressText#TAKE_UP}. */
-        TAKE_UP,
-        /** Entering the nether with a totem in hand: {@link dev.rushorrot.core.round.TotemFortressText#HELD}. */
-        HELD
+        TAKE_UP
     }
 
     /** One tick's outcome: where the bowtie points, the standing line, and the one-shot line owed. */
@@ -137,10 +135,10 @@ public final class TotemFortressCourse {
 
     /**
      * The one-shot line for a receiver who just came into the nether from another dimension: how to have the totem point
-     * at a fortress when one is carried but not held, what the bowtie stands for when one is held, nothing without one.
+     * at a fortress when one is carried but not held; nothing when one is held, since the bearing already shows, or
+     * without one.
      */
     public static Optional<Cue> entered(boolean holding, int charges) {
-        if (charges <= 0) return Optional.empty();
-        return Optional.of(holding ? Cue.HELD : Cue.TAKE_UP);
+        return charges > 0 && !holding ? Optional.of(Cue.TAKE_UP) : Optional.empty();
     }
 }

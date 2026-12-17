@@ -176,6 +176,18 @@ public final class CampArrivalsGameTest {
     }
 
     @GameTest(maxTicks = 200)
+    public void aHumanGrantedATotemIsToldItsBlessingAndTheRise(GameTestHelper test) {
+        play(test, f -> {
+            int before = dev.rushorrot.core.round.Bounty.stars(f.round().rules(), f.round().participants().get(f.alice.id()));
+            f.accept(f.engine.proposeAdminGrantRevival(UUID.randomUUID(), f.id, f.alice.id(), 1, 0, 1));
+            int after = dev.rushorrot.core.round.Bounty.stars(f.round().rules(), f.round().participants().get(f.alice.id()));
+            test.assertTrue(after > before, "One totem raises Alice's bounty: " + before + " -> " + after);
+            test.assertValueEqual(f.bar(f.alice), "命运图腾开始护佑你 · 悬赏升至 " + dev.rushorrot.core.round.Bounty.starText(after),
+                    "An administrator's grant reads as a pickup does");
+        });
+    }
+
+    @GameTest(maxTicks = 200)
     public void aHumanReadsWhoEndedItsLife(GameTestHelper test) {
         play(test, f -> {
             f.unload(f.alice);

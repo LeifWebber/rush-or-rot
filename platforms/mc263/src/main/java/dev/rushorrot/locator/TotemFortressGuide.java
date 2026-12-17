@@ -230,7 +230,6 @@ public final class TotemFortressGuide {
             case CAGES_GONE -> TotemFortressText.CAGES_GONE;
             case SPENT -> TotemFortressText.SPENT;
             case TAKE_UP -> TotemFortressText.TAKE_UP;
-            case HELD -> TotemFortressText.HELD;
         };
     }
 
