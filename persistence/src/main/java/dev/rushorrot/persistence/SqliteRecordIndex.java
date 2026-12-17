@@ -14,37 +14,53 @@ final class SqliteRecordIndex {
     private final String modVersion;
     SqliteRecordIndex(Connection connection, String modVersion) { this.connection = connection; this.modVersion = modVersion; }
 
+    /*
+     * The records' tables that a records migration rebuilds, each with {@code %s} for its name: schema 10 had them reference
+     * the live round snapshots, which records schema 11 no longer does. Their indexes are recreated after a rebuild.
+     */
+    static final String HISTORY_ROUNDS = """
+        CREATE TABLE %s (
+          round_id TEXT PRIMARY KEY,
+          round_sequence INTEGER NOT NULL UNIQUE,
+          challenge_millis INTEGER NOT NULL, eligible INTEGER NOT NULL CHECK(eligible IN (0,1)),
+          trusted_winner INTEGER NOT NULL CHECK(trusted_winner IN (0,1)),
+          edition INTEGER NOT NULL DEFAULT 1 CHECK(edition BETWEEN 1 AND 1001),
+          payload BLOB NOT NULL, payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32),
+          winner_id TEXT, rush_or_rot_version TEXT NOT NULL,
+          voided INTEGER NOT NULL DEFAULT 0 CHECK(voided IN (0,1)),
+          corrected INTEGER NOT NULL DEFAULT 0 CHECK(corrected IN (0,1)))
+        """;
+    static final String PARTICIPANT_RECORDS = """
+        CREATE TABLE %s (
+          round_id TEXT NOT NULL, player_id TEXT NOT NULL,
+          life_sequence INTEGER NOT NULL, first_end_nanos INTEGER, payload BLOB NOT NULL,
+          payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32), PRIMARY KEY(round_id,player_id))
+        """;
+    static final String PROGRESS_EVENTS = """
+        CREATE TABLE %s (
+          sequence INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT NOT NULL UNIQUE,
+          round_id TEXT NOT NULL,player_id TEXT NOT NULL,
+          payload BLOB NOT NULL,write_digest BLOB NOT NULL CHECK(length(write_digest)=32))
+        """;
+    static final List<String> HISTORY_ROUNDS_INDEXES = List.of(
+            "CREATE INDEX history_by_winner ON history_rounds(winner_id,round_sequence)",
+            "CREATE INDEX history_fastest ON history_rounds(eligible,winner_id,challenge_millis,round_sequence)",
+            "CREATE INDEX history_crowned ON history_rounds(round_sequence) WHERE winner_id IS NOT NULL");
+    static final List<String> PARTICIPANT_RECORDS_INDEXES = List.of(
+            "CREATE INDEX participant_end_entries ON participant_records(round_id,first_end_nanos)",
+            "CREATE INDEX participant_by_player ON participant_records(player_id,round_id)");
+
     /**
      * The settled-round index and its records: history, participants, progress, the report ledger, finisher looks, crown
-     * ceremonies and seasons. Created once with the schema, inside the caller's transaction.
+     * ceremonies and seasons. Created once with the schema, inside the caller's transaction. Participants and progress
+     * are written while their round is still in play: a live reset deletes those of a round that never settled.
      */
     void createTables() throws SQLException {
         try (var sql = connection.createStatement()) {
-            sql.execute("""
-                CREATE TABLE history_rounds (
-                  round_id TEXT PRIMARY KEY REFERENCES round_snapshots(round_id),
-                  round_sequence INTEGER NOT NULL UNIQUE,
-                  challenge_millis INTEGER NOT NULL, eligible INTEGER NOT NULL CHECK(eligible IN (0,1)),
-                  trusted_winner INTEGER NOT NULL CHECK(trusted_winner IN (0,1)),
-                  edition INTEGER NOT NULL DEFAULT 1 CHECK(edition BETWEEN 1 AND 1001),
-                  payload BLOB NOT NULL, payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32),
-                  winner_id TEXT, rush_or_rot_version TEXT NOT NULL,
-                  voided INTEGER NOT NULL DEFAULT 0 CHECK(voided IN (0,1)),
-                  corrected INTEGER NOT NULL DEFAULT 0 CHECK(corrected IN (0,1)))
-                """);
-            sql.execute("""
-                CREATE TABLE participant_records (
-                  round_id TEXT NOT NULL REFERENCES round_snapshots(round_id), player_id TEXT NOT NULL,
-                  life_sequence INTEGER NOT NULL, first_end_nanos INTEGER, payload BLOB NOT NULL,
-                  payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32), PRIMARY KEY(round_id,player_id))
-                """);
-            sql.execute("""
-                CREATE TABLE progress_events (
-                  sequence INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT NOT NULL UNIQUE,
-                  round_id TEXT NOT NULL REFERENCES round_snapshots(round_id),player_id TEXT NOT NULL,
-                  payload BLOB NOT NULL,write_digest BLOB NOT NULL CHECK(length(write_digest)=32))
-                """);
-            sql.execute("CREATE INDEX participant_end_entries ON participant_records(round_id,first_end_nanos)");
+            sql.execute(HISTORY_ROUNDS.formatted("history_rounds"));
+            sql.execute(PARTICIPANT_RECORDS.formatted("participant_records"));
+            sql.execute(PROGRESS_EVENTS.formatted("progress_events"));
+            for (String index : PARTICIPANT_RECORDS_INDEXES) sql.execute(index);
             sql.execute("""
                 CREATE TABLE round_advancements (
                   round_id TEXT NOT NULL,player_id TEXT NOT NULL,advancement_id TEXT NOT NULL,
@@ -67,10 +83,7 @@ final class SqliteRecordIndex {
                   claim_digest BLOB NOT NULL CHECK(length(claim_digest)=32), PRIMARY KEY(player_id,round_id,edition))
                 """);
             sql.execute("CREATE INDEX advancement_fingerprint_lookup ON advancement_sets(round_id,fingerprint)");
-            sql.execute("CREATE INDEX history_by_winner ON history_rounds(winner_id,round_sequence)");
-            sql.execute("CREATE INDEX history_fastest ON history_rounds(eligible,winner_id,challenge_millis,round_sequence)");
-            sql.execute("CREATE INDEX history_crowned ON history_rounds(round_sequence) WHERE winner_id IS NOT NULL");
-            sql.execute("CREATE INDEX participant_by_player ON participant_records(player_id,round_id)");
+            for (String index : HISTORY_ROUNDS_INDEXES) sql.execute(index);
             sql.execute("""
                 CREATE TABLE round_finishers (
                   round_id TEXT PRIMARY KEY REFERENCES history_rounds(round_id), player_id TEXT NOT NULL,
@@ -90,23 +103,58 @@ final class SqliteRecordIndex {
                   operation_id TEXT NOT NULL REFERENCES admin_audits(operation_id))
                 """);
         }
+        createEditionTables();
     }
 
-    /** The indexed winner: a result's winner once established, otherwise none. */
-    static UUID winner(RoundSnapshot snapshot, boolean trusted) { return winner(snapshot, trusted, false); }
-
-    /** The indexed winner, {@link RoundHistory#effectiveWinner}: nobody for a voided round. */
-    static UUID winner(RoundSnapshot snapshot, boolean trusted, boolean voided) {
-        return trusted && !voided ? snapshot.result().winner() : null;
+    /**
+     * The tables records version 12 added: each season's edition (the build it started under; the first season's too,
+     * which has no row in {@code seasons}) and the season notices players have seen. Created with the schema, and by the
+     * migration from 11, inside the caller's transaction.
+     */
+    void createEditionTables() throws SQLException {
+        try (var sql = connection.createStatement()) {
+            sql.execute("""
+                CREATE TABLE season_editions (
+                  season INTEGER PRIMARY KEY CHECK(season>=1), mod_version TEXT NOT NULL, rules_version TEXT NOT NULL,
+                  automatic INTEGER NOT NULL CHECK(automatic IN (0,1)),
+                  edition_digest BLOB NOT NULL CHECK(length(edition_digest)=32))
+                """);
+            // Which players have been told a season opened: a plain fact, as the crown ceremonies are.
+            sql.execute("""
+                CREATE TABLE season_notices (
+                  season INTEGER NOT NULL CHECK(season>=1), player_id TEXT NOT NULL, PRIMARY KEY(season,player_id))
+                """);
+        }
     }
 
-    /** The board's rule, {@link RoundHistory#leaderboardEligible}, from the stored projection. */
-    static boolean eligible(RoundSnapshot snapshot, boolean trusted) { return eligible(snapshot, trusted, false); }
+    /**
+     * Deletes what rounds that never settled left in the records (participants, progress, advancements), as a live reset
+     * does once their snapshots are gone. Settled rounds and every audit are kept.
+     */
+    void deleteUnsettled() throws SQLException {
+        try (var sql = connection.createStatement()) {
+            for (String table : List.of("round_advancements", "advancement_sets", "participant_records", "progress_events")) {
+                sql.execute("DELETE FROM " + table + " WHERE round_id NOT IN (SELECT round_id FROM history_rounds)");
+            }
+        }
+    }
 
-    /** The board's rule for a projection that may be voided: a voided round is never on the board. */
-    static boolean eligible(RoundSnapshot snapshot, boolean trusted, boolean voided) {
-        return !voided && snapshot.result().kind() == RoundResult.Kind.COMPLETED && snapshot.result().winner() != null
-                && trusted && !snapshot.timingUncertain();
+    /** The highest settled round sequence, 0 before any round settled. */
+    long lastSettledSequence() throws SQLException {
+        try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT COALESCE(MAX(round_sequence),0) FROM history_rounds")) {
+            rows.next(); return rows.getLong(1);
+        }
+    }
+
+    /** The indexed winner, {@link RoundHistory#effectiveWinner}: a result's winner once established, nobody for a voided round. */
+    static UUID winner(RoundRecord record, boolean trusted, boolean voided) {
+        return trusted && !voided ? record.result().winner() : null;
+    }
+
+    /** The board's rule, {@link RoundHistory#leaderboardEligible}, for a projection that may be voided. */
+    static boolean eligible(RoundRecord record, boolean trusted, boolean voided) {
+        return !voided && record.result().kind() == RoundResult.Kind.COMPLETED && record.result().winner() != null
+                && trusted && !record.timingUncertain();
     }
 
     /**
@@ -125,13 +173,14 @@ final class SqliteRecordIndex {
     /**
      * Index one committed snapshot. {@code firstDragonId} is present only for the terminal commit of a first-dragon kill,
      * whose winner the causal evidence establishes and whose damage evidence names the 屠龙功臣. The running build's
-     * version is recorded with the history of a round it settles. {@code snapshot} is {@code write}'s payload, which the
-     * store decoded and matched to the write's round and version tags before its transaction began.
+     * version is recorded with the history of a round it settles. {@code snapshot} is the committed write's payload, which
+     * the store decoded and matched to the write's round and version tags before its transaction began. Returns the history's
+     * original when this commit settled the round, for the caller to capture in the same transaction; otherwise empty.
      */
-    void index(SnapshotWrite write, RoundSnapshot snapshot, UUID firstDragonId) throws SQLException {
+    Optional<SettledOriginal> index(RoundSnapshot snapshot, UUID firstDragonId) throws SQLException {
         // The first terminal commit owns immutable participant facts and result data. Only existence matters here: a stored
         // history row is verified on every read, so the commit path does not decode it again.
-        if (hasHistory(snapshot.roundId())) return;
+        if (hasHistory(snapshot.roundId())) return Optional.empty();
         Map<UUID, DragonShare> dragon = snapshot.result() != null && firstDragonId != null
                 ? dragonShares(snapshot.roundId(), firstDragonId) : Map.of();
         for (Participant participant : snapshot.participants().values()) {
@@ -160,21 +209,26 @@ final class SqliteRecordIndex {
                     share == null ? 0 : share.damage(), share == null ? null : share.lastSequence());
             saveParticipant(snapshot.roundId(), record, participant.lifeSequence());
         }
-        if (snapshot.result() != null) {
-            boolean trusted = firstDragonId != null && snapshot.result().winner() != null;
-            UUID winner = winner(snapshot, trusted);
-            try (var statement = connection.prepareStatement("""
-                INSERT INTO history_rounds(round_id,round_sequence,challenge_millis,eligible,trusted_winner,winner_id,rush_or_rot_version,payload,payload_digest)
-                VALUES (?,?,?,?,?,?,?,?,?)
-                """)) {
-                statement.setString(1, snapshot.roundId().toString()); statement.setLong(2, snapshot.sequence());
-                statement.setLong(3, snapshot.challengeMillis()); statement.setBoolean(4, eligible(snapshot, trusted));
-                statement.setBoolean(5, trusted); statement.setString(6, winner == null ? null : winner.toString());
-                statement.setString(7, modVersion); statement.setBytes(8, write.payload());
-                statement.setBytes(9, RecordEncoding.historyDigest(write.payload(), trusted)); statement.executeUpdate();
-            }
+        if (snapshot.result() == null) return Optional.empty();
+        boolean evidence = firstDragonId != null, trusted = evidence && snapshot.result().winner() != null;
+        var record = RoundRecord.of(snapshot);
+        byte[] payload = RecordEncoding.roundRecord(record);
+        UUID winner = winner(record, trusted, false);
+        try (var statement = connection.prepareStatement("""
+            INSERT INTO history_rounds(round_id,round_sequence,challenge_millis,eligible,trusted_winner,winner_id,rush_or_rot_version,payload,payload_digest)
+            VALUES (?,?,?,?,?,?,?,?,?)
+            """)) {
+            statement.setString(1, record.roundId().toString()); statement.setLong(2, record.sequence());
+            statement.setLong(3, record.challengeMillis()); statement.setBoolean(4, eligible(record, trusted, false));
+            statement.setBoolean(5, trusted); statement.setString(6, winner == null ? null : winner.toString());
+            statement.setString(7, modVersion); statement.setBytes(8, payload);
+            statement.setBytes(9, RecordEncoding.historyDigest(payload, trusted)); statement.executeUpdate();
         }
+        return Optional.of(new SettledOriginal(record.roundId(), payload, trusted, evidence));
     }
+
+    /** A history as it was first written, with whether its round settled through first-dragon evidence. */
+    record SettledOriginal(UUID roundId, byte[] payload, boolean trusted, boolean firstDragonEvidence) {}
 
     /** Human-attributed damage per player on {@code dragon}, from every COMBAT evidence row of the round. */
     private Map<UUID, DragonShare> dragonShares(UUID round, UUID dragon) throws SQLException {
@@ -272,6 +326,14 @@ final class SqliteRecordIndex {
         }
         return List.copyOf(result);
     }
+    /** Every settled round, by sequence: for a migration's verification, which reads them all once. */
+    List<RoundHistory> allHistories() throws SQLException {
+        var result = new ArrayList<RoundHistory>();
+        try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT * FROM history_rounds ORDER BY round_sequence")) {
+            while (rows.next()) result.add(history(rows));
+        }
+        return List.copyOf(result);
+    }
     /** Which settled round {@link #bySequence} finds relative to a sequence: that one, the nearest before it, or the nearest after it. */
     enum SequenceMatch {
         AT("=?"), BEFORE("<? ORDER BY round_sequence DESC LIMIT 1"), AFTER(">? ORDER BY round_sequence LIMIT 1");
@@ -362,18 +424,18 @@ final class SqliteRecordIndex {
         boolean corrected = rows.getBoolean("corrected");
         try { digest(RecordEncoding.historyDigest(payload, trusted, edition, voided), rows.getBytes("payload_digest"), "History"); }
         catch (IllegalArgumentException invalid) { throw new SQLException("Invalid voided history", invalid); }
-        RoundSnapshot snapshot;
-        try { snapshot = RoundSnapshotCodec.decode(payload); } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history snapshot", invalid); }
-        if (snapshot.result() == null || !snapshot.roundId().toString().equals(rows.getString("round_id"))
-                || snapshot.sequence() != rows.getLong("round_sequence")
-                || snapshot.challengeMillis() != rows.getLong("challenge_millis")
-                || !Objects.equals(Objects.toString(winner(snapshot, trusted, voided), null), rows.getString("winner_id"))) {
+        RoundRecord record;
+        try { record = RecordEncoding.roundRecord(payload); } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history record", invalid); }
+        if (!record.roundId().toString().equals(rows.getString("round_id"))
+                || record.sequence() != rows.getLong("round_sequence")
+                || record.challengeMillis() != rows.getLong("challenge_millis")
+                || !Objects.equals(Objects.toString(winner(record, trusted, voided), null), rows.getString("winner_id"))) {
             throw new SQLException("History index tags do not match");
         }
         RoundHistory value;
         try {
-            value = new RoundHistory(snapshot.roundId(), snapshot.sequence(), snapshot.seed(), snapshot.rules(), snapshot.result(),
-                    snapshot.challengeNanos(), snapshot.timingUncertain(), trusted, edition, fingerprints(snapshot.roundId()), voided, corrected);
+            value = new RoundHistory(record.roundId(), record.sequence(), record.seed(), record.rules(), record.result(),
+                    record.challengeNanos(), record.timingUncertain(), trusted, edition, fingerprints(record.roundId()), voided, corrected);
         } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid history projection", invalid); }
         if (value.leaderboardEligible() != rows.getBoolean("eligible")) throw new SQLException("History eligibility does not match");
         return value;
@@ -644,6 +706,57 @@ final class SqliteRecordIndex {
             statement.executeUpdate();
         }
     }
+    // ---- Season editions and notices: the build each season started under, and who has been told of it ----------
+
+    /** Every recorded edition by season, each checked against its digest and against the seasons that exist. */
+    List<SeasonEdition> editions() throws SQLException {
+        int seasons = seasons().size();
+        var result = new ArrayList<SeasonEdition>();
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("SELECT * FROM season_editions ORDER BY season")) {
+            while (rows.next()) {
+                SeasonEdition edition;
+                try {
+                    edition = new SeasonEdition(rows.getInt("season"), rows.getString("mod_version"), rows.getString("rules_version"),
+                            rows.getBoolean("automatic"));
+                } catch (IllegalArgumentException | NullPointerException invalid) { throw new SQLException("Invalid season edition", invalid); }
+                if (edition.season() > seasons) throw new SQLException("Season edition of a season that never started: " + edition.season());
+                digest(WriteDigest.payload(RecordEncoding.edition(edition)), rows.getBytes("edition_digest"), "Season edition");
+                result.add(edition);
+            }
+        }
+        return List.copyOf(result);
+    }
+    Optional<SeasonEdition> edition(int season) throws SQLException {
+        return editions().stream().filter(edition -> edition.season() == season).findFirst();
+    }
+    /** Writes {@code edition} over any its season had. */
+    void putEdition(SeasonEdition edition) throws SQLException {
+        try (var statement = connection.prepareStatement("""
+                INSERT INTO season_editions VALUES (?,?,?,?,?) ON CONFLICT(season) DO UPDATE SET
+                mod_version=excluded.mod_version,rules_version=excluded.rules_version,automatic=excluded.automatic,
+                edition_digest=excluded.edition_digest
+                """)) {
+            statement.setInt(1, edition.season()); statement.setString(2, edition.modVersion());
+            statement.setString(3, edition.rulesVersion()); statement.setBoolean(4, edition.automatic());
+            statement.setBytes(5, WriteDigest.payload(RecordEncoding.edition(edition)));
+            statement.executeUpdate();
+        }
+    }
+    boolean noticeSeen(int season, UUID player) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT 1 FROM season_notices WHERE season=? AND player_id=?")) {
+            statement.setInt(1, season); statement.setString(2, player.toString());
+            try (var rows = statement.executeQuery()) { return rows.next(); }
+        }
+    }
+    /** Records that {@code player} has seen the notice of {@code season}; false when it was already recorded. */
+    boolean markNoticeSeen(int season, UUID player) throws SQLException {
+        try (var statement = connection.prepareStatement("INSERT INTO season_notices VALUES (?,?) ON CONFLICT(season,player_id) DO NOTHING")) {
+            statement.setInt(1, season); statement.setString(2, player.toString());
+            return statement.executeUpdate() == 1;
+        }
+    }
+
     /** The rounds of {@code season}, given every season in order. */
     static Span span(List<Season> seasons, int season) {
         for (int index = 0; index < seasons.size(); index++) {

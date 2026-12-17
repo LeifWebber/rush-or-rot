@@ -112,7 +112,7 @@ class RequestQueueSessionTest {
             assertEquals(123 + TimeUnit.SECONDS.toNanos(3), settled.challengeNanos(), "Timed at the dragon's death, not at the commit");
             assertEquals(10, coins(session));
         }
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertEquals(human, saved.result().winner());
             assertEquals(10, saved.participants().get(monster).wallet().coins());
@@ -338,7 +338,7 @@ class RequestQueueSessionTest {
         }));
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, players, true, false, null);
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE"));
         }
         return path;
@@ -349,7 +349,7 @@ class RequestQueueSessionTest {
         var path = temporary.toRealPath().resolve("waiting.sqlite");
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.WAITING,
                 PauseReason.SERVER_STOPPED, 0, 0, Map.of(), true, false, null);
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE"));
         }
         return path;

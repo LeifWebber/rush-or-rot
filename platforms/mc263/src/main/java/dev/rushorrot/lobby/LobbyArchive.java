@@ -11,6 +11,7 @@ import dev.rushorrot.core.record.LeaderboardEntry;
 import net.minecraft.server.dialog.MultiActionDialog;
 import dev.rushorrot.core.record.RoundListing;
 import dev.rushorrot.core.record.Season;
+import dev.rushorrot.core.record.SeasonEdition;
 import dev.rushorrot.dialog.DialogClicks;
 import dev.rushorrot.notice.Notices;
 import dev.rushorrot.record.ArchiveIndexPages;
@@ -79,6 +80,8 @@ public final class LobbyArchive extends PacketBooth<LobbyArchive.ArchiveStand, P
         CompletionStage<List<RoundListing>> rounds(int limit, int offset);
         /** The seasons before the one in play, latest first. */
         CompletionStage<List<Season>> pastSeasons();
+        /** The build each season started under, by season number; a season without one is absent. */
+        CompletionStage<Map<Integer, SeasonEdition>> seasonEditions();
         /** The head of {@code season}'s fastest-clear board, at most {@code limit} places. */
         CompletionStage<List<LeaderboardEntry>> fastest(int season, int limit);
         /** A page of {@code season}'s settled rounds, the latest first. */
@@ -376,7 +379,7 @@ public final class LobbyArchive extends PacketBooth<LobbyArchive.ArchiveStand, P
         if (listing.get(player.getUUID()) == player.connection) return;
         listing.put(player.getUUID(), player.connection);
         pacing.use(player.level().getServer().getTickCount());
-        answer(player, attempt(() -> source.pastSeasons().thenApply(ArchiveIndexPages::seasons)));
+        answer(player, attempt(() -> source.pastSeasons().thenCombine(source.seasonEditions(), ArchiveIndexPages::seasons)));
     }
 
     /** One past season's final board and a page of its rounds; a season that has not ended answers as unreadable. */
@@ -387,9 +390,12 @@ public final class LobbyArchive extends PacketBooth<LobbyArchive.ArchiveStand, P
         answer(player, attempt(() -> source.pastSeasons().thenCompose(past -> {
             var season = past.stream().filter(s -> s.number() == number).findFirst()
                     .orElseThrow(() -> new IllegalArgumentException("Not a past season: " + number));
-            return source.fastest(number, ArchiveIndexPages.SEASON_BOARD)
-                    .thenCombine(source.rounds(number, ArchiveIndexPages.PAGE + 1, (page - 1) * ArchiveIndexPages.PAGE),
-                            (board, rows) -> ArchiveIndexPages.season(season, board, rows, page));
+            return source.seasonEditions().thenCompose(editions -> {
+                var edition = Optional.ofNullable(editions.get(number));
+                return source.fastest(number, ArchiveIndexPages.SEASON_BOARD)
+                        .thenCombine(source.rounds(number, ArchiveIndexPages.PAGE + 1, (page - 1) * ArchiveIndexPages.PAGE),
+                                (board, rows) -> ArchiveIndexPages.season(season, edition, board, rows, page));
+            });
         })));
     }
 

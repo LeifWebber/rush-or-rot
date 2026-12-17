@@ -220,7 +220,7 @@ class TotemSaveSessionTest {
         assertTrue(session.totemSaves().capture(round, human, 1, Optional.empty(), Optional.empty()));
         session.close();
         assertEquals(0, session.totemSaves().pending(human));
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertEquals(0, saved.participants().get(human).revivalCharges(), "Both saves were written before the stop");
         }
@@ -249,7 +249,7 @@ class TotemSaveSessionTest {
         var rules = RulesConfig.defaults();
         var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null);
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE")));
         }
         return path;

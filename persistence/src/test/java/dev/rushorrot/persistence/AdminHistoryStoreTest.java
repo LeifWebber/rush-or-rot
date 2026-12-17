@@ -28,7 +28,7 @@ class AdminHistoryStoreTest {
 
     @Test void snapshotAuditIsAtomicIdempotentAndOperationIdentityIncludesEveryAuditField() throws Exception {
         Path db = database(); UUID operation = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(db, "test")) {
+        try (var store = new SqliteRoundStore(db, "test", "test")) {
             create(store); var before = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
             var after = snapshot(before, 1, null, 200, false);
             var write = new SnapshotWrite(round, 0, 1, RoundSnapshotCodec.encode(after), operation, "ADMIN_CHECKPOINT");
@@ -49,12 +49,12 @@ class AdminHistoryStoreTest {
             assertEquals(CommitResult.STALE, store.commitAdmin(stale, audit(stale.eventId(), "CHECKPOINT", "0", "1")));
             assertEquals(1, store.audits(null, 10, 0).size());
         }
-        try (var store = new SqliteRoundStore(db, "test")) { assertEquals(1, store.audits(round, 10, 0).size()); }
+        try (var store = new SqliteRoundStore(db, "test", "test")) { assertEquals(1, store.audits(round, 10, 0).size()); }
     }
 
     @Test void auditFailureRollsBackSnapshotAndPreparedOperationsWithRetry() throws Exception {
         Path db = database();
-        try (var store = new SqliteRoundStore(db, "test"); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+        try (var store = new SqliteRoundStore(db, "test", "test"); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             create(store); var before = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
             UUID operation = UUID.randomUUID();
             var write = new SnapshotWrite(round, 0, 1, RoundSnapshotCodec.encode(snapshot(before, 1, null, 200, false)), operation,
@@ -73,7 +73,7 @@ class AdminHistoryStoreTest {
 
     @Test void standaloneAuditUsesSharedIdentityNamespaceAndReadOnlyBoundedQueries() throws Exception {
         Path db = database();
-        try (var store = new SqliteRoundStore(db, "test"); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+        try (var store = new SqliteRoundStore(db, "test", "test"); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             create(store); UUID operation = UUID.randomUUID(); var audit = audit(operation, "VERIFY_READ", "unchanged", "unchanged");
             assertEquals(CommitResult.APPLIED, store.recordAdminAudit(audit)); assertEquals(CommitResult.DUPLICATE, store.recordAdminAudit(audit));
             assertThrows(EventCollisionException.class, () -> store.recordEvidence(new EvidenceWrite(round, operation, "COMBAT", TestPayloads.combat(round, operation, 1))));
@@ -94,7 +94,7 @@ class AdminHistoryStoreTest {
     @Test void correctionAndExplicitVerificationAppendNewEditionsPreservingOriginalEvidenceAndBooks() throws Exception {
         Path db = database(); HistoryRevision correction;
         byte[] snapshotBytes, terminalBytes, evidenceBytes;
-        try (var store = new SqliteRoundStore(db, "test")) {
+        try (var store = new SqliteRoundStore(db, "test", "test")) {
             create(store); finish(store, true, false);
             snapshotBytes = store.load(round).orElseThrow().payload(); terminalBytes = store.terminal(round).orElseThrow().snapshot().payload();
             evidenceBytes = store.terminal(round).orElseThrow().evidence().payload();
@@ -126,7 +126,7 @@ class AdminHistoryStoreTest {
             assertEquals(2, store.historyRevisions(round, 10, 0).size()); assertEquals(2, store.audits(round, 10, 0).size());
             assertEquals(CommitResult.DUPLICATE, store.reviseHistory(correction, audit));
         }
-        try (var store = new SqliteRoundStore(db, "test")) {
+        try (var store = new SqliteRoundStore(db, "test", "test")) {
             assertEquals(3, store.history(10, 0).getFirst().edition());
             assertEquals(2, store.latestAutomaticBookClaim(player).orElseThrow().edition());
             assertArrayEquals(snapshotBytes, store.load(round).orElseThrow().payload());
@@ -135,7 +135,7 @@ class AdminHistoryStoreTest {
 
     @Test void revisionCasRejectsCompetingAdministratorAndChangedRetryWithoutAudit() throws Exception {
         Path db = database();
-        try (var first = new SqliteRoundStore(db, "test"); var second = new SqliteRoundStore(db, "test")) {
+        try (var first = new SqliteRoundStore(db, "test", "test"); var second = new SqliteRoundStore(db, "test", "test")) {
             create(first); finish(first, true, false);
             var a = revision(1, 5_000_000, false, HistoryRevision.Action.CORRECT, player);
             var b = revision(1, 3_000_000, false, HistoryRevision.Action.CORRECT, player);
@@ -150,7 +150,7 @@ class AdminHistoryStoreTest {
 
     @Test void failedHistoryProjectionTransactionLeavesNeitherAuditNorRevisionAndSameRetryApplies() throws Exception {
         Path db = database();
-        try (var store = new SqliteRoundStore(db, "test"); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+        try (var store = new SqliteRoundStore(db, "test", "test"); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             create(store); finish(store, true, false);
             var request = revision(1, 5_000_000, false, HistoryRevision.Action.CORRECT, player);
             var audit = audit(request.operationId(), "HISTORY_CORRECT", "old", "new");
@@ -164,7 +164,7 @@ class AdminHistoryStoreTest {
 
     @Test void unknownOriginalWinnerIsEstablishedOnlyByAnOwnersCorrectionAndNeverByVerification() throws Exception {
         Path db = database();
-        try (var store = new SqliteRoundStore(db, "test")) {
+        try (var store = new SqliteRoundStore(db, "test", "test")) {
             create(store); finish(store, false, false);
             var verification = revision(1, 5_000_000, false, HistoryRevision.Action.VERIFY, player);
             assertThrows(IllegalArgumentException.class, () -> store.reviseHistory(verification, audit(verification.operationId(), "HISTORY_VERIFY", "unknown", "verified")));
@@ -175,7 +175,7 @@ class AdminHistoryStoreTest {
             assertEquals(1, store.audits(round, 10, 0).size());
         }
         Path unproven = directory.toRealPath().resolve("unproven.sqlite");
-        try (var store = new SqliteRoundStore(unproven, "test")) {
+        try (var store = new SqliteRoundStore(unproven, "test", "test")) {
             create(store); var before = RoundSnapshotCodec.decode(store.load(round).orElseThrow().payload());
             var completion = snapshot(before, 1, new RoundResult(RoundResult.Kind.COMPLETED, player, "no evidence"), 10_000_000, false);
             store.commit(new SnapshotWrite(round, 0, 1, RoundSnapshotCodec.encode(completion), UUID.randomUUID(), "FINISH"));
@@ -187,7 +187,7 @@ class AdminHistoryStoreTest {
 
     @Test void verificationCanResolveUncertainTimingButCannotChangeTrustedFirstDragonWinner() throws Exception {
         Path db = database();
-        try (var store = new SqliteRoundStore(db, "test")) {
+        try (var store = new SqliteRoundStore(db, "test", "test")) {
             create(store); finish(store, true, true);
             assertTrue(store.leaderboard(10, 0).isEmpty());
             var request = revision(1, 9_000_000, false, HistoryRevision.Action.VERIFY, player);
@@ -201,7 +201,7 @@ class AdminHistoryStoreTest {
 
     @Test void revisedHistoryTamperingOrMissingRevisionOrCorruptedEvidenceFailsVerification() throws Exception {
         Path db = database();
-        try (var store = new SqliteRoundStore(db, "test"); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
+        try (var store = new SqliteRoundStore(db, "test", "test"); var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
             create(store); finish(store, true, false);
             var request = revision(1, 5_000_000, false, HistoryRevision.Action.CORRECT, player);
             store.reviseHistory(request, audit(request.operationId(), "HISTORY_CORRECT", "old", "new"));
@@ -209,13 +209,28 @@ class AdminHistoryStoreTest {
             sql.execute("UPDATE history_rounds SET edition=2");
             sql.execute("UPDATE admin_audits SET after_value='forged'"); assertThrows(SQLException.class, () -> store.roundHistory(round));
             sql.execute("UPDATE admin_audits SET after_value='new'");
-            sql.execute("UPDATE round_terminals SET first_dragon_id='00000000-0000-0000-0000-000000000000'");
+            // The original's first-dragon evidence flag is under its digest...
+            sql.execute("UPDATE history_originals SET first_dragon_evidence=0");
             assertThrows(SQLException.class, () -> store.roundHistory(round));
-            try (var statement = raw.prepareStatement("UPDATE round_terminals SET first_dragon_id=?")) {
-                statement.setString(1, dragon.toString()); statement.executeUpdate();
+            // ...and a trusted original without it is refused even with the digest made to agree.
+            byte[] original;
+            try (var rows = sql.executeQuery("SELECT payload FROM history_originals")) { rows.next(); original = rows.getBytes(1); }
+            try (var statement = raw.prepareStatement("UPDATE history_originals SET payload_digest=?")) {
+                statement.setBytes(1, RecordEncoding.originalDigest(original, true, false)); statement.executeUpdate();
             }
+            var unproven = assertThrows(SQLException.class, () -> store.roundHistory(round));
+            assertTrue(unproven.getMessage().contains("no original first-dragon evidence"), unproven.getMessage());
+            try (var statement = raw.prepareStatement("UPDATE history_originals SET first_dragon_evidence=1,payload_digest=?")) {
+                statement.setBytes(1, RecordEncoding.originalDigest(original, true, true)); statement.executeUpdate();
+            }
+            assertEquals(2, store.roundHistory(round).orElseThrow().edition());
+            // The live terminal is no part of the records: damaging it leaves the history readable.
+            sql.execute("UPDATE round_terminals SET first_dragon_id='00000000-0000-0000-0000-000000000000'");
+            assertThrows(SQLException.class, () -> store.terminal(round));
+            assertEquals(2, store.roundHistory(round).orElseThrow().edition());
+            sql.execute("CREATE TEMP TABLE kept AS SELECT before_digest FROM history_revisions");
             sql.execute("UPDATE history_revisions SET before_digest=zeroblob(32)"); assertThrows(SQLException.class, () -> store.roundHistory(round));
-            sql.execute("UPDATE history_revisions SET before_digest=(SELECT payload_digest FROM history_originals WHERE history_originals.round_id=history_revisions.round_id)");
+            sql.execute("UPDATE history_revisions SET before_digest=(SELECT before_digest FROM kept)");
             assertEquals(2, store.roundHistory(round).orElseThrow().edition());
             sql.execute("DELETE FROM history_revisions"); assertThrows(SQLException.class, () -> store.roundHistory(round));
         }
@@ -225,16 +240,22 @@ class AdminHistoryStoreTest {
     @Test void revisionsInBytesTheCurrentEncoderDoesNotWriteStillReplay() throws Exception {
         Path db = foreignRevisedDatabase("foreign.sqlite");
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + db); var sql = raw.createStatement()) {
-            for (String table : List.of("history_originals", "history_rounds", "round_terminals")) {
+            for (String table : List.of("history_originals", "history_rounds")) {
                 try (var rows = sql.executeQuery("SELECT payload FROM " + table)) {
                     assertTrue(rows.next());
                     byte[] stored = rows.getBytes(1);
-                    assertFalse(java.util.Arrays.equals(stored, RoundSnapshotCodec.encode(RoundSnapshotCodec.decode(stored))),
+                    assertFalse(java.util.Arrays.equals(stored, RecordEncoding.roundRecord(RecordEncoding.roundRecord(stored))),
                             table + " holds bytes the current encoder does not write");
                 }
             }
+            try (var rows = sql.executeQuery("SELECT payload FROM round_terminals")) {
+                assertTrue(rows.next());
+                byte[] stored = rows.getBytes(1);
+                assertFalse(java.util.Arrays.equals(stored, RoundSnapshotCodec.encode(RoundSnapshotCodec.decode(stored))),
+                        "round_terminals holds bytes the current encoder does not write");
+            }
         }
-        try (var store = new SqliteRoundStore(db, "test")) {
+        try (var store = new SqliteRoundStore(db, "test", "test")) {
             var history = store.roundHistory(round).orElseThrow();
             assertEquals(5, history.edition()); assertEquals(5_000_000, history.challengeNanos());
             assertEquals(new RoundResult(RoundResult.Kind.COMPLETED, player, "checked result"), history.result());
@@ -253,15 +274,14 @@ class AdminHistoryStoreTest {
     }
 
     @Test void aForeignChainStillRejectsTamperedProjectionsDigestsAndMissingRevisions() throws Exception {
-        record Tamper(String name, String refusal, String[] statements, java.util.function.Function<RoundSnapshot, RoundSnapshot> projection) {}
+        record Tamper(String name, String refusal, String[] statements, java.util.function.Function<RoundRecord, RoundRecord> projection) {}
         String unaudited = "History projection does not match its audited revisions";
-        var forgedTime = new Tamper("time", unaudited, new String[0], s -> projected(s, s.result(), 1_000_000));
+        var forgedTime = new Tamper("time", unaudited, new String[0], r -> r.revised(r.result(), 1_000_000, r.timingUncertain()));
         var forgedResult = new Tamper("result", unaudited, new String[0],
-                s -> projected(s, new RoundResult(RoundResult.Kind.COMPLETED, player, "forged"), s.challengeNanos()));
-        // No index column and no history field carries the snapshot's version: only the replayed snapshot does.
-        var forgedContent = new Tamper("content", "Revised history payload mismatch", new String[0], s -> new RoundSnapshot(s.roundId(),
-                s.sequence(), s.seed(), s.version() + 1, s.rules(), s.phase(), s.pauseReason(), s.challengeNanos(), s.remainingPhaseNanos(),
-                s.participants(), s.cleanShutdown(), s.timingUncertain(), s.result()));
+                r -> r.revised(new RoundResult(RoundResult.Kind.COMPLETED, player, "forged"), r.challengeNanos(), r.timingUncertain()));
+        // No index column carries the seed: only the replayed record does.
+        var forgedContent = new Tamper("content", unaudited, new String[0], r -> new RoundRecord(r.roundId(), r.sequence(), r.seed() + 1,
+                r.difficulty(), r.result(), r.challengeNanos(), r.timingUncertain()));
         var after = new Tamper("after", "digest mismatch", new String[] {"UPDATE history_revisions SET after_digest=zeroblob(32) WHERE edition=3"}, null);
         var before = new Tamper("before", "digest mismatch", new String[] {"UPDATE history_revisions SET before_digest=zeroblob(32) WHERE edition=4"}, null);
         var missing = new Tamper("missing", "digest mismatch", new String[] {"DELETE FROM history_revisions WHERE edition=3"}, null);
@@ -274,11 +294,11 @@ class AdminHistoryStoreTest {
                     try (var rows = sql.executeQuery("SELECT payload FROM history_rounds")) { rows.next(); stored = rows.getBytes(1); }
                     // Forged bytes of the same foreign encoder, with the index and the digest chain made to agree with them:
                     // only the replay of the audited revisions can tell.
-                    var snapshot = tamper.projection().apply(RoundSnapshotCodec.decode(stored));
-                    byte[] forged = ForeignEncoding.of(RoundSnapshotCodec.encode(snapshot));
+                    var record = tamper.projection().apply(RecordEncoding.roundRecord(stored));
+                    byte[] forged = ForeignEncoding.ofRecord(RecordEncoding.roundRecord(record));
                     byte[] sealed = RecordEncoding.historyDigest(forged, true, 5, false);
                     try (var statement = raw.prepareStatement("UPDATE history_rounds SET payload=?,payload_digest=?,challenge_millis=?")) {
-                        statement.setBytes(1, forged); statement.setBytes(2, sealed); statement.setLong(3, snapshot.challengeMillis());
+                        statement.setBytes(1, forged); statement.setBytes(2, sealed); statement.setLong(3, record.challengeMillis());
                         statement.executeUpdate();
                     }
                     try (var statement = raw.prepareStatement("UPDATE history_revisions SET after_digest=? WHERE edition=5")) {
@@ -286,7 +306,7 @@ class AdminHistoryStoreTest {
                     }
                 }
             }
-            try (var store = new SqliteRoundStore(db, "test")) {
+            try (var store = new SqliteRoundStore(db, "test", "test")) {
                 var refused = assertThrows(SQLException.class, () -> store.roundHistory(round), tamper.name());
                 assertTrue(refused.getMessage().contains(tamper.refusal()), tamper.name() + ": " + refused.getMessage());
                 assertThrows(SQLException.class, () -> store.roundCard(round), tamper.name());
@@ -295,12 +315,12 @@ class AdminHistoryStoreTest {
     }
 
     /**
-     * A round settled in {@linkplain ForeignEncoding foreign} bytes, then corrected, verified, voided and restored, every
-     * projection and digest as the build that wrote such bytes left them.
+     * A round settled in {@linkplain ForeignEncoding foreign} snapshot bytes, then corrected, verified, voided and restored,
+     * its original and every projection and digest as a build with another round record encoder left them.
      */
     private Path foreignRevisedDatabase(String name) throws Exception {
         Path db = directory.toRealPath().resolve(name);
-        try (var store = new SqliteRoundStore(db, "test")) {
+        try (var store = new SqliteRoundStore(db, "test", "test")) {
             var participant = Participant.of(player, "Alice", d -> {
                 d.role = ParticipantRole.HUMAN_ACTIVE; d.online = true; d.humanNanos = 100; d.joinedAtChallengeNanos = 0;
                 d.lifeSequence = 1;
@@ -325,14 +345,8 @@ class AdminHistoryStoreTest {
                 assertEquals(CommitResult.APPLIED, store.reviseHistory(request, audit(request.operationId(), "HISTORY_" + action, "before", "after")));
             }
         }
-        ForeignEncoding.revise(db);
+        ForeignEncoding.reviseRecords(db);
         return db;
-    }
-
-    private static RoundSnapshot projected(RoundSnapshot before, RoundResult result, long nanos) {
-        return new RoundSnapshot(before.roundId(), before.sequence(), before.seed(), before.version(), before.rules(), before.phase(),
-                before.pauseReason(), nanos, before.remainingPhaseNanos(), before.participants(), before.cleanShutdown(),
-                before.timingUncertain(), result);
     }
 
     private AdminAudit audit(UUID operation, String action, String before, String after) {

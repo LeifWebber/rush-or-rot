@@ -49,7 +49,7 @@ class CreeperStrikeSessionTest {
     @Test void aStrikeDroppedByRecoveryDoesNotBlockTheSameSortieAfterRollback() throws Exception {
         Path path = seed();
         Path savePoint = path.resolveSibling("save-point.sqlite");
-        try (var store = new SqliteRoundStore(path, "test")) { store.exportCheckpoint(savePoint); }
+        try (var store = new SqliteRoundStore(path, "test", "test")) { store.exportCheckpoint(savePoint); }
         var saved = SqliteRoundStore.inspectLatest(savePoint).orElseThrow();
         try (var session = open(path)) {
             // A totem move is being written, so the strike waits in the queue behind it when the round fails.
@@ -122,7 +122,7 @@ class CreeperStrikeSessionTest {
                 new LooseTotem(victim, 1, LooseTotem.Source.UNCLAIMED, Optional.empty(), 0, DROPPED)));
         var snapshot = new RoundSnapshot(round, 1, 9, 0, rules, RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 100, 0, players, true, false, null, totems);
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE")));
         }
         return path;

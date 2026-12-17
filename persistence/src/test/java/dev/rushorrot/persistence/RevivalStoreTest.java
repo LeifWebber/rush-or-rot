@@ -278,7 +278,7 @@ class RevivalStoreTest {
         }
         Fixture(Path path, RulesConfig rules) throws Exception {
             this.path = path;
-            store = new SqliteRoundStore(path, "test");
+            store = new SqliteRoundStore(path, "test", "test");
             engine = RoundEngine.create(UUID.randomUUID(), 1, 123, rules, clock);
             assertEquals(CommitResult.APPLIED, store.commit(new SnapshotWrite(round(), -1, 0,
                     RoundSnapshotCodec.encode(engine.committed()), UUID.randomUUID(), "ROUND_CREATED")));
@@ -303,7 +303,7 @@ class RevivalStoreTest {
             var saved = engine.committed();
             store.close();
             clock.millis(500_000);
-            store = new SqliteRoundStore(path, "test");
+            store = new SqliteRoundStore(path, "test", "test");
             engine = RoundEngine.restore(RoundSnapshotCodec.decode(store.load(saved.roundId()).orElseThrow().payload()), clock);
             assertEquals(saved.challengeNanos(), engine.committed().challengeNanos());
             boolean celebrated = saved.result() != null && saved.result().kind() == RoundResult.Kind.COMPLETED;

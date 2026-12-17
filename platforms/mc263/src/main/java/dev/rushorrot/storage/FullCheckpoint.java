@@ -55,9 +55,22 @@ public final class FullCheckpoint {
     private final Path root;
     private final Path directory;
 
+    /** Where the full checkpoints are, relative to the world root. */
+    public static final String DIRECTORY = "rush_or_rot/full-checkpoints";
+    /**
+     * The marker, in {@link #DIRECTORY}, of a restore under way: it names the image being put back until every file is in
+     * place, and a start that finds it finishes that restore.
+     */
+    public static final String RESTORING = "restoring";
+
     public FullCheckpoint(Path root) {
         this.root = root.toAbsolutePath().normalize();
-        directory = this.root.resolve("rush_or_rot/full-checkpoints");
+        directory = this.root.resolve(DIRECTORY);
+    }
+
+    /** Whether the world under {@code root} holds a restore that started and has not finished. */
+    public static boolean restoreInterrupted(Path root) {
+        return Files.exists(root.toAbsolutePath().normalize().resolve(DIRECTORY).resolve(RESTORING), LinkOption.NOFOLLOW_LINKS);
     }
 
     public Path begin() throws IOException {
@@ -225,7 +238,7 @@ public final class FullCheckpoint {
         try {
             checked(directory, true);
             if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return Recovery.none();
-            Path transaction = directory.resolve("restoring");
+            Path transaction = directory.resolve(RESTORING);
             boolean interrupted = Files.exists(transaction, LinkOption.NOFOLLOW_LINKS);
             RoundSnapshot current = null;
             if (!interrupted) {
@@ -300,7 +313,7 @@ public final class FullCheckpoint {
     private RoundSnapshot onlineDurableFrontier() throws Exception {
         // An interrupted replacement has mixed live paths; the pre-attempt session remains the authority.
         // Otherwise read durable decisions too: a successful commit may have lost its callback.
-        if (Files.exists(directory.resolve("restoring"), LinkOption.NOFOLLOW_LINKS)) return null;
+        if (Files.exists(directory.resolve(RESTORING), LinkOption.NOFOLLOW_LINKS)) return null;
         Path database = root.resolve(RoundStoragePaths.DATABASE);
         return SqliteRoundStore.inspectLatest(database).orElseThrow(() -> new IOException("原数据库缺少可核验的轮次"));
     }
@@ -312,7 +325,7 @@ public final class FullCheckpoint {
     }
 
     public void abandonRecoveryTransaction() throws IOException {
-        Path marker = directory.resolve("restoring");
+        Path marker = directory.resolve(RESTORING);
         checked(marker, false);
         if (Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) {
             requireRegular(marker);
@@ -398,7 +411,7 @@ public final class FullCheckpoint {
         Files.createDirectories(attempt.resolve("replacement"));
         for (String name : image.roots()) copyTree(directory.resolve(image.id().toString()).resolve("data").resolve(name),
                 attempt.resolve("replacement").resolve(name), Long.MAX_VALUE);
-        atomicWrite(directory.resolve("restoring"), (image.id() + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        atomicWrite(directory.resolve(RESTORING), (image.id() + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
         var paths = new ArrayList<>(image.roots());
         // A standalone SQLite image must never meet the crashed database's old WAL/SHM/journal.
         paths.addFirst(RoundStoragePaths.DATABASE + "-journal");
@@ -421,7 +434,7 @@ public final class FullCheckpoint {
             forceDirectory(target.getParent());
         }
         // If killed at any earlier swap, the next startup replays the same immutable image.
-        Files.delete(directory.resolve("restoring"));
+        Files.delete(directory.resolve(RESTORING));
         forceDirectory(directory);
     }
 

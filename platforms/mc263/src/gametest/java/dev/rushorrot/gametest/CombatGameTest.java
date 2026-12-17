@@ -54,7 +54,7 @@ public final class CombatGameTest {
                     d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
                 })), true, false, null);
         var seeded = java.util.concurrent.CompletableFuture.runAsync(() -> {
-            try (var store = new dev.rushorrot.persistence.SqliteRoundStore(database, "gametest")) {
+            try (var store = new dev.rushorrot.persistence.SqliteRoundStore(database, "gametest", "gametest")) {
                 store.commit(new dev.rushorrot.persistence.SnapshotWrite(snapshot.roundId(), -1, 0,
                         dev.rushorrot.core.round.RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "INITIAL"));
             } catch (Exception error) { throw new java.util.concurrent.CompletionException(error); }
@@ -169,7 +169,7 @@ public final class CombatGameTest {
                     test.assertValueEqual(settled.result().winner(), player.getUUID(), "The actual human attack owns the stored winner");
                     try { session[0].close(); } catch (Exception error) { throw new IllegalStateException(error); }
                     checked[0] = java.util.concurrent.CompletableFuture.runAsync(() -> {
-                        try (var store = new dev.rushorrot.persistence.SqliteRoundStore(database, "gametest")) {
+                        try (var store = new dev.rushorrot.persistence.SqliteRoundStore(database, "gametest", "gametest")) {
                             test.assertTrue(store.terminal(snapshot.roundId()).isPresent(), "One unique terminal is persisted for the native round");
                             var evidence = store.evidence(snapshot.roundId(), "COMBAT", 10);
                             test.assertValueEqual(evidence.size(), 1, "The same atomic terminal transaction stores one lethal evidence record");

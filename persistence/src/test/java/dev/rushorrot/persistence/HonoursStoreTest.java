@@ -30,7 +30,7 @@ class HonoursStoreTest {
 
     @BeforeEach void database() throws Exception { db = directory.toRealPath().resolve("honours.sqlite"); }
 
-    private SqliteRoundStore open() throws Exception { return new SqliteRoundStore(db, VERSION); }
+    private SqliteRoundStore open() throws Exception { return new SqliteRoundStore(db, VERSION, "test"); }
 
     @Test void oneBoardKeepsEachPlayersFastestClearAcrossRulesWithMillisecondRanks() throws Exception {
         try (var store = open()) {
@@ -406,23 +406,23 @@ class HonoursStoreTest {
         }
     }
 
-    /** Issue #183: the terminal's payload is no longer decoded on read, so its bytes alone tie the history to the dragon's death. */
-    @Test void aHistoryWhoseOriginalBytesDifferFromItsTerminalFailsVerification() throws Exception {
+    /**
+     * The original's trust must be what its first-dragon evidence gives it: an unknown winner's round claiming trust, every
+     * digest and index made to agree, is refused.
+     */
+    @Test void anOriginalWhoseTrustItsFirstDragonEvidenceDoesNotGiveFailsVerification() throws Exception {
         try (var store = open(); var raw = DriverManager.getConnection("jdbc:sqlite:" + db)) {
             UUID round = start(store, RulesConfig.defaults(), false, human(A, "Alice", null));
-            win(store, round, A, 1_000_000_000L);
-            var s = RoundSnapshotCodec.decode(store.terminal(round).orElseThrow().snapshot().payload());
-            // Same round, winner and trust, a different time, every digest recomputed: only the terminal's bytes disagree.
-            byte[] forged = RoundSnapshotCodec.encode(new RoundSnapshot(s.roundId(), s.sequence(), s.seed(), s.version(), s.rules(),
-                    s.phase(), s.pauseReason(), s.challengeNanos() + 1_000_000_000L, s.remainingPhaseNanos(), s.participants(),
-                    s.cleanShutdown(), s.timingUncertain(), s.result(), s.commons(), s.adminPaused(), s.joinOrder()));
-            try (var original = raw.prepareStatement("UPDATE history_originals SET payload=?,payload_digest=?");
-                 var history = raw.prepareStatement("UPDATE history_rounds SET payload=?,payload_digest=?,challenge_millis=challenge_millis+1000")) {
-                original.setBytes(1, forged); original.setBytes(2, RecordEncoding.historyDigest(forged, true)); original.executeUpdate();
-                history.setBytes(1, forged); history.setBytes(2, RecordEncoding.historyDigest(forged, true, 1, false)); history.executeUpdate();
+            winUnattributed(store, round);
+            byte[] payload;
+            try (var sql = raw.createStatement(); var rows = sql.executeQuery("SELECT payload FROM history_originals")) { rows.next(); payload = rows.getBytes(1); }
+            try (var original = raw.prepareStatement("UPDATE history_originals SET trusted_winner=1,payload_digest=?");
+                 var history = raw.prepareStatement("UPDATE history_rounds SET trusted_winner=1,payload_digest=?")) {
+                original.setBytes(1, RecordEncoding.originalDigest(payload, true, true)); original.executeUpdate();
+                history.setBytes(1, RecordEncoding.historyDigest(payload, true, 1, false)); history.executeUpdate();
             }
             var mismatch = assertThrows(SQLException.class, () -> store.roundHistory(round));
-            assertTrue(mismatch.getMessage().contains("does not match its terminal evidence"), mismatch.getMessage());
+            assertTrue(mismatch.getMessage().contains("does not match its first-dragon evidence"), mismatch.getMessage());
         }
     }
 

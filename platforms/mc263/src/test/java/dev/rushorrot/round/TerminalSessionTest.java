@@ -71,7 +71,7 @@ final class TerminalSessionTest {
             session.rotationReady(original.roundId());
             assertEquals(next.roundId(), session.snapshot().orElseThrow().roundId());
         }
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertTrue(store.terminal(original.roundId()).isPresent());
             assertEquals(1, store.evidence(original.roundId(), "COMBAT", 10).size());
             var old = RoundSnapshotCodec.decode(store.load(original.roundId()).orElseThrow().payload(), RULES);
@@ -99,7 +99,7 @@ final class TerminalSessionTest {
             assertEquals(original.roundId(), session.snapshot().orElseThrow().roundId());
             sql.execute("ROLLBACK");
         }
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertTrue(store.terminal(original.roundId()).isEmpty());
             assertTrue(store.evidence(original.roundId(), "COMBAT", 10).isEmpty());
             assertFalse(RoundSnapshotCodec.decode(store.latest().orElseThrow().payload(), RULES).cleanShutdown());
@@ -146,7 +146,7 @@ final class TerminalSessionTest {
             pump(callbacks, () -> !session.mutationPending());
         }
         for (var callback : callbacks) callback.run();
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             var stored = store.evidence(original.roundId(), "COMBAT", 10).stream().map(EvidenceWrite::eventId).toList();
             assertTrue(stored.contains(running[0]), "Evidence before the result is stored");
             assertFalse(stored.contains(settled[0]), "Evidence after the committed result is not stored");
@@ -168,7 +168,7 @@ final class TerminalSessionTest {
         clock.set(TimeUnit.SECONDS.toNanos(100)); // Platform IO drain happens after the fixed shutdown boundary.
         session.close();
         for (var callback : callbacks) callback.run();
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload(), RULES);
             assertTrue(saved.cleanShutdown());
             assertEquals(TimeUnit.SECONDS.toNanos(3), saved.challengeNanos());
@@ -219,7 +219,7 @@ final class TerminalSessionTest {
         clock.set(TimeUnit.SECONDS.toNanos(100));
         session.adapterFailure("world save failed", new IllegalStateException("fixture"));
         session.close();
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload(), RULES);
             assertFalse(saved.cleanShutdown(), "Platform failure must not create a clean recovery marker");
             assertEquals(TimeUnit.SECONDS.toNanos(3), saved.challengeNanos());
@@ -236,7 +236,7 @@ final class TerminalSessionTest {
                     d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
                 })),
                 true, false, result);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(new SnapshotWrite(snapshot.roundId(), -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "INITIAL"));
         }
         return snapshot;

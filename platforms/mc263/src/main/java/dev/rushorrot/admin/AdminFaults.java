@@ -63,7 +63,7 @@ public final class AdminFaults {
         }
         if (state == RoundSession.State.FAILED && round == null) {
             return Optional.of(new Fault(Kind.UNAVAILABLE, "这次开服没能打开比赛数据，暂时不能比赛，营地照常开放。",
-                    failure + "处理好后重启服务器即可：读不了的比赛数据会自动备份，比赛从第 1 轮重新开始。"));
+                    failure + "处理好后重启服务器即可，开服时会重新整理旧的比赛数据。"));
         }
         if (state == RoundSession.State.FAILED) {
             return Optional.of(new Fault(Kind.FROZEN, dev.rushorrot.RushOrRotProperties.recoveryAutoVoid()

@@ -20,6 +20,7 @@ public final class StorageFailure {
         if (find(failure, IncompatibleStoreException.class).isPresent() || find(failure, UnsupportedSnapshotSchemaException.class).isPresent()) {
             return "比赛数据来自不兼容的模组版本。";
         }
+        if (find(failure, java.nio.file.AccessDeniedException.class).isPresent()) return "服务器没有权限写入比赛数据。";
         return switch (sqliteCode(failure)) {
             case 5, 6 -> "比赛数据文件正被别的程序占用。";
             case 8 -> "服务器没有权限写入比赛数据。";
@@ -32,10 +33,10 @@ public final class StorageFailure {
 
     /** For the log: what to check and what not to delete, beside the original exception. */
     public static String advice(Throwable failure) {
-        // Reached only when the start-up discard (UnusableCompetitionData) could not move the old data aside.
+        // Reached only when the start-up triage (CompetitionDataTriage) could not set the old data aside.
         if (find(failure, IncompatibleStoreException.class).isPresent() || find(failure, UnsupportedSnapshotSchemaException.class).isPresent()) {
-            return "这是存储格式版本不兼容，不是数据损坏。服务器启动时会把无法使用的比赛数据自动移到世界目录下的 rush_or_rot/discarded，"
-                    + "这次没有移成：请按日志里“丢弃无法使用的比赛数据失败”一条的原因处理（例如世界目录没有写权限），然后重启服务器。";
+            return "这是存储格式版本不兼容，不是数据损坏。服务器启动时会自动整理无法继续使用的比赛数据（备份在世界目录下的 rush_or_rot/discarded），"
+                    + "这次没有整理成：请按日志里“开服时整理旧比赛数据失败”一条的原因处理（例如磁盘空间、世界目录的写权限），然后重启服务器。";
         }
         switch (sqliteCode(failure)) {
             case 5, 6: return "检查其他占用同一 SQLite 的进程并释放写锁；修复后由权限等级 3 的管理员申请 recheck-storage 或正常停服重启核验，比赛继续隔离。";

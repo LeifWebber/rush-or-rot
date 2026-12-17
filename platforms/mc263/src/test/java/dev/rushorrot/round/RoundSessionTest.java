@@ -66,7 +66,7 @@ final class RoundSessionTest {
             assertEquals(1, session.snapshot().orElseThrow().version());
             assertEquals(0, session.snapshot().orElseThrow().challengeNanos());
         }
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             var stopped = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertTrue(stopped.cleanShutdown());
             assertEquals(roundId, stopped.roundId());
@@ -92,7 +92,7 @@ final class RoundSessionTest {
         var database = directory.resolve("dirty.sqlite");
         var original = RoundEngine.create(UUID.randomUUID(), 7, 123, RulesConfig.defaults(), () -> 0).committed();
         byte[] payload = RoundSnapshotCodec.encode(original);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(new SnapshotWrite(original.roundId(), -1, 0, payload, UUID.randomUUID(), "TEST_PREPARING"));
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
@@ -108,7 +108,7 @@ final class RoundSessionTest {
             assertFalse(session.mutationPending());
             assertEquals(restored, session.snapshot().orElseThrow());
         }
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertArrayEquals(payload, store.latest().orElseThrow().payload());
         }
     }
@@ -122,7 +122,7 @@ final class RoundSessionTest {
         assertEquals(RoundSession.State.CLOSED, session.state());
         for (var callback : callbacks) callback.run();
         assertEquals(RoundSession.State.CLOSED, session.state());
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             RoundSnapshot saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertTrue(saved.cleanShutdown());
             assertEquals(RoundPhase.PREPARING, saved.phase());
@@ -140,7 +140,7 @@ final class RoundSessionTest {
                     d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
                 })), true, false, null);
         byte[] payload = RoundSnapshotCodec.encode(original);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(new SnapshotWrite(original.roundId(), -1, 0, payload, UUID.randomUUID(), "TEST_RUNNING"));
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
@@ -159,7 +159,7 @@ final class RoundSessionTest {
             assertEquals(restored, session.snapshot().orElseThrow());
             assertFalse(session.mutationPending());
         }
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertArrayEquals(payload, store.latest().orElseThrow().payload());
         }
     }
@@ -301,7 +301,7 @@ final class RoundSessionTest {
                 b, Participant.of(b, "B", d -> { d.online = true; d.ready = true; }));
         var saved = new RoundSnapshot(round, 1, 8, 0, rules, RoundPhase.COUNTDOWN, PauseReason.SERVER_STOPPED,
                 0, TimeUnit.SECONDS.toNanos(23), participants, true, false, null);
-        try(var store = new SqliteRoundStore(db, "test")) { store.commit(new SnapshotWrite(round,-1,0,RoundSnapshotCodec.encode(saved),UUID.randomUUID(),"fixture")); }
+        try(var store = new SqliteRoundStore(db, "test", "test")) { store.commit(new SnapshotWrite(round,-1,0,RoundSnapshotCodec.encode(saved),UUID.randomUUID(),"fixture")); }
         var callbacks = new LinkedBlockingQueue<Runnable>(); var clock = new AtomicLong();
         var valid = new java.util.HashSet<UUID>(); var reply = new AtomicReference<RoundSession.Reply>();
         try(var session = TestSessions.open(db, clock::get, callbacks::add)) {
@@ -342,7 +342,7 @@ final class RoundSessionTest {
             assertEquals(15_000, session.snapshot().orElseThrow().remainingPhaseMillis());
             inside.set(false); session.prepareStop();
         }
-        try (var store = new SqliteRoundStore(directory.resolve("assembly.sqlite"), "test")) {
+        try (var store = new SqliteRoundStore(directory.resolve("assembly.sqlite"), "test", "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertEquals(RoundPhase.WAITING, saved.phase()); assertFalse(saved.participants().get(id).ready());
         }
@@ -375,7 +375,7 @@ final class RoundSessionTest {
                 session.prepareStop();
                 clock.addAndGet(TimeUnit.SECONDS.toNanos(100));
             }
-            try (var store = new SqliteRoundStore(database, "test")) {
+            try (var store = new SqliteRoundStore(database, "test", "test")) {
                 var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
                 assertTrue(saved.cleanShutdown());
                 assertEquals(initial.roundId(), saved.roundId());
@@ -478,7 +478,7 @@ final class RoundSessionTest {
                 Map.of(ready, Participant.of(ready, "Ready", d -> { d.online = true; d.ready = true; }),
                         unready, Participant.joining(unready, "Unready")),
                 true, false, null);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertEquals(dev.rushorrot.persistence.CommitResult.APPLIED, store.commit(new SnapshotWrite(snapshot.roundId(), -1, 0,
                     RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "INITIAL")));
         }
@@ -496,7 +496,7 @@ final class RoundSessionTest {
                     d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
                 })),
                 true, false, null);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(new SnapshotWrite(original.roundId(), -1, 0, RoundSnapshotCodec.encode(original), UUID.randomUUID(), "INITIAL"));
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
@@ -529,7 +529,7 @@ final class RoundSessionTest {
             session.close();
             release.get();
         }
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertTrue(saved.cleanShutdown());
             assertEquals(TimeUnit.SECONDS.toNanos(5), saved.challengeNanos(), "Stop-drain IO time is excluded");
@@ -550,7 +550,7 @@ final class RoundSessionTest {
         }
         session.recordEvidence(combat(session.snapshot().orElseThrow().roundId(), collision));
         assertThrows(IllegalStateException.class, session::close);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertFalse(saved.cleanShutdown(), "Missing causal evidence must keep crash recovery mandatory");
         }

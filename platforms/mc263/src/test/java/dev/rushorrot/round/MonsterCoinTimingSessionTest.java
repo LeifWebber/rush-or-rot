@@ -89,7 +89,7 @@ class MonsterCoinTimingSessionTest {
             assertEquals(8, victim.wallet().dues().starterCoins(), "It waits at the witch, by the stars the human died with");
             assertEquals(RoundPhase.RUNNING, session.snapshot().orElseThrow().phase(), "Another human is still racing");
         }
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).participants().get(monster);
             assertEquals(1, saved.revivalCharges());
             assertEquals(ParticipantRole.MONSTER_LOBBY, saved.role());
@@ -210,7 +210,7 @@ class MonsterCoinTimingSessionTest {
             settle(session);
             assertEquals(12, coins(session), "Repeated callbacks cannot award the death twice");
         }
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).participants().get(monster);
             assertEquals(12, saved.wallet().coins(), "The environmental death reward is durable");
         }
@@ -351,7 +351,7 @@ class MonsterCoinTimingSessionTest {
         }));
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 0, 0, players, true, false, null);
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE"));
         }
         return path;

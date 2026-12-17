@@ -188,6 +188,9 @@ final class CampModelReplayScenario {
         @Override public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.Season>> pastSeasons() {
             return CompletableFuture.completedFuture(List.of());
         }
+        @Override public java.util.concurrent.CompletionStage<java.util.Map<Integer, dev.rushorrot.core.record.SeasonEdition>> seasonEditions() {
+            return CompletableFuture.completedFuture(java.util.Map.of());
+        }
         @Override public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.LeaderboardEntry>> fastest(int season, int limit) {
             return CompletableFuture.completedFuture(List.of());
         }

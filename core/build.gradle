@@ -8,5 +8,38 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-test { useJUnitPlatform() }
+def rulesSheet = rootProject.file('docs/规则公示/规则与数值说明.md')
+def rulesFingerprints = file('rules-fingerprints.properties')
+
+test {
+    useJUnitPlatform()
+    // RulesFingerprintTest reads the rules version from the public rules sheet and the registered fingerprints.
+    systemProperty 'ror.repository', rootProject.projectDir.absolutePath
+    inputs.file rulesSheet
+    inputs.file rulesFingerprints
+}
+
+// docs/plan/赛季与版本升级.md, section 6.3: the default rules' values must not change under the same rules version. The
+// mod's resources depend on this, so every build that packages the mod (assemble included) runs it.
+tasks.register('checkRulesFingerprint', JavaExec) {
+    group = 'verification'
+    description = 'Fails when RulesConfig.defaults() differs from the fingerprint registered for the current rules version.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.rushorrot.core.config.RulesFingerprint'
+    args rootProject.projectDir.absolutePath
+    jvmArgs '-Dstderr.encoding=UTF-8', '-Dstdout.encoding=UTF-8'
+    inputs.file rulesSheet
+    inputs.file rulesFingerprints
+    def checked = layout.buildDirectory.file('rules-fingerprint/checked')
+    outputs.file checked
+    def report = new ByteArrayOutputStream()
+    errorOutput = report
+    ignoreExitValue = true
+    doLast {
+        if (executionResult.get().exitValue != 0) {
+            throw new GradleException("规则指纹检查失败：" + report.toString('UTF-8').trim())
+        }
+        checked.get().asFile.text = 'ok\n'
+    }
+}
 

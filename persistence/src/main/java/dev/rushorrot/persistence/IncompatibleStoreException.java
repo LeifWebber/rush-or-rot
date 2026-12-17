@@ -3,9 +3,9 @@ package dev.rushorrot.persistence;
 import java.sql.SQLException;
 
 /**
- * The round database was written at a schema this build does not open: an older one, which is never converted, or a
- * newer one. It is a version mismatch, not damage; the store refuses before changing the database's content. What the
- * owner should do about it is the platform's to say.
+ * The round database's records were written at a version this build does not open: one older than any it migrates
+ * ({@link SqliteRoundStore#OLDEST_MIGRATABLE_VERSION}), or a newer one. It is a version mismatch, not damage; the store
+ * refuses before changing the database's content. What the owner should do about it is the platform's to say.
  */
 public final class IncompatibleStoreException extends SQLException {
     private final int storedVersion;

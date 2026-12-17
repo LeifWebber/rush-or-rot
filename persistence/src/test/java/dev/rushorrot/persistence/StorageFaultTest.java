@@ -26,7 +26,7 @@ final class StorageFaultTest {
         Path database = directory.toRealPath().resolve("fault.sqlite");
         StorageFaultFixture.prepare(database, scenario);
         var request = StorageFaultFixture.request(database, scenario);
-        try (var store = new SqliteRoundStore(database, "test"); var sql = StorageFaultFixture.connection(store).createStatement()) {
+        try (var store = new SqliteRoundStore(database, "test", "test"); var sql = StorageFaultFixture.connection(store).createStatement()) {
             switch (fault) {
                 case READ_ONLY -> sql.execute("PRAGMA query_only=ON");
                 case FULL -> {
@@ -51,7 +51,7 @@ final class StorageFaultTest {
             assertEquals(CommitResult.DUPLICATE, request.commit(store));
             StorageFaultFixture.verify(store, database, scenario, true);
         }
-        try (var reopened = new SqliteRoundStore(database, "test")) {
+        try (var reopened = new SqliteRoundStore(database, "test", "test")) {
             assertEquals(CommitResult.DUPLICATE, request.commit(reopened));
             StorageFaultFixture.verify(reopened, database, scenario, true);
         }

@@ -4,8 +4,6 @@ import dev.rushorrot.core.record.AdminAudit;
 import dev.rushorrot.core.record.HistoryRevision;
 import dev.rushorrot.core.record.RoundHistory;
 import dev.rushorrot.core.round.RoundResult;
-import dev.rushorrot.core.round.RoundSnapshot;
-import dev.rushorrot.core.round.RoundSnapshotCodec;
 
 import java.security.MessageDigest;
 import java.sql.Connection;
@@ -22,33 +20,37 @@ final class SqliteAdminIndex {
     private final Connection connection;
     SqliteAdminIndex(Connection connection) { this.connection = connection; }
 
+    /*
+     * The records' tables that a records migration rebuilds, each with {@code %s} for its name: schema 10 had audits
+     * reference the live round snapshots and originals without their first-dragon evidence flag.
+     */
+    static final String ADMIN_AUDITS = """
+        CREATE TABLE %s (
+          sequence INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT NOT NULL UNIQUE,
+          round_id TEXT, actor TEXT NOT NULL, action TEXT NOT NULL,
+          reason TEXT NOT NULL, before_value TEXT NOT NULL, after_value TEXT NOT NULL,
+          occurred_at_epoch_millis INTEGER NOT NULL CHECK(occurred_at_epoch_millis>=0),
+          audit_digest BLOB NOT NULL CHECK(length(audit_digest)=32),
+          write_digest BLOB NOT NULL CHECK(length(write_digest)=32))
+        """;
+    static final List<String> ADMIN_AUDITS_INDEXES = List.of("CREATE INDEX admin_audits_by_round ON admin_audits(round_id,sequence)");
+    static final String HISTORY_ORIGINALS = """
+        CREATE TABLE %s (
+          round_id TEXT PRIMARY KEY REFERENCES history_rounds(round_id), payload BLOB NOT NULL,
+          trusted_winner INTEGER NOT NULL CHECK(trusted_winner IN (0,1)),
+          payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32),
+          first_dragon_evidence INTEGER NOT NULL CHECK(first_dragon_evidence IN (0,1)))
+        """;
+
     /**
-     * The administrator ledger, each history's immutable original (captured by a trigger as the history is first
-     * written) and the audited revisions. Created once with the schema, after the history table, inside the caller's
-     * transaction.
+     * The administrator ledger, each history's immutable original (written with the history as its round settles) and
+     * the audited revisions. Created once with the schema, after the history table, inside the caller's transaction.
      */
     void createTables() throws SQLException {
         try (var sql = connection.createStatement()) {
-            sql.execute("""
-                CREATE TABLE admin_audits (
-                  sequence INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT NOT NULL UNIQUE,
-                  round_id TEXT REFERENCES round_snapshots(round_id), actor TEXT NOT NULL, action TEXT NOT NULL,
-                  reason TEXT NOT NULL, before_value TEXT NOT NULL, after_value TEXT NOT NULL,
-                  occurred_at_epoch_millis INTEGER NOT NULL CHECK(occurred_at_epoch_millis>=0),
-                  audit_digest BLOB NOT NULL CHECK(length(audit_digest)=32),
-                  write_digest BLOB NOT NULL CHECK(length(write_digest)=32))
-                """);
-            sql.execute("CREATE INDEX admin_audits_by_round ON admin_audits(round_id,sequence)");
-            sql.execute("""
-                CREATE TABLE history_originals (
-                  round_id TEXT PRIMARY KEY REFERENCES history_rounds(round_id), payload BLOB NOT NULL,
-                  trusted_winner INTEGER NOT NULL CHECK(trusted_winner IN (0,1)),
-                  payload_digest BLOB NOT NULL CHECK(length(payload_digest)=32))
-                """);
-            sql.execute("""
-                CREATE TRIGGER capture_history_original AFTER INSERT ON history_rounds
-                BEGIN INSERT INTO history_originals VALUES (NEW.round_id,NEW.payload,NEW.trusted_winner,NEW.payload_digest); END
-                """);
+            sql.execute(ADMIN_AUDITS.formatted("admin_audits"));
+            for (String index : ADMIN_AUDITS_INDEXES) sql.execute(index);
+            sql.execute(HISTORY_ORIGINALS.formatted("history_originals"));
             sql.execute("""
                 CREATE TABLE history_revisions (
                   operation_id TEXT PRIMARY KEY REFERENCES admin_audits(operation_id),
@@ -58,6 +60,22 @@ final class SqliteAdminIndex {
                   after_digest BLOB NOT NULL CHECK(length(after_digest)=32),
                   UNIQUE(round_id,edition))
                 """);
+        }
+    }
+
+    /**
+     * Keeps the history a round has just settled with as its immutable original, in the settling transaction. Whether
+     * the round settled through first-dragon evidence is kept with it, so verifying the records never reads the live
+     * round tables, which a live reset may have emptied.
+     */
+    void captureOriginal(SqliteRecordIndex.SettledOriginal original) throws SQLException {
+        try (var statement = connection.prepareStatement("""
+            INSERT INTO history_originals(round_id,payload,trusted_winner,payload_digest,first_dragon_evidence) VALUES (?,?,?,?,?)
+            """)) {
+            statement.setString(1, original.roundId().toString()); statement.setBytes(2, original.payload());
+            statement.setBoolean(3, original.trusted());
+            statement.setBytes(4, RecordEncoding.originalDigest(original.payload(), original.trusted(), original.firstDragonEvidence()));
+            statement.setBoolean(5, original.firstDragonEvidence()); statement.executeUpdate();
         }
     }
 
@@ -119,45 +137,49 @@ final class SqliteAdminIndex {
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()) throw new SQLException("History original is missing");
                 byte[] payload = rows.getBytes("payload"); boolean trusted = rows.getBoolean("trusted_winner");
-                digest(RecordEncoding.historyDigest(payload, trusted), rows.getBytes("payload_digest"), "Original history");
+                boolean evidence = rows.getBoolean("first_dragon_evidence");
+                digest(RecordEncoding.originalDigest(payload, trusted, evidence), rows.getBytes("payload_digest"), "Original history");
                 try {
-                    var snapshot = RoundSnapshotCodec.decode(payload);
-                    if (!snapshot.roundId().equals(roundId) || snapshot.result() == null) throw new SQLException("Original history tags mismatch");
-                    return new Original(snapshot, trusted, payload);
+                    var record = RecordEncoding.roundRecord(payload);
+                    if (!record.roundId().equals(roundId)) throw new SQLException("Original history tags mismatch");
+                    return new Original(record, trusted, evidence, payload);
                 } catch (IllegalArgumentException invalid) { throw new SQLException("Invalid original history", invalid); }
             }
         }
     }
 
-    /** A history projection as its revisions leave it: the snapshot, the trust in its winner and the two admin flags. */
-    private record Projection(RoundSnapshot snapshot, boolean trusted, boolean voided, boolean corrected) {}
+    /** A history projection as its revisions leave it: the round record, the trust in its winner and the two admin flags. */
+    record Projection(RoundRecord record, boolean trusted, boolean voided, boolean corrected) {
+        /** The projection a history starts from: its original, neither voided nor corrected. */
+        static Projection of(Original original) { return new Projection(original.record(), original.trusted(), false, false); }
+    }
 
     /** A void and its undoing keep the projection's bytes as they found them; every other revision re-encodes it. */
-    private static boolean keepsPayload(HistoryRevision request) {
+    static boolean keepsPayload(HistoryRevision request) {
         return request.action() == HistoryRevision.Action.VOID || request.action() == HistoryRevision.Action.UNVOID;
     }
 
     /**
-     * The projection {@code request} leaves after {@code before}. A void or its undoing keeps the snapshot and the trust
+     * The projection {@code request} leaves after {@code before}. A void or its undoing keeps the record and the trust
      * as they were, and only flips the flag, so undoing a void lands exactly on the projection it set aside. A voided
      * projection takes no other revision.
      */
-    private static Projection next(Projection before, HistoryRevision request, Original original) {
+    static Projection next(Projection before, HistoryRevision request, Original original) {
         if (keepsPayload(request)) {
             boolean voiding = request.action() == HistoryRevision.Action.VOID;
-            var snapshot = before.snapshot();
-            if (snapshot.result().kind() != RoundResult.Kind.COMPLETED) throw new IllegalArgumentException("只有通关的轮次可以作废");
+            var record = before.record();
+            if (record.result().kind() != RoundResult.Kind.COMPLETED) throw new IllegalArgumentException("只有通关的轮次可以作废");
             if (voiding && before.voided()) throw new IllegalArgumentException("这一轮的成绩已经作废");
             if (!voiding && !before.voided()) throw new IllegalArgumentException("这一轮的成绩没有作废，无需恢复");
-            if (!request.result().equals(snapshot.result()) || request.challengeNanos() != snapshot.challengeNanos()
-                    || request.timingUncertain() != snapshot.timingUncertain()) {
+            if (!request.result().equals(record.result()) || request.challengeNanos() != record.challengeNanos()
+                    || request.timingUncertain() != record.timingUncertain()) {
                 throw new IllegalArgumentException("作废和恢复不能改变结果或用时");
             }
-            return new Projection(snapshot, before.trusted(), voiding, before.corrected());
+            return new Projection(record, before.trusted(), voiding, before.corrected());
         }
         if (before.voided()) throw new IllegalArgumentException("这一轮的成绩已作废，请先恢复再修订");
-        return new Projection(projectionSnapshot(before.snapshot(), request), verifiedTrust(request, original),
-                false, before.corrected() || request.action() == HistoryRevision.Action.CORRECT);
+        return new Projection(before.record().revised(request.result(), request.challengeNanos(), request.timingUncertain()),
+                verifiedTrust(request, original), false, before.corrected() || request.action() == HistoryRevision.Action.CORRECT);
     }
 
     /**
@@ -165,11 +187,11 @@ final class SqliteAdminIndex {
      * written at the time, and the stored bytes are the authority: nothing here asks the current encoder to reproduce
      * them (issue #177 was a build whose encoder no longer could). So the digests are only checked as an unbroken chain
      * from the original's bytes to the stored projection's, while the content is checked by replaying every revision on
-     * decoded snapshots and comparing the result with the decoded stored projection.
+     * decoded records and comparing the result with the decoded stored projection.
      */
     Original verifyProjection(RoundHistory history) throws SQLException {
         Original original = original(history.roundId());
-        var projection = new Projection(original.snapshot(), original.trusted(), false, false); long edition = 1;
+        var projection = Projection.of(original); long edition = 1;
         byte[] chain = RecordEncoding.historyDigest(original.payload(), original.trusted());
         try (var statement = connection.prepareStatement("""
             SELECT revisions.*,audits.actor,audits.action,audits.reason,audits.before_value,audits.after_value,
@@ -202,10 +224,10 @@ final class SqliteAdminIndex {
                 }
             }
         }
-        var snapshot = projection.snapshot();
-        if (history.edition() != edition || history.sequence() != snapshot.sequence() || history.seed() != snapshot.seed()
-                || !history.rules().equals(snapshot.rules()) || !history.result().equals(snapshot.result())
-                || history.challengeNanos() != snapshot.challengeNanos() || history.timingUncertain() != snapshot.timingUncertain()
+        var record = projection.record();
+        if (history.edition() != edition || history.sequence() != record.sequence() || history.seed() != record.seed()
+                || !history.rules().equals(record.rules()) || !history.result().equals(record.result())
+                || history.challengeNanos() != record.challengeNanos() || history.timingUncertain() != record.timingUncertain()
                 || history.trustedWinner() != projection.trusted() || history.voided() != projection.voided()
                 || history.corrected() != projection.corrected()) throw new SQLException("History projection does not match its audited revisions");
         try (var statement = connection.prepareStatement("SELECT payload,payload_digest FROM history_rounds WHERE round_id=?")) {
@@ -214,7 +236,7 @@ final class SqliteAdminIndex {
                 if (!rows.next()) throw new SQLException("Revised history missing");
                 byte[] stored = rows.getBytes("payload"), storedDigest = rows.getBytes("payload_digest");
                 // Unrevised, the projection is the original byte for byte; revised, it is what the replay rebuilt.
-                if (edition == 1 ? !Arrays.equals(original.payload(), stored) : !replays(stored, snapshot)) {
+                if (edition == 1 ? !Arrays.equals(original.payload(), stored) : !replays(stored, record)) {
                     throw new SQLException("Revised history payload mismatch");
                 }
                 digest(RecordEncoding.historyDigest(stored, projection.trusted(), edition, projection.voided()), storedDigest, "Revised history");
@@ -224,12 +246,9 @@ final class SqliteAdminIndex {
         return original;
     }
 
-    /**
-     * Whether {@code stored} decodes to {@code replayed}. Snapshots are records of records, immutable collections and
-     * values with no array component, so their equality is the snapshot's value, whatever bytes it was read from.
-     */
-    private static boolean replays(byte[] stored, RoundSnapshot replayed) throws SQLException {
-        try { return RoundSnapshotCodec.decode(stored).equals(replayed); }
+    /** Whether {@code stored} decodes to {@code replayed}, whatever bytes it was read from. */
+    private static boolean replays(byte[] stored, RoundRecord replayed) throws SQLException {
+        try { return RecordEncoding.roundRecord(stored).equals(replayed); }
         catch (IllegalArgumentException invalid) { throw new SQLException("Invalid revised history", invalid); }
     }
 
@@ -239,10 +258,10 @@ final class SqliteAdminIndex {
             statement.setString(1, request.roundId().toString());
             try (var rows = statement.executeQuery()) { if (!rows.next()) throw new SQLException("History missing"); previous = rows.getBytes(1); }
         }
-        var before = new Projection(RoundSnapshotCodec.decode(previous), current.trustedWinner(), current.voided(), current.corrected());
+        var before = new Projection(RecordEncoding.roundRecord(previous), current.trustedWinner(), current.voided(), current.corrected());
         var after = next(before, request, original);
         // A void or its undoing keeps the stored bytes exactly as it found them, and so does their digest below.
-        byte[] payload = keepsPayload(request) ? previous : RoundSnapshotCodec.encode(after.snapshot()); boolean trusted = after.trusted();
+        byte[] payload = keepsPayload(request) ? previous : RecordEncoding.roundRecord(after.record()); boolean trusted = after.trusted();
         long edition = current.edition() + 1;
         byte[] requestPayload = RecordEncoding.revision(request), ownerDigest = WriteDigest.payload(requestPayload);
         byte[] afterDigest = RecordEncoding.historyDigest(payload, trusted, edition, after.voided());
@@ -254,16 +273,16 @@ final class SqliteAdminIndex {
             statement.setBytes(6, RecordEncoding.historyDigest(previous, current.trustedWinner(), current.edition(), current.voided()));
             statement.setBytes(7, afterDigest); statement.executeUpdate();
         }
-        var snapshot = RoundSnapshotCodec.decode(payload);
+        var record = RecordEncoding.roundRecord(payload);
         // The same indexes a first terminal commit writes: the revised result is the one every board and title reads.
         // A void sets both indexes to nobody; its undoing recomputes them from the untouched payload and trust.
-        UUID winner = SqliteRecordIndex.winner(snapshot, trusted, after.voided());
+        UUID winner = SqliteRecordIndex.winner(record, trusted, after.voided());
         try (var statement = connection.prepareStatement("""
             UPDATE history_rounds SET challenge_millis=?,eligible=?,trusted_winner=?,winner_id=?,payload=?,payload_digest=?,edition=?,
             voided=?,corrected=? WHERE round_id=? AND edition=?
             """)) {
-            statement.setLong(1, snapshot.challengeMillis());
-            statement.setBoolean(2, SqliteRecordIndex.eligible(snapshot, trusted, after.voided()));
+            statement.setLong(1, record.challengeMillis());
+            statement.setBoolean(2, SqliteRecordIndex.eligible(record, trusted, after.voided()));
             statement.setBoolean(3, trusted); statement.setString(4, winner == null ? null : winner.toString());
             statement.setBytes(5, payload); statement.setBytes(6, afterDigest); statement.setLong(7, edition);
             statement.setBoolean(8, after.voided()); statement.setBoolean(9, after.corrected());
@@ -297,22 +316,20 @@ final class SqliteAdminIndex {
     private static boolean verifiedTrust(HistoryRevision request, Original original) {
         if (request.action() == HistoryRevision.Action.CORRECT) return request.result().winner() != null;
         if (request.action() != HistoryRevision.Action.VERIFY) throw new IllegalArgumentException("Not a correction or verification");
-        if (!original.trusted() || original.snapshot().result().winner() == null
-                || !Objects.equals(request.result().winner(), original.snapshot().result().winner())) {
+        if (!original.trusted() || original.record().result().winner() == null
+                || !Objects.equals(request.result().winner(), original.record().result().winner())) {
             throw new IllegalArgumentException("Verification requires the original trusted first-dragon winner");
         }
         return true;
     }
 
-    /** The snapshot a correction or verification leaves: {@code before} with the request's result and timing. */
-    private static RoundSnapshot projectionSnapshot(RoundSnapshot before, HistoryRevision request) {
-        return new RoundSnapshot(before.roundId(), before.sequence(), before.seed(), before.version(), before.rules(),
-                before.phase(), before.pauseReason(), request.challengeNanos(), before.remainingPhaseNanos(), before.participants(),
-                before.cleanShutdown(), request.timingUncertain(), request.result());
-    }
-
     private static void digest(byte[] actual, byte[] expected, String subject) throws SQLException {
         if (expected == null || expected.length != 32 || !MessageDigest.isEqual(actual, expected)) throw new SQLException(subject + " digest mismatch");
     }
-    record Original(RoundSnapshot snapshot, boolean trusted, byte[] payload) {}
+
+    /**
+     * A history's immutable original: its round record and bytes, the trust in its winner and whether its round settled
+     * through first-dragon evidence ({@link SqliteRoundStore#commitTerminal}).
+     */
+    record Original(RoundRecord record, boolean trusted, boolean firstDragonEvidence, byte[] payload) {}
 }
