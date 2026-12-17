@@ -32,7 +32,7 @@ public final class StorageFailure {
 
     /** For the log: what to check and what not to delete, beside the original exception. */
     public static String advice(Throwable failure) {
-        // Reached only when the start-up discard (UnusableCompetitionData) could not move the old data aside.
+        // Reached only when the start-up discard (CompetitionDataTriage) could not move the old data aside.
         if (find(failure, IncompatibleStoreException.class).isPresent() || find(failure, UnsupportedSnapshotSchemaException.class).isPresent()) {
             return "这是存储格式版本不兼容，不是数据损坏。服务器启动时会把无法使用的比赛数据自动移到世界目录下的 rush_or_rot/discarded，"
                     + "这次没有移成：请按日志里“丢弃无法使用的比赛数据失败”一条的原因处理（例如世界目录没有写权限），然后重启服务器。";

@@ -116,6 +116,7 @@ public final class RoundSession implements AutoCloseable {
     // Assigned and used only by the single IO worker.
     private SqliteRoundStore store;
     private final String modVersion;
+    private final String rulesVersion;
     private State state = State.OPENING;
     private RoundEngine engine;
     /** The failure or startup note in full, for the log and the diagnostic status: exception text and commands included. */
@@ -190,13 +191,14 @@ public final class RoundSession implements AutoCloseable {
 
     /**
      * serverDifficulty is read when each new round is created; null keeps the base rules' own difficulty (e.g. peaceful servers).
-     * modVersion is recorded with each settled round; the caller supplies it so the session never needs a loader.
+     * modVersion is recorded with each settled round, and with rulesVersion as the edition of a season that has none; the
+     * caller supplies both so the session never needs a loader or the build's resources.
      */
     public RoundSession(Path database, MonotonicClock clock, Executor callbacks,
             BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
-            Supplier<Difficulty> serverDifficulty, String modVersion) {
+            Supplier<Difficulty> serverDifficulty, String modVersion, String rulesVersion) {
         this(database, clock, callbacks, diagnostics, restoredFullCheckpoint, startupRecoveryMessage, serverDifficulty,
-                modVersion, RulesConfig.defaults());
+                modVersion, rulesVersion, RulesConfig.defaults());
     }
 
     /**
@@ -206,10 +208,11 @@ public final class RoundSession implements AutoCloseable {
      */
     RoundSession(Path database, MonotonicClock clock, Executor callbacks,
             BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
-            Supplier<Difficulty> serverDifficulty, String modVersion, RulesConfig baseRules) {
+            Supplier<Difficulty> serverDifficulty, String modVersion, String rulesVersion, RulesConfig baseRules) {
         Objects.requireNonNull(database);
         this.baseRules = Objects.requireNonNull(baseRules);
         this.modVersion = Objects.requireNonNull(modVersion);
+        this.rulesVersion = Objects.requireNonNull(rulesVersion);
         this.serverDifficulty = Objects.requireNonNull(serverDifficulty);
         // The first round may be created on the IO thread; sample the server once on the owner thread.
         this.firstRoundDifficulty = serverDifficulty.get();
@@ -264,6 +267,9 @@ public final class RoundSession implements AutoCloseable {
 
     private Loaded open(Path database) throws Exception {
         store = new SqliteRoundStore(database, modVersion);
+        // A season without an edition (a fresh database's first, or one from before editions) runs on this build's rules:
+        // only a later build with other rules opens a new season (CompetitionDataTriage).
+        store.recordEdition(modVersion, rulesVersion);
         var latest = store.latest();
         RoundSnapshot snapshot;
         if (latest.isPresent()) {
@@ -272,7 +278,8 @@ public final class RoundSession implements AutoCloseable {
                 throw new IllegalStateException("轮次快照与数据库标签不一致");
             }
         } else {
-            snapshot = RoundEngine.create(UUID.randomUUID(), 1, ThreadLocalRandom.current().nextLong(),
+            // After a live reset the count goes on from the settled rounds and the seasons started; 1 for a fresh database.
+            snapshot = RoundEngine.create(UUID.randomUUID(), store.nextRoundSequence(), ThreadLocalRandom.current().nextLong(),
                     withDifficulty(baseRules, firstRoundDifficulty), () -> 0).committed();
             requireCommitted(store.commit(new SnapshotWrite(snapshot.roundId(), -1, 0,
                     RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "ROUND_PREPARING")));

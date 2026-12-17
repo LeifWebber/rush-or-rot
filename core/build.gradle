@@ -8,5 +8,10 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-test { useJUnitPlatform() }
+test {
+    useJUnitPlatform()
+    // RulesFingerprintTest reads the rules version from the public rules sheet.
+    systemProperty 'ror.repository', rootProject.projectDir.absolutePath
+    inputs.file rootProject.file('docs/规则公示/规则与数值说明.md')
+}
 

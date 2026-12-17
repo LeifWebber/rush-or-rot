@@ -20,6 +20,7 @@ import java.util.function.Supplier;
 /** Test defaults for {@link RoundSession}: silent diagnostics, no restored checkpoint, no server difficulty, unknown skins. */
 public final class TestSessions {
     public static final String TEST_MOD_VERSION = "test";
+    public static final String TEST_RULES_VERSION = "test-rules";
     private TestSessions() {}
 
     public static RoundSession open(Path database, MonotonicClock clock, Executor callbacks) {
@@ -29,7 +30,7 @@ public final class TestSessions {
     public static RoundSession open(Path database, MonotonicClock clock, Executor callbacks,
             BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage) {
         return new RoundSession(database, clock, callbacks, diagnostics, restoredFullCheckpoint, startupRecoveryMessage,
-                () -> null, TEST_MOD_VERSION);
+                () -> null, TEST_MOD_VERSION, TEST_RULES_VERSION);
     }
 
     /**
@@ -38,11 +39,11 @@ public final class TestSessions {
      */
     public static RoundSession open(Path database, MonotonicClock clock, Executor callbacks, RulesConfig baseRules) {
         return new RoundSession(database, clock, callbacks, (message, error) -> {}, false, "", () -> null,
-                TEST_MOD_VERSION, baseRules);
+                TEST_MOD_VERSION, TEST_RULES_VERSION, baseRules);
     }
 
     public static RoundSession open(Path database, MonotonicClock clock, Executor callbacks, Supplier<Difficulty> serverDifficulty) {
-        return new RoundSession(database, clock, callbacks, (message, error) -> {}, false, "", serverDifficulty, TEST_MOD_VERSION);
+        return new RoundSession(database, clock, callbacks, (message, error) -> {}, false, "", serverDifficulty, TEST_MOD_VERSION, TEST_RULES_VERSION);
     }
 
     /**

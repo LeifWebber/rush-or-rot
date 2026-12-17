@@ -32,8 +32,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Records schema 10 to 11 on a database a schema 10 server left ({@link RoundsV10FixtureGenerator}), the live reset that
- * keeps every record, and the probe that tells the cases apart.
+ * Records schema 10 to 11 and on to 12 on a database a schema 10 server left ({@link RoundsV10FixtureGenerator}), 11 to 12
+ * alone, the live reset that keeps every record, and the probe that tells the cases apart.
  */
 class RecordsMigrationTest {
     private static final List<String> LIVE_TABLES = List.of("store_events", "round_snapshots", "operations", "evidence_events", "round_terminals");
@@ -87,6 +87,10 @@ class RecordsMigrationTest {
             var expected = new TreeMap<String, Boolean>();
             for (int sequence : new int[] {1, 2, 3, 4, 5, 6, 7, 8, 9}) expected.put(round(sequence).toString(), sequence != 2 && sequence != 3);
             assertEquals(expected, evidence);
+            // Schema 12's season editions and notices start empty: the session records the running build's edition.
+            for (String table : List.of("season_editions", "season_notices")) {
+                try (var rows = sql.executeQuery("SELECT COUNT(*) FROM " + table)) { rows.next(); assertEquals(0, rows.getInt(1), table); }
+            }
             // Every history is a round record now, none a snapshot.
             for (String table : List.of("history_rounds", "history_originals")) {
                 try (var rows = sql.executeQuery("SELECT payload FROM " + table)) {
@@ -99,7 +103,34 @@ class RecordsMigrationTest {
         assertEquals(schema(fresh()), schema(db), "A migrated database has exactly the tables, keys and indexes of a fresh one");
         // Reopening migrates nothing again and still shows the same records.
         try (var store = new SqliteRoundStore(db, "1.0.0-test")) { assertEquals(expected(), FixtureDump.of(store, PLAYERS, LAST_SEQUENCE)); }
-        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, 11, true), SqliteRoundStore.probe(db));
+        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, SqliteRoundStore.RECORDS_VERSION, true), SqliteRoundStore.probe(db));
+    }
+
+    @Test void aSchema11DatabaseGainsEmptySeasonEditionsAndNoticesAndShowsTheSameRecords() throws Exception {
+        new SqliteRoundStore(db, "test").close();
+        // Schema 11 is schema 12 without its two new tables.
+        try (var raw = raw(db); var sql = raw.createStatement()) {
+            sql.execute("DROP TABLE season_editions"); sql.execute("DROP TABLE season_notices"); sql.execute("PRAGMA user_version=11");
+        }
+        var counts = TableCounts.of(db);
+        var probe = SqliteRoundStore.probe(db);
+        assertEquals(new StoreProbe(StoreProbe.Records.MIGRATABLE, 11, true), probe);
+        assertTrue(probe.opens());
+        assertTrue(SqliteRoundStore.currentEdition(db).isEmpty(), "Schema 11 keeps no editions");
+        assertEquals(round(10), SqliteRoundStore.inspectLatest(db).orElseThrow().roundId(), "Read-only inspection reads schema 11");
+        assertEquals(11, userVersion(db), "Nothing read-only migrates");
+
+        try (var store = new SqliteRoundStore(db, "test")) {
+            assertEquals(expected(), FixtureDump.of(store, PLAYERS, LAST_SEQUENCE));
+            assertEquals(List.of(), store.seasonEditions());
+            assertFalse(store.noticeSeen(2, A));
+            assertEquals(round(10), store.latest().orElseThrow().roundId(), "The round in play survives");
+        }
+        assertEquals(SqliteRoundStore.RECORDS_VERSION, userVersion(db));
+        var after = TableCounts.of(db);
+        assertEquals(0, after.remove("season_editions")); assertEquals(0, after.remove("season_notices"));
+        assertEquals(counts, after);
+        assertEquals(schema(fresh()), schema(db), "A migrated database has exactly the tables, keys and indexes of a fresh one");
     }
 
     @Test void aHistoryInASnapshotFormatThisBuildNoLongerReadsLeavesTheFileAsItWas() throws Exception {
@@ -168,7 +199,7 @@ class RecordsMigrationTest {
                 }
             }
         }
-        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, 11, true), SqliteRoundStore.probe(db));
+        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, SqliteRoundStore.RECORDS_VERSION, true), SqliteRoundStore.probe(db));
         assertTrue(SqliteRoundStore.inspectLatest(db).isEmpty());
 
         try (var store = new SqliteRoundStore(db, "test")) {
@@ -250,13 +281,13 @@ class RecordsMigrationTest {
             store.commit(new SnapshotWrite(round(1), -1, 0, TestPayloads.snapshot(round(1), 0, 10), UUID.randomUUID(), "ROUND_CREATED"));
         }
         var opens = SqliteRoundStore.probe(current);
-        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, 11, true), opens);
+        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, SqliteRoundStore.RECORDS_VERSION, true), opens);
         assertTrue(opens.opens()); assertFalse(opens.needsLiveReset()); assertFalse(opens.discardsRecords());
 
         Path newer = copy(current, "newer.sqlite");
         setUserVersion(newer, SqliteRoundStore.RECORDS_VERSION + 1);
         var future = SqliteRoundStore.probe(newer);
-        assertEquals(new StoreProbe(StoreProbe.Records.NEWER, 12, false), future);
+        assertEquals(new StoreProbe(StoreProbe.Records.NEWER, SqliteRoundStore.RECORDS_VERSION + 1, false), future);
         assertTrue(future.discardsRecords());
         assertThrows(IncompatibleStoreException.class, () -> SqliteRoundStore.resetLive(newer));
 
@@ -268,13 +299,13 @@ class RecordsMigrationTest {
         Path otherLive = copy(current, "other-live.sqlite");
         try (var raw = raw(otherLive); var sql = raw.createStatement()) { sql.execute("UPDATE live_schema SET version=2"); }
         var reset = SqliteRoundStore.probe(otherLive);
-        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, 11, false), reset);
+        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, SqliteRoundStore.RECORDS_VERSION, false), reset);
         assertTrue(reset.needsLiveReset()); assertFalse(reset.opens());
         var refused = assertThrows(IncompatibleLiveDataException.class, () -> new SqliteRoundStore(otherLive, "test"));
         assertEquals(2, refused.storedVersion()); assertEquals(SqliteRoundStore.LIVE_VERSION, refused.supportedVersion());
         assertThrows(IncompatibleLiveDataException.class, () -> SqliteRoundStore.inspectLatest(otherLive));
         SqliteRoundStore.resetLive(otherLive);
-        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, 11, true), SqliteRoundStore.probe(otherLive));
+        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, SqliteRoundStore.RECORDS_VERSION, true), SqliteRoundStore.probe(otherLive));
 
         // A latest snapshot in a format this build no longer reads.
         Path oldSnapshot = copy(current, "old-snapshot.sqlite");
@@ -288,9 +319,9 @@ class RecordsMigrationTest {
                 event.setBytes(1, WriteDigest.payload(old)); event.executeUpdate();
             }
         }
-        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, 11, false), SqliteRoundStore.probe(oldSnapshot));
+        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, SqliteRoundStore.RECORDS_VERSION, false), SqliteRoundStore.probe(oldSnapshot));
         SqliteRoundStore.resetLive(oldSnapshot);
-        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, 11, true), SqliteRoundStore.probe(oldSnapshot));
+        assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, SqliteRoundStore.RECORDS_VERSION, true), SqliteRoundStore.probe(oldSnapshot));
 
         Path blank = directory.toRealPath().resolve("blank.sqlite");
         try (var raw = raw(blank); var sql = raw.createStatement()) { sql.execute("CREATE TABLE t(v)"); }

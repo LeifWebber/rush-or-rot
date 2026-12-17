@@ -44,6 +44,9 @@ test {
     jvmArgs '--enable-native-access=ALL-UNNAMED'
     // The competition runtime is on by default; unit tests run without a server and keep it off.
     systemProperty 'ror.competition.enabled', 'false'
+    // RulesVersionTest compares the generated rules version with the sheet it came from.
+    systemProperty 'ror.repository', rootProject.projectDir.absolutePath
+    inputs.file rootProject.file('docs/规则公示/规则与数值说明.md')
 }
 
 sourceSets {
@@ -465,10 +468,34 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 25
 }
 
+// The rules version (docs/plan/赛季与版本升级.md, section 2): the first "## " heading of the public rules sheet, newest on
+// top, and its GitHub heading anchor. The runtime reads only this resource (dev.rushorrot.RulesVersion), never the sheet.
+def rulesSheet = rootProject.file('docs/规则公示/规则与数值说明.md')
+def generateRulesVersion = tasks.register('generateRulesVersion') {
+    def output = layout.buildDirectory.dir('generated/rules-version')
+    inputs.file rulesSheet
+    outputs.dir output
+    doLast {
+        def heading = rulesSheet.readLines('UTF-8').find { it.startsWith('## ') }
+        if (heading == null) {
+            throw new GradleException("规则版本取自 ${rulesSheet} 的第一个“## ”标题，但文中没有这样的标题：请在最上面加一个版本小节")
+        }
+        def version = heading.substring(3).trim()
+        if (version.isEmpty()) throw new GradleException("${rulesSheet} 的第一个“## ”标题是空的，无法作为规则版本")
+        // GitHub's heading anchors: lower case, drop everything but letters, digits, spaces, hyphens and underscores,
+        // then each space becomes a hyphen.
+        def anchor = version.toLowerCase(Locale.ROOT).replaceAll(/[^\p{L}\p{N} _-]/, '').replace(' ', '-')
+        def file = output.get().file('rush_or_rot/rules-version.properties').asFile
+        file.parentFile.mkdirs()
+        file.setText("version=${version}\nanchor=${anchor}\n", 'UTF-8')
+    }
+}
+
 processResources {
     def modVersion = project.version
     inputs.property 'version', modVersion
     filesMatching('fabric.mod.json') { expand version: modVersion }
+    from(generateRulesVersion)
 }
 
 tasks.named('jar') {

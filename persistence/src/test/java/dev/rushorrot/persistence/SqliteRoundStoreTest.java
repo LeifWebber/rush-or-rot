@@ -298,7 +298,7 @@ class SqliteRoundStoreTest {
         new SqliteRoundStore(database, "test").close();
         try (var raw = raw(); var sql = raw.createStatement(); var rows = sql.executeQuery("PRAGMA user_version")) {
             assertTrue(rows.next());
-            assertEquals(11, rows.getInt(1));
+            assertEquals(12, rows.getInt(1));
             assertEquals(SqliteRoundStore.RECORDS_VERSION, rows.getInt(1));
         }
         // Reopening a current database creates nothing and changes nothing.

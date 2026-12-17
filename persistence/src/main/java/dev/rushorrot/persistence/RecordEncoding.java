@@ -157,6 +157,12 @@ final class RecordEncoding {
     static byte[] season(long firstSequence, UUID operationId) {
         return encode(out -> { out.writeUTF("HR_SEASON_1"); out.writeLong(firstSequence); uuid(out, operationId); });
     }
+    static byte[] edition(dev.rushorrot.core.record.SeasonEdition value) {
+        return encode(out -> {
+            out.writeUTF("HR_SEASON_EDITION_1"); out.writeInt(value.season()); out.writeUTF(value.modVersion());
+            out.writeUTF(value.rulesVersion()); out.writeBoolean(value.automatic());
+        });
+    }
     static byte[] audit(AdminAudit value) {
         return encode(out -> {
             out.writeUTF("HR_ADMIN_AUDIT_1"); uuid(out, value.operationId());

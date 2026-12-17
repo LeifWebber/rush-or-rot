@@ -127,14 +127,14 @@ public final class RecordDeskGameTest {
         var cardText = DeskScreens.text(fullCard);
         test.assertTrue(cardText.contains("胜者  Alex") && cardText.contains("用时 1:02:03.456"), "The winner and time stand out");
         for (var title : List.of("末地先锋", "屠龙功臣", "头号猎手  Bea · 击杀 3 人", "九死一生  离线 玩家 · 复生 2 次", "参赛 3 人",
-                "怪猎速通 0.9.0 · 难度 ", "种子 42", RecordDeskPages.RULES_TEXT)) {
+                "怪猎速通 0.9.0 · 难度 ", "种子 42", dev.rushorrot.RulesVersion.SHEET_TEXT)) {
             test.assertTrue(cardText.contains(title), "Score card shows " + title + ": " + cardText);
         }
         test.assertValueEqual(fullCard.common().afterAction(), DialogAction.NONE, "The card stays behind the link prompt");
         var link = buttons(fullCard).stream().filter(button -> button.button().label().getString().equals("规则与数值说明")).findFirst().orElseThrow();
-        test.assertValueEqual(link.action().map(action -> ((StaticAction) action).value()).orElseThrow(), new ClickEvent.OpenUrl(RecordDeskPages.RULES_URL),
+        test.assertValueEqual(link.action().map(action -> ((StaticAction) action).value()).orElseThrow(), new ClickEvent.OpenUrl(dev.rushorrot.RulesVersion.SHEET_URL),
                 "The rules button opens the published sheet");
-        test.assertTrue(RecordDeskPages.RULES_URL.toString().endsWith("/docs/%E8%A7%84%E5%88%99%E5%85%AC%E7%A4%BA/"
+        test.assertTrue(dev.rushorrot.RulesVersion.SHEET_URL.toString().endsWith("/docs/%E8%A7%84%E5%88%99%E5%85%AC%E7%A4%BA/"
                 + "%E8%A7%84%E5%88%99%E4%B8%8E%E6%95%B0%E5%80%BC%E8%AF%B4%E6%98%8E.md"), "Chinese path segments are URL-encoded");
         test.assertValueEqual(DeskScreens.path(fullCard, "领取这一轮的战报"), "book/" + won.roundId() + "/2", "The report is claimed at once");
         var many = RecordDeskPages.card(new RoundCard(pending, "0.9.0", 41, Optional.empty(), RoundHighlights.NONE, Optional.empty()), 1, Optional.empty());

@@ -103,6 +103,28 @@ final class SqliteRecordIndex {
                   operation_id TEXT NOT NULL REFERENCES admin_audits(operation_id))
                 """);
         }
+        createEditionTables();
+    }
+
+    /**
+     * The tables records version 12 added: each season's edition (the build it started under; the first season's too,
+     * which has no row in {@code seasons}) and the season notices players have seen. Created with the schema, and by the
+     * migration from 11, inside the caller's transaction.
+     */
+    void createEditionTables() throws SQLException {
+        try (var sql = connection.createStatement()) {
+            sql.execute("""
+                CREATE TABLE season_editions (
+                  season INTEGER PRIMARY KEY CHECK(season>=1), mod_version TEXT NOT NULL, rules_version TEXT NOT NULL,
+                  automatic INTEGER NOT NULL CHECK(automatic IN (0,1)),
+                  edition_digest BLOB NOT NULL CHECK(length(edition_digest)=32))
+                """);
+            // Which players have been told a season opened: a plain fact, as the crown ceremonies are.
+            sql.execute("""
+                CREATE TABLE season_notices (
+                  season INTEGER NOT NULL CHECK(season>=1), player_id TEXT NOT NULL, PRIMARY KEY(season,player_id))
+                """);
+        }
     }
 
     /**
@@ -684,6 +706,57 @@ final class SqliteRecordIndex {
             statement.executeUpdate();
         }
     }
+    // ---- Season editions and notices: the build each season started under, and who has been told of it ----------
+
+    /** Every recorded edition by season, each checked against its digest and against the seasons that exist. */
+    List<SeasonEdition> editions() throws SQLException {
+        int seasons = seasons().size();
+        var result = new ArrayList<SeasonEdition>();
+        try (var statement = connection.createStatement();
+             var rows = statement.executeQuery("SELECT * FROM season_editions ORDER BY season")) {
+            while (rows.next()) {
+                SeasonEdition edition;
+                try {
+                    edition = new SeasonEdition(rows.getInt("season"), rows.getString("mod_version"), rows.getString("rules_version"),
+                            rows.getBoolean("automatic"));
+                } catch (IllegalArgumentException | NullPointerException invalid) { throw new SQLException("Invalid season edition", invalid); }
+                if (edition.season() > seasons) throw new SQLException("Season edition of a season that never started: " + edition.season());
+                digest(WriteDigest.payload(RecordEncoding.edition(edition)), rows.getBytes("edition_digest"), "Season edition");
+                result.add(edition);
+            }
+        }
+        return List.copyOf(result);
+    }
+    Optional<SeasonEdition> edition(int season) throws SQLException {
+        return editions().stream().filter(edition -> edition.season() == season).findFirst();
+    }
+    /** Writes {@code edition} over any its season had. */
+    void putEdition(SeasonEdition edition) throws SQLException {
+        try (var statement = connection.prepareStatement("""
+                INSERT INTO season_editions VALUES (?,?,?,?,?) ON CONFLICT(season) DO UPDATE SET
+                mod_version=excluded.mod_version,rules_version=excluded.rules_version,automatic=excluded.automatic,
+                edition_digest=excluded.edition_digest
+                """)) {
+            statement.setInt(1, edition.season()); statement.setString(2, edition.modVersion());
+            statement.setString(3, edition.rulesVersion()); statement.setBoolean(4, edition.automatic());
+            statement.setBytes(5, WriteDigest.payload(RecordEncoding.edition(edition)));
+            statement.executeUpdate();
+        }
+    }
+    boolean noticeSeen(int season, UUID player) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT 1 FROM season_notices WHERE season=? AND player_id=?")) {
+            statement.setInt(1, season); statement.setString(2, player.toString());
+            try (var rows = statement.executeQuery()) { return rows.next(); }
+        }
+    }
+    /** Records that {@code player} has seen the notice of {@code season}; false when it was already recorded. */
+    boolean markNoticeSeen(int season, UUID player) throws SQLException {
+        try (var statement = connection.prepareStatement("INSERT INTO season_notices VALUES (?,?) ON CONFLICT(season,player_id) DO NOTHING")) {
+            statement.setInt(1, season); statement.setString(2, player.toString());
+            return statement.executeUpdate() == 1;
+        }
+    }
+
     /** The rounds of {@code season}, given every season in order. */
     static Span span(List<Season> seasons, int season) {
         for (int index = 0; index < seasons.size(); index++) {

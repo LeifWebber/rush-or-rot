@@ -15,15 +15,10 @@ import dev.rushorrot.core.round.PlayerSkin;
 import dev.rushorrot.core.round.RoundResult;
 import dev.rushorrot.dialog.DialogClicks;
 import dev.rushorrot.notice.Notices;
-import java.net.URI;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -53,11 +48,6 @@ public final class RecordDeskPages {
     public static final int ROUNDS_PAGE = 8;
     public static final int ROSTER_PAGE = 10;
     public static final int FRONT_FASTEST = 5;
-    /** The public rules sheet, written out for players whose client ignores web links. */
-    public static final String RULES_TEXT = "https://github.com/LeifWebber/rush-or-rot/blob/main/docs/规则公示/规则与数值说明.md";
-    /** {@link #RULES_TEXT} with each path segment URL-encoded, as the link button opens it. */
-    public static final URI RULES_URL = URI.create(Arrays.stream(RULES_TEXT.split("/", -1))
-            .map(segment -> segment.contains(":") ? segment : encode(segment)).collect(Collectors.joining("/")));
 
     static final String TITLE = "战绩台";
     private static final int WIDTH = 320;
@@ -170,14 +160,14 @@ public final class RecordDeskPages {
         var facts = String.join(" · ", "怪猎速通 " + card.rushOrRotVersion(),
                 "难度 " + RecordText.difficulty(round.rules().difficulty()), "种子 " + round.seed());
         body.add(message(List.of(Component.literal(facts).withStyle(ChatFormatting.GRAY),
-                Component.literal("规则与数值说明：" + RULES_TEXT).withStyle(ChatFormatting.DARK_GRAY))));
+                Component.literal("规则与数值说明：" + dev.rushorrot.RulesVersion.SHEET_TEXT).withStyle(ChatFormatting.DARK_GRAY))));
         String back = "/" + id + "/" + from;
         var buttons = List.of(
                 button("全员名单", "roster" + back + "/1", WIDE_BUTTON),
                 button("领取这一轮的战报", "book" + back, WIDE_BUTTON),
                 new ActionButton(new CommonButtonData(Component.literal("规则与数值说明"),
-                        Optional.of(Component.literal("在浏览器打开：" + RULES_TEXT)), WIDE_BUTTON),
-                        Optional.of(new StaticAction(new ClickEvent.OpenUrl(RULES_URL)))),
+                        Optional.of(Component.literal("在浏览器打开：" + dev.rushorrot.RulesVersion.SHEET_TEXT)), WIDE_BUTTON),
+                        Optional.of(new StaticAction(new ClickEvent.OpenUrl(dev.rushorrot.RulesVersion.SHEET_URL)))),
                 button("返回历届轮次", "rounds/" + from, WIDE_BUTTON),
                 button("返回首屏", "front", WIDE_BUTTON));
         return dialog("第 " + round.sequence() + " 轮成绩", body, buttons, 2);
@@ -305,9 +295,5 @@ public final class RecordDeskPages {
         var common = new CommonDialogData(Component.literal(title), Optional.of(Component.literal(TITLE)), true, false,
                 DialogAction.NONE, body, List.of());
         return new MultiActionDialog(common, buttons, Optional.of(button("关闭", "close", BUTTON)), columns);
-    }
-
-    private static String encode(String segment) {
-        return URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20");
     }
 }

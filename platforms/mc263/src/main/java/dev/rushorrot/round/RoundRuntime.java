@@ -57,7 +57,7 @@ import org.slf4j.LoggerFactory;
 public final class RoundRuntime {
     private static final Logger LOGGER = LoggerFactory.getLogger("ror-round");
     private static final Map<MinecraftServer, RoundSession> SESSIONS = new IdentityHashMap<>();
-    /** What this start-up's discard of incompatible competition data (issue #185) tells each operator who joins. */
+    /** What this start-up's triage of the competition data (CompetitionDataTriage) tells each operator who joins. */
     private static final Map<MinecraftServer, String> DISCARD_NOTES = new IdentityHashMap<>();
     private static final Map<MinecraftServer, RoundWorldBundle> WORLDS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, PlayerProfiles> PROFILES = new IdentityHashMap<>();
@@ -118,13 +118,17 @@ public final class RoundRuntime {
         dev.rushorrot.world.RoundWorldRouting.registerFormalOverworld(RoundRuntime::formalOverworld);
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             if (!RushOrRotProperties.competitionEnabled()) return;
-            // Before anything opens the round database, its profiles or checkpoints: data this build cannot use would
-            // stop the competition, so it and everything naming its rounds move aside and the competition starts over.
-            discardUnusable(server, false);
+            // Before anything opens the round database, its profiles or checkpoints: data this build cannot carry on
+            // would stop the competition, so what it cannot (the round in play, or all of it) moves aside, and a rules
+            // change gives up the round in play and may open a season (CompetitionDataTriage).
+            triage(server, dev.rushorrot.storage.CompetitionDataTriage.Pass.BEFORE_RESTORE);
             var recovery = new dev.rushorrot.storage.FullCheckpoint(server.getWorldPath(LevelResource.ROOT)).restore();
             if (!recovery.message().isEmpty()) LOGGER.warn("{}", recovery.message());
-            // The restore has had its chance to repair the database; whatever still cannot be read goes the same way.
-            if (discardUnusable(server, true)) recovery = dev.rushorrot.storage.FullCheckpoint.Recovery.none();
+            // The restore has had its chance to repair the database; whatever still cannot be read goes the same way,
+            // and records the session is about to migrate are backed up first.
+            if (triage(server, dev.rushorrot.storage.CompetitionDataTriage.Pass.AFTER_RESTORE)) {
+                recovery = dev.rushorrot.storage.FullCheckpoint.Recovery.none();
+            }
             var lobby = LobbyWorld.open(server);
             var profiles = new PlayerProfiles(server, server.getWorldPath(LevelResource.ROOT).resolve("rush_or_rot/profiles"),
                     lobby::holdingLevel, () -> lobby.ready() ? lobby.landingSpot(dev.rushorrot.core.lobby.plan.Landing.CENTRAL).position() : lobby.holdingSpawn());
@@ -145,7 +149,8 @@ public final class RoundRuntime {
                         if (reference[0] == null) bootstrapCallbacks.add(task);
                         else if (SESSIONS.get(server) == reference[0]) task.run();
                     }), (message, error) -> LOGGER.error(message, error), recovery.restored(), recovery.message(),
-                    () -> ServerDifficulty.current(server), dev.rushorrot.ModVersion.current());
+                    () -> ServerDifficulty.current(server), dev.rushorrot.ModVersion.current(),
+                    dev.rushorrot.RulesVersion.version());
             reference[0] = session;
             SESSIONS.put(server, session);
             new dev.rushorrot.storage.RecoveryRuntime(server, session, profiles,
@@ -674,25 +679,24 @@ public final class RoundRuntime {
     }
 
     /**
-     * Moves competition data this start cannot use aside (see {@link dev.rushorrot.storage.UnusableCompetitionData});
-     * {@code anyCause} is the pass after the checkpoint restore, which also takes a database that cannot be read. True
-     * when something moved. A move that fails is logged and the start goes on: the round session then reports it.
+     * Sets aside what of the competition data this start cannot carry on (see {@link dev.rushorrot.storage.CompetitionDataTriage}),
+     * on {@code pass}'s side of the full checkpoint restore. True when the round the database held was given up. An action
+     * that fails is logged and the start goes on: the round session then reports it.
      */
-    private static boolean discardUnusable(MinecraftServer server, boolean anyCause) {
+    private static boolean triage(MinecraftServer server, dev.rushorrot.storage.CompetitionDataTriage.Pass pass) {
         var root = server.getWorldPath(LevelResource.ROOT);
         var clock = java.time.Clock.systemDefaultZone();
+        var build = new dev.rushorrot.storage.CompetitionDataTriage.Build(dev.rushorrot.ModVersion.current(), dev.rushorrot.RulesVersion.version());
         try {
-            var discarded = anyCause
-                    ? dev.rushorrot.storage.UnusableCompetitionData.discardIfUnreadable(root, clock,
-                            failure -> LOGGER.error("比赛数据库无法读取，将备份后重新开始比赛", failure))
-                    : dev.rushorrot.storage.UnusableCompetitionData.discardIfIncompatible(root, clock);
-            discarded.ifPresent(moved -> {
-                LOGGER.warn("{}", moved.logLine());
-                DISCARD_NOTES.put(server, moved.notice());
+            var outcome = dev.rushorrot.storage.CompetitionDataTriage.triage(root, clock, pass, build,
+                    failure -> LOGGER.error("比赛数据库无法读取，将备份后重新开始比赛", failure));
+            outcome.ifPresent(done -> {
+                LOGGER.warn("{}", done.logLine());
+                done.notice().ifPresent(notice -> DISCARD_NOTES.put(server, notice));
             });
-            return discarded.isPresent();
+            return outcome.filter(dev.rushorrot.storage.CompetitionDataTriage.Outcome::roundGivenUp).isPresent();
         } catch (Exception failure) {
-            LOGGER.error("丢弃无法使用的比赛数据失败：{}", failure.getMessage(), failure);
+            LOGGER.error("处理无法继续使用的比赛数据失败：{}", failure.getMessage(), failure);
             return false;
         }
     }
