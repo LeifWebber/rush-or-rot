@@ -49,7 +49,7 @@ public final class MonsterBowDisplay {
 
     /**
      * glint: any direction is upgraded. reserve: the bow has the reserve arrows. lore is the whole description
-     * ({@link #lore}), so a change of difficulty or the quarry's stars resends the bow.
+     * ({@link #lore}), so a change of the quarry's stars resends the bow.
      */
     record Look(String name, boolean glint, boolean reserve, List<String> lore) {
         Look { lore = List.copyOf(lore); }

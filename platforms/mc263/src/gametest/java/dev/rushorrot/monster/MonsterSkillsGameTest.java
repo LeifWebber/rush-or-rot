@@ -389,24 +389,30 @@ public final class MonsterSkillsGameTest {
         });
     }
 
+    /**
+     * A creeper player's blast is the native creeper's on hard, whatever the world's difficulty (MonsterDifficulty): the
+     * blast of its own native model, through the same call its detonation makes, hurts as much on every difficulty as
+     * a wild creeper's does on hard, at every distance, behind cover or not, armoured or not.
+     */
     @GameTest(maxTicks = 400)
-    public void creeperDamageMatchesActualNativeCreeperAcrossDifficultyDistanceCoverAndArmor(GameTestHelper test) {
+    public void creeperDamageMatchesActualNativeHardCreeperAcrossDifficultyDistanceCoverAndArmor(GameTestHelper test) {
         var f = new Fixture(test, 2);
         test.runAfterDelay(80, () -> {
-            var difficulty = f.level.getDifficulty();
+            var difficulty = f.level.getServer().getWorldData().getDifficulty();
             boolean griefing = f.level.getGameRules().get(GameRules.MOB_GRIEFING);
             try {
                 f.level.getGameRules().set(GameRules.MOB_GRIEFING, false, f.level.getServer());
                 f.owner.teleportTo(f.center.add(-20, 0, 0).x, f.center.y, f.center.z);
                 f.target.getAttribute(Attributes.MAX_HEALTH).setBaseValue(1000);
+                MonsterRoles.select(f.owner, "creeper");
+                var source = (Creeper) MonsterRoles.nativeModel(f.owner);
                 int comparisons = 0;
                 for (var mode : List.of(Difficulty.EASY, Difficulty.NORMAL, Difficulty.HARD)) {
-                    f.level.getServer().setDifficulty(mode, true);
                     for (double distance : List.of(2d, 4d, 7d)) for (boolean cover : List.of(false, true))
                             for (boolean armored : List.of(false, true)) {
+                        f.level.getServer().setDifficulty(mode, true);
                         f.wall(cover);
                         f.prepareVictim(distance, armored);
-                        var source = EntityTypes.CREEPER.create(f.level, EntitySpawnReason.COMMAND);
                         source.snapTo(f.center);
                         MonsterRoles.nativeCreeperBlast(source, f.owner.getUUID(), f.center, 3);
                         float actual = 1000 - f.target.getHealth();
@@ -414,7 +420,7 @@ public final class MonsterSkillsGameTest {
                         test.assertTrue(f.level.getBlockState(BlockPos.containing(f.center).below()).is(Blocks.SMOOTH_STONE),
                                 "The formal native blast leaves solid blocks intact");
                         test.assertTrue(f.level.getBlockState(BlockPos.containing(f.center)).isAir(), "The formal native blast creates no fire");
-                        source.discard();
+                        f.level.getServer().setDifficulty(Difficulty.HARD, true);
                         f.prepareVictim(distance, armored);
                         var nativeCreeper = EntityTypes.CREEPER.create(f.level, EntitySpawnReason.COMMAND);
                         nativeCreeper.setNoAi(true); nativeCreeper.setNoGravity(true); nativeCreeper.snapTo(f.center); nativeCreeper.ignite();
@@ -422,11 +428,11 @@ public final class MonsterSkillsGameTest {
                         // difficulty and mobGriefing are restored before this callback yields.
                         for (int tick = 0; tick < 31 && !nativeCreeper.isRemoved(); tick++) nativeCreeper.tick();
                         float expected = 1000 - f.target.getHealth();
-                        test.assertValueEqual(actual, expected, "Actual native Creeper damage: " + mode + "/distance=" + distance
+                        test.assertValueEqual(actual, expected, "Actual native Creeper damage on hard: " + mode + "/distance=" + distance
                                 + "/cover=" + cover + "/armor=" + armored);
                         if (actual > 0) test.assertTrue(actualSource != null && actualSource.getEntity() instanceof Creeper
                                         && actualSource.typeHolder().equals(f.target.getLastDamageSource().typeHolder()),
-                                "Damage uses the same native Creeper source type and difficulty scaling");
+                                "Damage uses the same native Creeper source type");
                         nativeCreeper.discard(); comparisons++;
                     }
                 }

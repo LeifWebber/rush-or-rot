@@ -17,8 +17,8 @@ import java.util.Set;
  * @param restTicks ticks after a shot before the bow may be drawn again
  * @param velocity arrow speed of a full draw without overdraw, as passed to the native projectile shot; a weaker draw
  *                 scales it by its power
- * @param difficultySpread the part of the shot's inaccuracy that comes from the difficulty, after the steady upgrade's
- *                         cut; overdraw narrows it further
+ * @param nativeSpread the part of the shot's inaccuracy a native skeleton's bow has ({@link #NATIVE_SPREAD}), after the
+ *                     steady upgrade's cut; overdraw narrows it further
  * @param addedSpread inaccuracy the assault upgrade adds; a reserve arrow leaves it out ({@link #quiverShot})
  * @param damageMultiplier what the steady upgrade multiplies the native arrow damage by; overdraw adds to it
  * @param overdrawSeconds how many seconds past a full draw the bow may go on charging; 0 without the heavy upgrade
@@ -27,10 +27,15 @@ import java.util.Set;
  *                            every sortie. Always 1 on a bow that cannot overdraw
  * @param skills the bow skills this sortie has
  */
-public record BowProfile(int fullDrawTicks, int restTicks, double velocity, double difficultySpread, double addedSpread,
+public record BowProfile(int fullDrawTicks, int restTicks, double velocity, double nativeSpread, double addedSpread,
                          double damageMultiplier, double overdrawSeconds, double overdrawDamageShare, Set<BowSkill> skills) {
     /** A native skeleton's arrow speed (AbstractSkeleton.performRangedAttack). */
     public static final double BASE_VELOCITY = 1.6;
+    /**
+     * A native skeleton's spread on hard (AbstractSkeleton.performRangedAttack: 14 less 4 for each step of difficulty).
+     * A skeleton player shoots as on hard whatever the world's difficulty, like everything of the monster side.
+     */
+    public static final double NATIVE_SPREAD = 2;
     /** No arrow flies faster, overdraw included. */
     public static final double MAX_VELOCITY = 5.0;
     /**
@@ -65,8 +70,8 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
         if (restTicks < 0) throw new IllegalArgumentException("restTicks must not be negative: " + restTicks);
         if (!Double.isFinite(velocity) || velocity <= 0 || velocity > MAX_VELOCITY)
             throw new IllegalArgumentException("velocity must be positive and at most " + MAX_VELOCITY + ": " + velocity);
-        if (!Double.isFinite(difficultySpread) || difficultySpread < 0)
-            throw new IllegalArgumentException("difficultySpread must not be negative: " + difficultySpread);
+        if (!Double.isFinite(nativeSpread) || nativeSpread < 0)
+            throw new IllegalArgumentException("nativeSpread must not be negative: " + nativeSpread);
         if (!Double.isFinite(addedSpread) || addedSpread < 0) throw new IllegalArgumentException("addedSpread must not be negative: " + addedSpread);
         if (!Double.isFinite(damageMultiplier) || damageMultiplier <= 0)
             throw new IllegalArgumentException("damageMultiplier must be positive: " + damageMultiplier);
@@ -80,20 +85,13 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
     }
 
     /**
-     * The bow as born, without upgrades: a native skeleton's arrow speed and its difficulty-scaled spread
-     * (AbstractSkeleton.rangedAttackUncertainty). {@link BowArms#NONE} builds the same profile at every star count.
+     * The bow as born, without upgrades: a native skeleton's arrow speed and spread on hard. {@link BowArms#NONE}
+     * builds the same profile at every star count.
      *
-     * @param nativeRestTicks the native model's own rest between shots for the current difficulty
-     * @param difficultyId the native difficulty's id: peaceful 0, easy 1, normal 2, hard 3
+     * @param nativeRestTicks the native model's own rest between shots on hard
      */
-    public static BowProfile base(int fullDrawTicks, int nativeRestTicks, int difficultyId) {
-        return new BowProfile(fullDrawTicks, nativeRestTicks, BASE_VELOCITY, difficultySpread(difficultyId), 0, 1, 0, 1, Set.of());
-    }
-
-    /** A native skeleton's spread on {@code difficultyId} (AbstractSkeleton.rangedAttackUncertainty). */
-    static double difficultySpread(int difficultyId) {
-        if (difficultyId < 0 || difficultyId > 3) throw new IllegalArgumentException("Unknown difficulty id: " + difficultyId);
-        return 14 - difficultyId * 4;
+    public static BowProfile base(int fullDrawTicks, int nativeRestTicks) {
+        return new BowProfile(fullDrawTicks, nativeRestTicks, BASE_VELOCITY, NATIVE_SPREAD, 0, 1, 0, 1, Set.of());
     }
 
     /** The least power a release looses an arrow at (BowItem.releaseUsing). */
@@ -127,10 +125,10 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
     public boolean asksReserve(int heldTicks, double charge) { return heldTicks <= CLICK_TICKS || !fullyDrawn(charge); }
 
     /** The inaccuracy of an ordinary shot without overdraw. */
-    public double spread() { return difficultySpread + addedSpread; }
+    public double spread() { return nativeSpread + addedSpread; }
 
     /** The inaccuracy of a reserve arrow (备箭): the assault upgrade's added spread does not apply. */
-    public double quiverSpread() { return difficultySpread; }
+    public double quiverSpread() { return nativeSpread; }
 
     public boolean has(BowSkill skill) { return skills.contains(skill); }
 
@@ -200,7 +198,7 @@ public record BowProfile(int fullDrawTicks, int restTicks, double velocity, doub
         // 1.33 × 3. Fewer stars keep the overdraw's speed, spread and thresholds, and bring only a share of its damage.
         double damage = damageMultiplier + (interpolate(OVERDRAW_DAMAGE, c) - 1) * overdrawDamageShare;
         int punch = c >= PUNCH_TWO_SECONDS - EPSILON ? 2 : c >= PUNCH_ONE_SECONDS - EPSILON ? 1 : 0;
-        return new Shot(power, fullSpeed * power, difficultySpread * interpolate(OVERDRAW_SPREAD_KEPT, c) + addedSpread,
+        return new Shot(power, fullSpeed * power, nativeSpread * interpolate(OVERDRAW_SPREAD_KEPT, c) + addedSpread,
                 damage, damage * BASE_VELOCITY / fullSpeed, c > 0, punch, c >= SHIELD_BREAK_SECONDS - EPSILON);
     }
 

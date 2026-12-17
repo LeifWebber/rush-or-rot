@@ -268,9 +268,8 @@ public final class MonsterCompanions {
         if (!(MonsterForm.hatching(stack).type.create(level, EntitySpawnReason.SPAWN_ITEM_USE) instanceof Zombie zombie)) return false;
         zombie.setBaby(baby);
         if (!place(player, zombie, landing)) { zombie.discard(); return false; }
-        var difficulty = level.getCurrentDifficultyAt(zombie.blockPosition());
         // Explicit group data prevents vanilla creating an extra chicken before applying egg NBT.
-        zombie.finalizeSpawn(level, difficulty, EntitySpawnReason.SPAWN_ITEM_USE, new Zombie.ZombieGroupData(baby, false));
+        var difficulty = MonsterDifficulty.finalizeSpawn(zombie, level, EntitySpawnReason.SPAWN_ITEM_USE, new Zombie.ZombieGroupData(baby, false));
         zombie.setBaby(baby);
         // The owner always holds a trident (MonsterRoles); a hatched drowned only sometimes, on top of whatever vanilla
         // equipment finalizeSpawn already rolled, so one in five of an egg's drowned throws, not every one.
@@ -469,6 +468,7 @@ public final class MonsterCompanions {
         mob.entityTags().add(EVENT + UUID.randomUUID());
         mob.entityTags().add(BINDING + MonsterRoles.binding(player));
         MonsterCombatRuntime.stampSource(mob, player);
+        MonsterDifficulty.settle(mob);
         configure(mob);
     }
 
@@ -476,6 +476,7 @@ public final class MonsterCompanions {
     public static void release(Mob mob) {
         for (String prefix : List.of(OWNER, EVENT, BINDING, COMMAND, HATCHED)) replaceTag(mob, prefix, null);
         mob.entityTags().remove(DISMISSING);
+        MonsterDifficulty.settle(mob);
     }
 
     public static void clearOwner(ServerPlayer player) {
@@ -532,6 +533,7 @@ public final class MonsterCompanions {
             catch (IllegalArgumentException exhaustedChain) { inherited = Optional.empty(); }
             holder.ror$sealCombatOrigin(inherited);
         }
+        MonsterDifficulty.settle(child);
         configure(child);
     }
 

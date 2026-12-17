@@ -80,9 +80,11 @@ public final class MonsterMiningGameTest {
             }
             f.faceDoor();
             f.door(Blocks.OAK_DOOR);
-            for (var difficulty : List.of(Difficulty.PEACEFUL, Difficulty.EASY, Difficulty.NORMAL)) {
+            // A zombie player knocks as a native zombie does on hard, whatever the world's difficulty (MonsterDifficulty).
+            for (var difficulty : List.of(Difficulty.EASY, Difficulty.NORMAL, Difficulty.HARD)) {
                 f.level.getServer().setDifficulty(difficulty, true);
-                test.assertFalse(f.use(), "Only Hard difficulty permits breaking");
+                test.assertTrue(f.use(), "A zombie starts a knock on " + difficulty);
+                MonsterMining.clear(f.player);
             }
             f.level.getServer().setDifficulty(Difficulty.HARD, true);
             f.griefing(false);
@@ -123,7 +125,7 @@ public final class MonsterMiningGameTest {
     public void interruptionsDiscardProgressAndProtectionIsCheckedWhileBreaking(GameTestHelper test) {
         try (var f = new Fixture(test)) {
             var origin = f.player.position();
-            for (int scenario = 0; scenario < 9; scenario++) {
+            for (int scenario = 0; scenario < 8; scenario++) {
                 f.door(Blocks.OAK_DOOR); f.emptyHand();
                 f.player.setPosRaw(origin.x, origin.y, origin.z); f.faceDoor();
                 test.assertTrue(f.use(), "Start each interruption scenario");
@@ -134,15 +136,14 @@ public final class MonsterMiningGameTest {
                     case 2 -> f.open();
                     case 3 -> f.door(Blocks.BIRCH_DOOR);
                     case 4 -> f.griefing(false);
-                    case 5 -> f.level.getServer().setDifficulty(Difficulty.NORMAL, true);
-                    case 6 -> { MonsterRoles.onDisconnect(f.player); MonsterRoles.onJoin(f.player); }
-                    case 7 -> MonsterRoles.convert(f.player, MonsterForm.DROWNED);
-                    case 8 -> MonsterRoles.useControl(f.player, InteractionHand.MAIN_HAND);
+                    case 5 -> { MonsterRoles.onDisconnect(f.player); MonsterRoles.onJoin(f.player); }
+                    case 6 -> MonsterRoles.convert(f.player, MonsterForm.DROWNED);
+                    case 7 -> MonsterRoles.useControl(f.player, InteractionHand.MAIN_HAND);
                     default -> throw new AssertionError();
                 }
                 f.tick(40);
                 test.assertFalse(f.level.getBlockState(f.lower).isAir(), "Interruption prevents completion with old progress");
-                f.griefing(true); f.level.getServer().setDifficulty(Difficulty.HARD, true);
+                f.griefing(true);
                 f.player.setPosRaw(origin.x, origin.y, origin.z); f.faceDoor(); f.emptyHand(); f.door(Blocks.OAK_DOOR);
                 test.assertTrue(f.use(), "Can begin a new attempt");
                 f.hold(239);
@@ -150,6 +151,14 @@ public final class MonsterMiningGameTest {
                 f.hold(1);
                 test.assertTrue(f.level.getBlockState(f.lower).isAir(), "Fresh attempt completes normally");
             }
+            // The world's difficulty changing mid-knock is no interruption: the knock never asked it.
+            f.door(Blocks.OAK_DOOR); f.emptyHand();
+            f.player.setPosRaw(origin.x, origin.y, origin.z); f.faceDoor();
+            test.assertTrue(f.use(), "Begin a knock on hard"); f.hold(200);
+            f.level.getServer().setDifficulty(Difficulty.EASY, true);
+            f.hold(40);
+            test.assertTrue(f.level.getBlockState(f.lower).isAir(), "Easy difficulty midway leaves the knock to finish on time");
+            f.level.getServer().setDifficulty(Difficulty.HARD, true);
             f.door(Blocks.OAK_DOOR);
             test.assertTrue(f.use(), "Begin outside protection"); f.hold(200);
             try (var ignored = f.protect()) {
@@ -162,8 +171,8 @@ public final class MonsterMiningGameTest {
     }
 
     /**
-     * The one test here that waits on real server ticks. Hard difficulty and mob griefing have to hold through all
-     * 342 of them, which they do as this suite's environment, not by anything the test sets itself.
+     * The one test here that waits on real server ticks. Mob griefing has to hold through all 342 of them, which it
+     * does as this suite's environment, not by anything the test sets itself.
      */
     @GameTest(maxTicks = 400, environment = TestEnvironments.HARD_MOB_GRIEFING)
     public void regularServerTicksDriveTheAdventurePlayerAction(GameTestHelper test) {

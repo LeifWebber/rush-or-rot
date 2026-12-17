@@ -281,8 +281,7 @@ final class SkeletonArmsFixtures {
      */
     static BowProfile profile(LobbyRuntimeGameTest.Fixture f) {
         int draw = f.round().rules().intValue("skeleton.bowChargeTicks");
-        return f.monster.participant().wallet().bowArms().profile(draw, 0, f.level.getDifficulty().getId(),
-                MonsterRoundRuntime.quarryStars(f.monster.player));
+        return f.monster.participant().wallet().bowArms().profile(draw, 0, MonsterRoundRuntime.quarryStars(f.monster.player));
     }
 
     /** Arrows {@code M}'s body has loosed so far, as its status reports them. */

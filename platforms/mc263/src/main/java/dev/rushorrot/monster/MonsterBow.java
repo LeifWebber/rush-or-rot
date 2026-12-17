@@ -22,7 +22,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.ItemTags;
-import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
@@ -110,7 +109,7 @@ public final class MonsterBow {
         if (body.form().skeleton()) {
             var arms = arms(player);
             int stars = MonsterRoundRuntime.quarryStars(player);
-            MonsterBowDisplay.update(player, body.form(), arms, body.model() == null ? null : profile(player, body, arms, stars), stars,
+            MonsterBowDisplay.update(player, body.form(), arms, body.model() == null ? null : profile(body, arms, stars), stars,
                     armsForSale(player));
             MonsterRoundRuntime.restarArrows(player);
         } else MonsterBowDisplay.clear(player);
@@ -337,25 +336,23 @@ public final class MonsterBow {
     private static BowArms arms(ServerPlayer player) { return MonsterRoundRuntime.sortieKit(player).bowArms(); }
     /** Whether a witch sells this body bow upgrades: in a formal round, not to a development fixture outside one. */
     private static boolean armsForSale(ServerPlayer player) { return MonsterRoundRuntime.rules(player).isPresent(); }
-    /** This sortie's bow: its upgrades at its quarry's current stars ({@link #profile(ServerPlayer, Body, BowArms, int)}). */
+    /** This sortie's bow: its upgrades at its quarry's current stars ({@link #profile(Body, BowArms, int)}). */
     private static BowProfile profile(ServerPlayer player, Body body) {
-        return profile(player, body, arms(player), MonsterRoundRuntime.quarryStars(player));
+        return profile(body, arms(player), MonsterRoundRuntime.quarryStars(player));
     }
     /** How {@code weapon} shoots: the sortie's own bow with its upgrades, any other bow as one never upgraded. */
     private static BowProfile profile(ServerPlayer player, Body body, ItemStack weapon) {
         return sortieBow(player, weapon) ? profile(player, body)
-                : profile(player, body, BowArms.NONE, MonsterRoundRuntime.quarryStars(player));
+                : profile(body, BowArms.NONE, MonsterRoundRuntime.quarryStars(player));
     }
     /**
      * The bow {@code arms} make against a quarry of {@code stars}, from the round's draw time and the native model's own rest between
-     * shots (AbstractSkeleton.reassessWeaponGoal: bogged and parched are slower).
+     * shots on hard (AbstractSkeleton.reassessWeaponGoal: bogged and parched are slower), whatever the world's difficulty
+     * ({@link MonsterDifficulty}).
      */
-    private static BowProfile profile(ServerPlayer player, Body body, BowArms arms, int stars) {
-        var skeleton = (MonsterSkeletonAccessor) body.model();
-        var difficulty = player.level().getDifficulty();
+    private static BowProfile profile(Body body, BowArms arms, int stars) {
         return arms.profile((int) body.value("skeleton.bowChargeTicks"),
-                difficulty == Difficulty.HARD ? skeleton.ror$getHardAttackInterval() : skeleton.ror$getAttackInterval(),
-                difficulty.getId(), stars);
+                ((MonsterSkeletonAccessor) body.model()).ror$getHardAttackInterval(), stars);
     }
     /**
      * Looses {@code shot} from {@code weapon}: the native model makes the arrow, so its damage scales with power as a
@@ -375,7 +372,11 @@ public final class MonsterBow {
         // The arrow keeps a copy of the weapon it was fired from, and its knockback reads Punch off that copy
         // (AbstractArrow.doKnockback): an overdrawn arrow is fired from a punching copy, the held bow stays as it is.
         var firedFrom = shot.punch() > 0 ? punching(player, weapon, shot.punch()) : weapon;
-        AbstractArrow arrow = ((MonsterSkeletonAccessor) body.model()).ror$getArrow(template, (float) shot.power(), firedFrom);
+        AbstractArrow arrow;
+        // The model rolls the arrow's damage against its level's difficulty (AbstractArrow.setBaseDamageFromMob).
+        try (var hard = MonsterDifficulty.pin()) {
+            arrow = ((MonsterSkeletonAccessor) body.model()).ror$getArrow(template, (float) shot.power(), firedFrom);
+        }
         arrow.setBaseDamage(((MonsterArrowAccessor) arrow).ror$getBaseDamage() * shot.baseDamageScale());
         if (body.form().arrowEffect() != null) capOwnEffect(arrow, body.form().arrowEffect());
         // Bought tipped arrows are real ammunition; any other arrow stays an unlimited native template.

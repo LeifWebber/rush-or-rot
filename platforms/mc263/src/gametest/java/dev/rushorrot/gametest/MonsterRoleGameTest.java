@@ -471,9 +471,9 @@ public final class MonsterRoleGameTest {
                         .filter(a->a.getOwner()==player).toList();
                     test.assertValueEqual(arrows.size(),1,"One weak arrow");
                     shot[0]=arrows.getFirst();
-                    // Speed is the full draw's 1.6 times this draw's power; the native spread tilts the direction a little
-                    // and so changes the length by at most a few tenths whatever the difficulty.
-                    double power=dev.rushorrot.core.round.BowProfile.base(20,20,0).power(held);
+                    // Speed is the full draw's 1.6 times this draw's power; the native spread on hard tilts the direction a
+                    // little and so changes the length by at most a few tenths.
+                    double power=dev.rushorrot.core.round.BowProfile.base(20, 20).power(held);
                     double speed=shot[0].getDeltaMovement().length(), expected=1.6*power;
                     test.assertTrue(speed>expected*.6 && speed<expected*1.45,"A weak draw's arrow is slow: "+speed+" for "+expected);
                     test.assertTrue(speed<1.6*.6,"Far slower than a full draw's: "+speed);
@@ -494,8 +494,8 @@ public final class MonsterRoleGameTest {
                 .thenWaitUntil(()->test.assertFalse(player.getCooldowns().isOnCooldown(player.getMainHandItem()),"Resting"))
                 .thenExecute(()->{
                     var model=(dev.rushorrot.monster.mixin.MonsterSkeletonAccessor)MonsterRoles.nativeModel(player);
-                    int rest=player.level().getDifficulty()==net.minecraft.world.Difficulty.HARD?model.ror$getHardAttackInterval():model.ror$getAttackInterval();
-                    test.assertTrue(server.getTickCount()-drawn[0]>=rest-1,"The rest is the native interval: "+(server.getTickCount()-drawn[0])+" of "+rest);
+                    int rest=model.ror$getHardAttackInterval();
+                    test.assertTrue(server.getTickCount()-drawn[0]>=rest-1,"The rest is the native interval on hard: "+(server.getTickCount()-drawn[0])+" of "+rest);
                     test.assertTrue(MonsterRoles.useControl(player,InteractionHand.MAIN_HAND),"Then it draws again");
                     player.releaseUsingItem();
                 })

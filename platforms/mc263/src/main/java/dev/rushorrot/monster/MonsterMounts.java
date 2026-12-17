@@ -195,8 +195,7 @@ public final class MonsterMounts {
         mount.yHeadRot = mount.getYRot(); mount.yBodyRot = mount.getYRot();
         // The native roll of a mount's speed, jump and health (ZombieHorse/SkeletonHorse.randomizeAttributes) or of a
         // nautilus's variant (ZombieNautilus.finalizeSpawn), always grown.
-        mount.finalizeSpawn(level, level.getCurrentDifficultyAt(mount.blockPosition()), EntitySpawnReason.TRIGGERED,
-                new AgeableMob.AgeableMobGroupData(false));
+        MonsterDifficulty.finalizeSpawn(mount, level, EntitySpawnReason.TRIGGERED, new AgeableMob.AgeableMobGroupData(false));
         if (mount instanceof AgeableMob ageable) ageable.setAge(0);
         // AbstractHorse/AbstractNautilus.getControllingPassenger: a saddled mount is steered by the player on it; the
         // saddle slot wants it tame (canUseSlot). A nautilus is tamed without the taming advancement, and owned by its
@@ -245,7 +244,7 @@ public final class MonsterMounts {
         var rider = type.create(level, EntitySpawnReason.JOCKEY);
         if (rider == null) return;
         rider.snapTo(mount.getX(), mount.getY(), mount.getZ(), mount.getYRot(), 0);
-        rider.finalizeSpawn(level, level.getCurrentDifficultyAt(mount.blockPosition()), EntitySpawnReason.JOCKEY, null);
+        MonsterDifficulty.finalizeSpawn(rider, level, EntitySpawnReason.JOCKEY, null);
         rider.setPersistenceRequired();
         MonsterCompanions.adopt(player, rider);
         if (!rider.startRiding(mount, true, false) || !level.addFreshEntity(rider)) { rider.discard(); return; }

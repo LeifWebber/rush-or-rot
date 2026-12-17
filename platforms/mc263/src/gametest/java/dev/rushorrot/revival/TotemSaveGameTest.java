@@ -167,7 +167,8 @@ public final class TotemSaveGameTest {
             saved(test, h, c.get("A"), 1);
             // Coins count what the hit brought before armour (docs/plan/悬赏分档与追猎强度.md §6.1), not what the body had.
             test.assertTrue(shielded < 1000, "The hit brought far more than the body had");
-            test.assertValueEqual(h.coins, List.of(1000f), "The monster's hit counts its damage before armour, however much the body had");
+            // A monster's blow on a human is scaled as on hard whatever the world's difficulty (MonsterDifficulty): × 1.5.
+            test.assertValueEqual(h.coins, List.of(1500f), "The monster's hit counts its damage before armour, however much the body had");
             test.assertValueEqual(a.getStats().getValue(Stats.ITEM_USED.get(Items.TOTEM_OF_UNDYING)), 1, "The use is counted like vanilla");
             test.assertTrue(a.getActiveEffects().stream().noneMatch(e -> e.is(MobEffects.SLOWNESS)), "Every earlier effect cleared");
 
@@ -421,7 +422,8 @@ public final class TotemSaveGameTest {
         void configure() {
             var server = f.server;
             difficulty = f.level.getDifficulty();
-            // Monster melee scales with difficulty and does nothing on peaceful.
+            // Peaceful would undo every mob's blow. A human's hit and the wild's are left unscaled on normal; a monster's
+            // is scaled as on hard on any difficulty.
             server.setDifficulty(Difficulty.NORMAL, true);
             session.onCommitted((before, after) -> {
                 TotemDrops.onCommitted(server, session.committedEventType(), before, after);

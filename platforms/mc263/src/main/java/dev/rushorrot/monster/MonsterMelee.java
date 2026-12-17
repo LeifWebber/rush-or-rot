@@ -125,12 +125,16 @@ public final class MonsterMelee {
         state.readyUntil = Long.MIN_VALUE; state.aimed = null;
         var animation = model.getMainHandItem().getAttackAnimation();
         boolean hit;
-        if (reach.stab()) {
-            if (target.aim() != null) aim(model, target.aim());
-            MonsterNativeWeapons.stab(player, model);
-            hit = true;
-        } else {
-            hit = model.doHurtTarget(player.level(), target.entity());
+        // The model never ticks in the world, so its blow asks for its side's difficulty here: what a husk's hunger, a
+        // burning zombie's fire and a bitten villager's fate are rolled against.
+        try (var hard = MonsterDifficulty.pin()) {
+            if (reach.stab()) {
+                if (target.aim() != null) aim(model, target.aim());
+                MonsterNativeWeapons.stab(player, model);
+                hit = true;
+            } else {
+                hit = model.doHurtTarget(player.level(), target.entity());
+            }
         }
         // A blow later than its click swings again, for the others and for its owner: that is when it lands.
         if (late) player.swing(InteractionHand.MAIN_HAND, animation, true);

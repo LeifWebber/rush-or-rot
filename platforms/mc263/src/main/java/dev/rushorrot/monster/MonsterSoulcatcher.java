@@ -55,7 +55,8 @@ import net.minecraft.world.phys.BlockHitResult;
  * <p>The bag never decides who is a companion (docs/plan/拘魂袋.md, 2026-11-26): only the role's own and bought eggs,
  * monster boxes included, make companions, and one of the owner's companions comes out of the bag as one again.
  * Every other creature comes out ordinary and native, carrying only the owner's mark: its kills and its damage
- * credit the owner.
+ * credit the owner, and so it fights as the monster side does whatever the world's difficulty
+ * ({@link MonsterDifficulty}).
  */
 public final class MonsterSoulcatcher {
     public static final String PURPOSE = "soulcatcher";
@@ -290,6 +291,8 @@ public final class MonsterSoulcatcher {
         else MonsterCompanions.release(mob);
         mob.setPersistenceRequired();
         markRelease(mob, CombatRuntime.originOf(mob).or(() -> MonsterCombatRuntime.formalOrigin(mob, player, AttackKind.SUMMON)));
+        // The mark is what puts a creature caught in the wild on the monster side.
+        MonsterDifficulty.settle(mob);
         if (!level.addFreshEntity(mob)) { mob.discard(); return false; }
         if (!stack.isEmpty()) mutable.tryInsert(stack);
         bag.set(DataComponents.BUNDLE_CONTENTS, mutable.toImmutable());
@@ -335,6 +338,9 @@ public final class MonsterSoulcatcher {
         if (credit.isPresent()) setRelease(entity, CombatOriginCodec.encode(credit.get()));
         else clearRelease(entity);
     }
+
+    /** Whether a soulcatcher let this creature out, as a companion or as the wild creature it was caught as. */
+    static boolean released(Entity entity) { return releaseTag(entity) != null; }
 
     static void clearRelease(Entity entity) { entity.entityTags().removeIf(tag -> tag.startsWith(RELEASE)); }
 

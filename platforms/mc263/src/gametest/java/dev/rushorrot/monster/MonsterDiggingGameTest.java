@@ -331,11 +331,13 @@ public final class MonsterDiggingGameTest {
             MonsterRoles.select(f.player, "skeleton"); f.emptyHand(); f.player.setOnGround(true);
             test.assertValueEqual(f.swing(floor), "只有僵尸能敲开木门", "The floor under a wooden door names the wooden door");
             MonsterRoles.select(f.player, "zombie"); f.emptyHand(); f.player.setOnGround(true);
-            f.level.getServer().setDifficulty(Difficulty.NORMAL, true);
-            test.assertValueEqual(f.swing(floor), "困难难度下僵尸才能敲开木门", "Below Hard the floor names the difficulty");
+            // A zombie knocks on any difficulty (MonsterDifficulty), so no difficulty is ever named as the reason.
+            for (var difficulty : List.of(Difficulty.EASY, Difficulty.NORMAL, Difficulty.HARD)) {
+                f.level.getServer().setDifficulty(difficulty, true);
+                test.assertValueEqual(f.swing(floor), "", "A zombie aiming at the floor hears nothing on " + difficulty);
+                test.assertFalse(f.use(floor), "A zombie cannot dig the floor either on " + difficulty);
+            }
             f.level.getServer().setDifficulty(Difficulty.HARD, true);
-            test.assertValueEqual(f.swing(floor), "", "A zombie on Hard aiming at the floor hears nothing");
-            test.assertFalse(f.use(floor), "A zombie on Hard cannot dig the floor either");
             f.client.clearPackets();
             f.hold(40);
             test.assertTrue(f.level.getBlockState(floor).is(Blocks.OAK_PLANKS) && f.level.getBlockState(floor.above()).is(Blocks.OAK_DOOR),
@@ -529,7 +531,10 @@ public final class MonsterDiggingGameTest {
             f.emptyHand();
             f.player.setOnGround(true);
             f.level.getServer().setDifficulty(Difficulty.NORMAL, true);
-            test.assertValueEqual(f.swing(f.front), "困难难度下僵尸才能敲开木门", "A zombie below Hard is told so");
+            var zombieAtDoor = f.swing(f.front);
+            test.assertTrue(!zombieAtDoor.equals("只有僵尸能敲开木门") && !zombieAtDoor.contains("难度"),
+                    "A zombie on Normal is refused nothing at a wooden door: " + zombieAtDoor);
+            MonsterMining.clear(f.player);
             f.door(f.front, Blocks.IRON_DOOR);
             test.assertValueEqual(f.swing(f.front), "铁门敲不开", "An iron door is shut to everyone");
             f.set(f.front, Blocks.CHEST);

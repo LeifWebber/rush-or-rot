@@ -49,7 +49,7 @@ public final class SkeletonArmsGameTest {
         double each = 0.0172275 * spread;
         return Math.sqrt((1 + each) * (1 + each) + 2 * each * each) - 1 + 1e-6;
     }
-    /** For a bow with assault at the top and no difficulty spread left: the assault upgrade's 4. */
+    /** For a bow with assault at the top and no native spread left: the assault upgrade's 4. */
     private static final double SPEED_TOLERANCE = speedTolerance(4);
 
     /**
@@ -142,11 +142,11 @@ public final class SkeletonArmsGameTest {
     /** Overdraw of the one-star shot, in ticks: a few past the three seconds from which an arrow breaks a shield. */
     private static final int ONE_STAR_OVERDRAW = 65;
     /** Ticks the one-star shot is held: {@link #ONE_STAR_OVERDRAW} past the 11 its full draw takes with every direction at the top. */
-    private static final int ONE_STAR_HOLD = new BowArms(5, 5, 5).profile(20, 0, 2, 1).fullDrawTicks() + ONE_STAR_OVERDRAW;
+    private static final int ONE_STAR_HOLD = new BowArms(5, 5, 5).profile(20, 0, 1).fullDrawTicks() + ONE_STAR_OVERDRAW;
     /** The full draw of every direction at the top against five stars, which the heavy bow's draws below count from. */
-    private static final int FULL_DRAW = new BowArms(5, 5, 5).profile(20, 0, 2, 5).fullDrawTicks();
+    private static final int FULL_DRAW = new BowArms(5, 5, 5).profile(20, 0, 5).fullDrawTicks();
     /** Half the full draw of assault and steady at the top against five stars: a weak arrow, but one. */
-    private static final int HALF_DRAW = new BowArms(5, 5, 1).profile(20, 0, 2, 5).fullDrawTicks() / 2;
+    private static final int HALF_DRAW = new BowArms(5, 5, 1).profile(20, 0, 5).fullDrawTicks() / 2;
     /** M stands this far east of T, so an arrow aimed at T arrives within a tick or two and a few degrees of spread still hit. */
     private static final double RANGE = 4;
     /** The skill lines of a bow with the reserve arrows and gathering (docs/plan/骷髅专武.md §8). */
@@ -177,8 +177,9 @@ public final class SkeletonArmsGameTest {
                 })
                 .thenIdle(25);
         SkeletonArmsFixtures.release(test, sequence, f, true, shot -> {
-            // A bow never upgraded keeps the difficulty's whole spread, far wider than the sortie's own bow here.
-            double tolerance = speedTolerance(BowArms.NONE.profile(20, 0, f.level.getDifficulty().getId(), 1).spread());
+            // A bow never upgraded keeps a native skeleton's whole spread on hard (BowProfile.NATIVE_SPREAD), whatever the
+            // world's difficulty.
+            double tolerance = speedTolerance(BowArms.NONE.profile(20, 0, 1).spread());
             test.assertTrue(Math.abs(shot.speed() - BowProfile.BASE_VELOCITY) <= BowProfile.BASE_VELOCITY * tolerance,
                     "A plain bow's full draw leaves at a native skeleton's 1.6: " + shot.speed());
             test.assertTrue(shot.resting(), "A plain bow rests after the shot, as a native skeleton's does");
