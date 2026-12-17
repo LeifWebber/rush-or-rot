@@ -13,29 +13,39 @@ import java.util.Optional;
 /**
  * One round nether's fortresses as 命运图腾 searches them (docs/plan/命运图腾与下界要塞.md §3 定位栏与动作栏, §5 搜索、有笼判定):
  * which candidate start chunks hold a fortress, where each fortress's blaze spawners were planned, and, for a searcher,
- * the nearest one in range that still has one. The world is read through {@link World}, the round's broken spawners
+ * the nearest one that still has one, looked for as far out as it takes. The world is read through {@link World}, the round's broken spawners
  * through {@link Ledger}, so the rules here run in unit tests without a server. Server thread only.
  *
  * <p><b>Candidates.</b> The round nether's fortresses come from one {@code random_spread} structure set (vanilla 26.3's
  * {@code nether_complexes}): at most one start per region of {@link World#spacing} × spacing chunks, in the chunk
- * {@link World#candidate} names. A searcher's range is its own region and {@link #RINGS} rings around it, 7 × 7
- * candidates. Each candidate is read once per index ({@link World#read}), at most {@link #MAX_IN_FLIGHT} at a time and
- * nearest the asking searcher first; whether it is a fortress, and its planned spawners, never change.
+ * {@link World#candidate} names. A searcher looks at its own region and the rings of regions around it, nearest ring
+ * first. Its own region and the {@link #NEAR_RINGS} rings around it (7 × 7 candidates) are always read, so a searcher
+ * walking on finds its neighbours' candidates read already; a farther ring is read only once every nearer candidate is
+ * read and no fortress found could be as near as anything in that ring, and never past {@link #MAX_RINGS}. Each
+ * candidate is read once per index ({@link World#read}), at most {@link #MAX_IN_FLIGHT} at a time and nearest the asking
+ * searcher first; whether it is a fortress, and its planned spawners, never change.
  *
  * <p><b>A fortress with a spawner</b> ({@link #caged}) has a planned spawner place the ledger does not hold broken and,
  * where the place's chunk is loaded, the world shows a blaze spawner on; a loaded place showing anything else is
  * reported to the ledger ({@link Ledger#disproved}) and counts as gone. An unloaded or ungenerated place, or one whose
  * spawner is not yet readable, counts as still there.
  *
- * <p><b>Searching.</b> {@link #search} is asked every tick for every searcher, so the survey of a region (its
+ * <p><b>Searching.</b> {@link #search} is asked every tick for every searcher, so the survey of a region (its rings'
  * candidates' states and which fortresses still have a spawner) is kept per region and made again only when a read
  * lands, the ledger changes, or {@link #RECHECK_TICKS} have passed (loaded chunks come and go); each search then only
- * measures distances. A fortress found is given as soon as no candidate still being read could be nearer: a
- * fortress's anchor lies within {@link #ANCHOR_REACH} blocks of its start chunk's north-west corner, horizontally.
+ * measures distances. A fortress found is given as soon as no candidate still being read, and no ring not looked at yet,
+ * could be nearer: a fortress's anchor lies within {@link #ANCHOR_REACH} blocks of its start chunk's north-west corner,
+ * horizontally, and a start chunk lies inside its region.
  */
 public final class FortressIndex {
-    /** Rings of regions around the searcher's own: 3 makes the 7 × 7 candidates of the search range. */
-    public static final int RINGS = 3;
+    /** Rings of regions around the searcher's own that are always read: 3 makes 7 × 7 candidates, about ±1300 blocks. */
+    public static final int NEAR_RINGS = 3;
+    /**
+     * The farthest ring looked at: 8 makes 17 × 17 candidates, about ±3500 blocks of the nether. A vanilla nether has a
+     * fortress with a spawner long before; the bound only keeps a nether without any (a data pack's, or every spawner
+     * broken) from being read without end.
+     */
+    public static final int MAX_RINGS = 8;
     /** Candidate reads in flight at once. */
     public static final int MAX_IN_FLIGHT = 4;
     /** How long a survey stands before loaded spawners are looked at again. */
@@ -119,8 +129,11 @@ public final class FortressIndex {
 
     private record InFlight(Read read, long since) {}
 
-    /** One region's survey: the caged fortresses and the unread candidates of its range. */
-    private record Memo(long version, long made, List<FortressSite> caged, List<NetherFortresses.Start> unread) {}
+    /** One ring of a region's survey: its caged fortresses and its unread candidates. */
+    private record Ring(List<FortressSite> caged, List<NetherFortresses.Start> unread) {}
+
+    /** One region's survey, ring by ring from the region itself: the near rings at once, the farther as searches need them. */
+    private record Memo(long version, long made, List<Ring> rings) {}
 
     private record Region(int x, int z) {}
 
@@ -144,9 +157,10 @@ public final class FortressIndex {
     }
 
     /**
-     * The search for a searcher standing at ({@code x}, {@code y}, {@code z}): the nearest fortress in range with a
-     * blaze spawner, {@link FortressSearch#SEARCHING} while a candidate still being read could be nearer, or
-     * {@link FortressSearch#NONE} once every candidate is read and none has one. Asks for the range's unread candidates.
+     * The search for a searcher standing at ({@code x}, {@code y}, {@code z}): the nearest fortress with a blaze spawner
+     * out to {@link #MAX_RINGS}, {@link FortressSearch#SEARCHING} while a candidate still being read, or a ring not
+     * looked at yet, could hold a nearer one, or {@link FortressSearch#NONE} once every candidate out to
+     * {@link #MAX_RINGS} is read and none has one. Asks for the unread candidates it needs.
      */
     public FortressSearch search(double x, double y, double z) {
         int spacing = world.spacing();
@@ -156,19 +170,31 @@ public final class FortressIndex {
         long version = version();
         var memo = memos.get(region);
         if (memo == null || memo.version != version || now - memo.made >= RECHECK_TICKS) {
-            memo = survey(region, version, x, z);
+            memo = new Memo(version, now, new ArrayList<>());
+            for (int ring = 0; ring <= NEAR_RINGS; ring++) memo.rings.add(survey(region, ring, x, z));
             memos.put(region, memo);
         }
+        double size = spacing * 16.0;
         FortressSite best = null;
-        double nearest = Double.POSITIVE_INFINITY;
-        for (var site : memo.caged) {
-            double distance = distance(x, y, z, site.anchor());
-            if (distance < nearest) { nearest = distance; best = site; }
+        double nearest = Double.POSITIVE_INFINITY, unread = Double.POSITIVE_INFINITY;
+        boolean pending = false;
+        for (int r = 0; r <= MAX_RINGS; r++) {
+            if (r == memo.rings.size()) {
+                // A farther ring is read only once everything nearer is: one ring of reads queued at a time.
+                if (pending) return FortressSearch.SEARCHING;
+                memo.rings.add(survey(region, r, x, z));
+            }
+            var ring = memo.rings.get(r);
+            for (var site : ring.caged) {
+                double distance = distance(x, y, z, site.anchor());
+                if (distance < nearest) { nearest = distance; best = site; }
+            }
+            for (var candidate : ring.unread) unread = Math.min(unread, reach(x, z, candidate));
+            pending |= !ring.unread.isEmpty();
+            if (best != null && nearest <= unread && nearest <= beyond(region, size, r, x, z)) return new FortressSearch.Found(best);
         }
-        double unread = Double.POSITIVE_INFINITY;
-        for (var candidate : memo.unread) unread = Math.min(unread, reach(x, z, candidate));
         if (best != null && nearest <= unread) return new FortressSearch.Found(best);
-        return memo.unread.isEmpty() ? FortressSearch.NONE : FortressSearch.SEARCHING;
+        return pending ? FortressSearch.SEARCHING : FortressSearch.NONE;
     }
 
     /** Whether the fortress started in {@code start} still has a blaze spawner; empty while it is not read as one. */
@@ -223,11 +249,14 @@ public final class FortressIndex {
 
     private long version() { return changes + ledger.version(); }
 
-    private Memo survey(Region region, long version, double x, double z) {
+    /** Ring {@code ring} of {@code region}'s survey, asking for its unread candidates as from (x, z). */
+    private Ring survey(Region region, int ring, double x, double z) {
         var caged = new ArrayList<FortressSite>();
         var unread = new ArrayList<NetherFortresses.Start>();
-        for (int dx = -RINGS; dx <= RINGS; dx++) {
-            for (int dz = -RINGS; dz <= RINGS; dz++) {
+        for (int dx = -ring; dx <= ring; dx++) {
+            // The ring's edge: every dz on its west and east columns, only its corners' rows in between.
+            int step = dx == -ring || dx == ring ? 1 : Math.max(1, 2 * ring);
+            for (int dz = -ring; dz <= ring; dz += step) {
                 var candidate = world.candidate(region.x + dx, region.z + dz);
                 var outcome = resolved.get(candidate);
                 if (outcome == null) {
@@ -239,7 +268,7 @@ public final class FortressIndex {
                 } else if (outcome instanceof Fortress fortress && caged(fortress)) caged.add(fortress.site());
             }
         }
-        return new Memo(version, now, List.copyOf(caged), List.copyOf(unread));
+        return new Ring(List.copyOf(caged), List.copyOf(unread));
     }
 
     private boolean caged(Fortress fortress) {
@@ -260,6 +289,17 @@ public final class FortressIndex {
         double dx = Math.max(0, Math.max(west - x, x - (west + ANCHOR_REACH)));
         double dz = Math.max(0, Math.max(north - z, z - (north + ANCHOR_REACH)));
         return Math.sqrt(dx * dx + dz * dz);
+    }
+
+    /**
+     * The nearest a fortress started outside {@code region}'s rings 0 to {@code ring} could put its anchor from (x, z),
+     * horizontally: those rings span {@code size}-block regions, and an anchor lies at most {@link #ANCHOR_REACH}
+     * blocks east or south of its start chunk, which lies in its region.
+     */
+    private static double beyond(Region region, double size, int ring, double x, double z) {
+        double west = (region.x - ring) * size, east = (region.x + ring + 1) * size;
+        double north = (region.z - ring) * size, south = (region.z + ring + 1) * size;
+        return Math.max(0, Math.min(Math.min(x - west - ANCHOR_REACH, east - x), Math.min(z - north - ANCHOR_REACH, south - z)));
     }
 
     /** From (x, y, z) to the middle of the block {@code place}. */

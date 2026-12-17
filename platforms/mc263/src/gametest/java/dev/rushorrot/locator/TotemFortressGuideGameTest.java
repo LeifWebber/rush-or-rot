@@ -127,7 +127,7 @@ public final class TotemFortressGuideGameTest {
             test.assertTrue(script.line(a).filter(line -> line.startsWith("下界要塞 **-3401 100 -3001**")).isPresent(),
                     "The new target's coordinates");
 
-            // None in range: no bowtie and no fall back to the revealed one; still searching: no bowtie either.
+            // None as far as the search looks: no bowtie and no fall back to the revealed one; still searching: no bowtie either.
             script.search.put(alice.id(), FortressSearch.NONE);
             script.step(server, clients);
             test.assertTrue(saw(alice, "UNTRACK") && !saw(alice, "TRACK"), "None: the bowtie goes");

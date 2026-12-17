@@ -27,6 +27,6 @@ class TotemFortressTextTest {
             assertTrue(line.chars().filter(c -> c == '·').count() <= 1, "One separator at most: " + line);
         }
         assertEquals("命运图腾已用尽 · 定位栏改指已公布的下界要塞", TotemFortressText.SPENT);
-        assertEquals("附近没有带烈焰人刷怪笼的要塞 · 收起图腾查看已公布的要塞", TotemFortressText.NONE);
+        assertEquals("下界找不到带烈焰人刷怪笼的要塞 · 收起图腾查看已公布的要塞", TotemFortressText.NONE);
     }
 }

@@ -17,8 +17,8 @@ import java.util.function.Supplier;
  * <ul>
  * <li><b>Aiming</b>: a totem in either hand while the balance is above zero (the balance is the authority, the items a
  * projection). The bowtie and the line follow the search alone, never falling back to a revealed fortress: found, the
- * fortress and its coordinates (hidden while the receiver stands in one of its pieces); still searching, or none in
- * range, no bowtie and a line saying so. A fortress shown is kept while it still has a spawner and the new nearest is
+ * fortress and its coordinates (hidden while the receiver stands in one of its pieces); still searching, or none as far
+ * as the search looks, no bowtie and a line saying so. A fortress shown is kept while it still has a spawner and the new nearest is
  * not {@link FortressWaypoints#SWITCH_MARGIN} blocks nearer, so walking along an equal distance does not flicker.</li>
  * <li><b>Cages gone</b>: the fortress aimed at is replaced (by another, or by nothing) because it has no blaze spawner
  * left: told once, {@link Cue#CAGES_GONE}. Walking out of its reach or nearer to another tells nothing.</li>

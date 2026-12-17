@@ -8,8 +8,8 @@ package dev.rushorrot.core.round;
 public final class TotemFortressText {
     /** The search has not settled yet; no bowtie meanwhile. */
     public static final String SEARCHING = "正在寻找下界要塞";
-    /** Every candidate in range is read and none has a blaze spawner left; no bowtie, and no fall back to a revealed one. */
-    public static final String NONE = "附近没有带烈焰人刷怪笼的要塞 · 收起图腾查看已公布的要塞";
+    /** Every candidate as far as the search looks is read and none has a blaze spawner left; no bowtie, and no fall back to a revealed one. */
+    public static final String NONE = "下界找不到带烈焰人刷怪笼的要塞 · 收起图腾查看已公布的要塞";
     /** The fortress the bowtie pointed at lost its last blaze spawner; the bowtie moves on. */
     public static final String CAGES_GONE = "目标要塞的烈焰人刷怪笼已全部被摧毁";
     /** The last totem in hand was spent, and the bowtie went back to a revealed fortress. */
