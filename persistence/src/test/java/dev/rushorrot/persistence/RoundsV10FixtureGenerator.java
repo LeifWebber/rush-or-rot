@@ -49,6 +49,9 @@ import org.junit.jupiter.api.io.TempDir;
  *   <li>Running: A and B in play, A with progress recorded.</li>
  * </ol>
  * Every revision of rounds 4, 5, 6 and 7 is finally rewritten in foreign bytes by {@link ForeignEncoding#revise}.
+ *
+ * <p>It was run on the schema 10 build (commit d213878d). The store's constructor has since changed, so regenerating the
+ * fixture means checking out that build and running this generator there with its constructor calls as they were.
  */
 @Disabled("Generates the schema 10 fixture; only meaningful on the schema 10 build")
 class RoundsV10FixtureGenerator {
@@ -65,7 +68,7 @@ class RoundsV10FixtureGenerator {
 
     @Test void generate() throws Exception {
         Path db = directory.toRealPath().resolve("rounds.sqlite");
-        try (var store = new SqliteRoundStore(db, MOD_VERSION)) {
+        try (var store = new SqliteRoundStore(db, MOD_VERSION, "test")) {
             // 1: a trusted first-dragon win with everything a settled round carries.
             start(store, 1, RulesConfig.defaults(), false, human(A, "Alice", SKIN_A), human(B, "Bob", null));
             progress(store, 1, A, "Alice", 1, true, 500_000_000L);
@@ -121,7 +124,7 @@ class RoundsV10FixtureGenerator {
         Files.createDirectories(fixtures);
         Path target = fixtures.resolve("rounds-v10.sqlite");
         Files.deleteIfExists(target);
-        try (var store = new SqliteRoundStore(db, MOD_VERSION)) {
+        try (var store = new SqliteRoundStore(db, MOD_VERSION, "test")) {
             store.checkIntegrity();
             Files.writeString(fixtures.resolve("rounds-v10.expected.txt"), FixtureDump.of(store, PLAYERS, LAST_SEQUENCE));
             store.exportCheckpoint(target);

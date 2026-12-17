@@ -54,7 +54,7 @@ class MonsterSessionTest {
             assertEquals(MonsterRole.SKELETON, saved.monsterRole());
             assertFalse(saved.revivalEntitled());
         }
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             assertTrue(saved.cleanShutdown());
             assertEquals(6, saved.participants().get(player).monsterDeploymentSequence());
@@ -207,7 +207,7 @@ class MonsterSessionTest {
         var rules = RulesConfig.defaults();
         var snapshot = new RoundSnapshot(round, 1, 123, 0, rules, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, players, true, false, null);
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE"));
         }
         return path;

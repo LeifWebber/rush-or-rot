@@ -4,12 +4,15 @@ import dev.rushorrot.persistence.SeasonUpgrade;
 import dev.rushorrot.persistence.SqliteRoundStore;
 import dev.rushorrot.persistence.StoreProbe;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -17,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
@@ -45,22 +49,22 @@ import java.util.function.Consumer;
  * <p>Two passes, around the full checkpoint restore: {@link Pass#BEFORE_RESTORE}, so the restore never works on data this
  * build cannot carry on, and {@link Pass#AFTER_RESTORE}, so an interrupted restore can still repair a database it was
  * replacing before that database is judged unreadable; the migration backup is taken then, right before the session
- * migrates the file.
+ * migrates the file. A live reset waits for the second pass while a restore is still under way
+ * ({@link FullCheckpoint#restoreInterrupted}): it moves the full checkpoints the restore is reading.
  *
- * <p>Discards and live resets are resumable and never block: the target holds a marker naming the action until it has
- * finished, and a start that finds the marker finishes that action before anything else. A discard moves the database
- * last, so an interrupted one is also found again by its probe if the marker is lost; a live reset notes in its marker
- * once the database has been reset, so a resumed one never moves or resets what the competition made since. A start whose
- * action failed still goes on and may recreate some of these paths; a resumed move puts such a path beside the one
- * already moved, never over it, so the next start does not fail on it again.
+ * <p>Discards and live resets are resumable: the target holds a marker naming the action until it has finished, written
+ * durably before anything moves, and a start that finds the marker finishes that action before anything else. A discard
+ * moves the database last, so an interrupted one is also found again by its probe if the marker is lost. A live reset
+ * names itself with an id in its marker that the database records in the transaction that resets it, so a resumed one
+ * asks the database whether it committed and then never moves or resets what the competition made since. A start whose
+ * action failed does not open the competition (the caller's to enforce) but may still recreate some of these paths; a
+ * resumed move puts such a path beside the one already moved, never over it, so the next start does not fail on it again.
  */
 public final class CompetitionDataTriage {
     static final String DISCARDED = "rush_or_rot/discarded";
     static final String MARKER = ".discarding";
     private static final String LIVE_RESET = "LIVE_RESET";
-    private static final String DONE = "DONE";
-    private static final List<String> STATE = List.of("rush_or_rot/profiles", "rush_or_rot/full-checkpoints",
-            "rush_or_rot/round-worlds");
+    private static final List<String> STATE = List.of("rush_or_rot/profiles", FullCheckpoint.DIRECTORY, "rush_or_rot/round-worlds");
     private static final String ROUND_DIMENSIONS = "dimensions/rush_or_rot";
     private static final String PLAYER_DATA = "players/data";
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
@@ -199,7 +203,7 @@ public final class CompetitionDataTriage {
                 case NEW_SEASON -> rules + "，已自动开启第 " + result.season() + " 赛季：正在进行的一轮已作废，" + PLAYERS_RESET
                         + "，往届战绩保留在档案区。旧数据的备份位置见服务器日志。";
                 case RELABELLED -> rules + "，本赛季还没有结算过的轮次，直接按新规则进行：正在进行的一轮已作废，" + PLAYERS_RESET + "。";
-                // Only after an interrupted reset whose database had already moved on: what it did is in the earlier log.
+                // Only when the season already ran on these rules (the database moved on before the marker was written).
                 case UNCHANGED -> rules + "：正在进行的一轮已作废，" + PLAYERS_RESET + "。旧数据的备份位置见服务器日志。";
             });
         }
@@ -234,6 +238,22 @@ public final class CompetitionDataTriage {
         }
     }
 
+    /**
+     * The backup before a migration could not be made. Unlike any other failure here it does not keep the competition from
+     * opening: the migration checks everything before it writes and rolls back whole (docs/plan/赛季与版本升级.md, section 8).
+     */
+    public static final class MigrationBackupException extends IOException {
+        MigrationBackupException(IOException cause) { super("迁移前备份比赛数据库失败：" + cause.getMessage(), cause); }
+    }
+
+    /**
+     * What operators read on the panel when a triage failed and the competition stays closed for this start: plain words,
+     * the details in the log.
+     */
+    public static String blockedSummary(Throwable failure) {
+        return "开服时整理旧比赛数据失败：" + StorageFailure.plain(failure) + "详情见服务器日志。";
+    }
+
     /** The move or reset into {@link #directory} started and did not finish; the next start finishes it. */
     public static final class IncompleteDiscardException extends IOException {
         private final String directory;
@@ -249,13 +269,20 @@ public final class CompetitionDataTriage {
     /**
      * Finishes an action an earlier start left half done, or judges the database as {@code pass} allows: see the class
      * comment. {@code unreadable} hears why a database could not be read before it moves; the move itself only says that it
-     * could not. Empty when nothing had to change.
+     * could not. Empty when nothing had to change, or a live reset waits for the restore. Throws
+     * {@link MigrationBackupException} when only the backup before a migration failed, any other exception when an action
+     * failed and the competition must not open.
      */
     public static Optional<Outcome> triage(Path worldRoot, Clock clock, Pass pass, Build build, Consumer<Exception> unreadable)
             throws IOException {
         Path root = worldRoot.toAbsolutePath().normalize();
+        // The restore replaces the database and reads the full checkpoints, which a live reset moves: it goes first.
+        boolean restoring = pass == Pass.BEFORE_RESTORE && FullCheckpoint.restoreInterrupted(root);
         var interrupted = interrupted(root);
-        if (interrupted.isPresent()) return Optional.of(finish(root, interrupted.get(), build));
+        if (interrupted.isPresent()) {
+            if (restoring && liveReset(interrupted.get())) return Optional.empty();
+            return Optional.of(finish(root, interrupted.get(), build));
+        }
         Path database = root.resolve(RoundStoragePaths.DATABASE);
         if (!Files.isRegularFile(database, LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
         StoreProbe probe;
@@ -276,14 +303,17 @@ public final class CompetitionDataTriage {
         }
         boolean rulesChanged = rules.isPresent() && !rules.get().equals(build.rulesVersion());
         if (rulesChanged || probe.needsLiveReset()) {
+            if (restoring) return Optional.empty();
             var upgrade = rulesChanged
                     ? Optional.of(new SeasonUpgrade(build.modVersion(), build.rulesVersion(), clock.millis())) : Optional.<SeasonUpgrade>empty();
             return Optional.of(resetLive(root, clock, rulesChanged ? ResetCause.RULES : ResetCause.LIVE, rules, upgrade, build));
         }
         if (pass == Pass.AFTER_RESTORE && probe.records() == StoreProbe.Records.MIGRATABLE) {
-            Path target = target(root, clock, "records" + probe.storedVersion());
-            backup(database, target.resolve(RoundStoragePaths.DATABASE));
-            return Optional.of(new Migrated(probe.storedVersion(), relative(root, target)));
+            try {
+                Path target = target(root, clock, "records" + probe.storedVersion());
+                backup(database, target.resolve(RoundStoragePaths.DATABASE));
+                return Optional.of(new Migrated(probe.storedVersion(), relative(root, target)));
+            } catch (IOException failure) { throw new MigrationBackupException(failure); }
         }
         return Optional.empty();
     }
@@ -299,7 +329,7 @@ public final class CompetitionDataTriage {
             Optional<SeasonUpgrade> upgrade, Build build) throws IOException {
         Path target = target(root, clock, cause.tag);
         var marker = new StringBuilder(LIVE_RESET + "\n" + cause.name() + "\n" + previousRules.orElse("") + "\n"
-                + build.modVersion() + "\n" + build.rulesVersion() + "\n");
+                + build.modVersion() + "\n" + build.rulesVersion() + "\n" + UUID.randomUUID() + "\n");
         upgrade.ifPresent(value -> marker.append(value.occurredAtEpochMillis()).append('\n'));
         write(target.resolve(MARKER), marker.toString());
         FullCheckpoint.forceDirectory(target.getParent());
@@ -315,6 +345,12 @@ public final class CompetitionDataTriage {
         }
         Files.createDirectories(target);
         return target;
+    }
+
+    /** Whether the action {@code target}'s marker names is a live reset. */
+    private static boolean liveReset(Path target) throws IOException {
+        var marker = Files.readAllLines(target.resolve(MARKER), StandardCharsets.UTF_8);
+        return !marker.isEmpty() && marker.getFirst().trim().equals(LIVE_RESET);
     }
 
     private static Optional<Path> interrupted(Path root) throws IOException {
@@ -360,51 +396,45 @@ public final class CompetitionDataTriage {
 
     /**
      * Marker lines: {@link #LIVE_RESET}, the cause, the previous rules version (blank when unknown), the build's mod and
-     * rules versions, then for a rules change the upgrade time; once the database has been reset, {@link #DONE} with the
-     * outcome, season and previous rules the reset returned.
+     * rules versions, the reset's id, then for a rules change the upgrade time. Whether the database was reset is the
+     * database's to say ({@link SqliteRoundStore#liveResetResult}): once it was, nothing moves again and the outcome is
+     * read back from it.
      */
     private static LiveReset finishReset(Path root, Path target, String directory, List<String> marker, Build fallback)
             throws IOException {
         ResetCause cause;
         Build build;
         Optional<String> previous;
+        UUID resetId;
         Optional<SeasonUpgrade> upgrade;
-        int done = marker.indexOf(DONE);
         try {
             cause = ResetCause.valueOf(marker.get(1).trim());
             previous = Optional.of(marker.get(2).trim()).filter(value -> !value.isEmpty());
             build = new Build(marker.get(3).trim(), marker.get(4).trim());
+            resetId = UUID.fromString(marker.get(5).trim());
             upgrade = cause == ResetCause.RULES
-                    ? Optional.of(new SeasonUpgrade(build.modVersion(), build.rulesVersion(), Long.parseLong(marker.get(5).trim())))
+                    ? Optional.of(new SeasonUpgrade(build.modVersion(), build.rulesVersion(), Long.parseLong(marker.get(6).trim())))
                     : Optional.empty();
         } catch (RuntimeException unreadable) {
-            // The marker is ours and written whole (a temporary file renamed); this is damage. Give the round up all the same.
+            // The marker is ours and written whole (a temporary file forced and renamed); this is damage. Give the round
+            // up all the same, under an id of its own.
             if (fallback == null) throw new IOException("Live reset marker is unreadable", unreadable);
-            cause = ResetCause.LIVE; build = fallback; previous = Optional.empty(); upgrade = Optional.empty();
+            cause = ResetCause.LIVE; build = fallback; previous = Optional.empty(); upgrade = Optional.empty(); resetId = UUID.randomUUID();
         }
+        Path database = root.resolve(RoundStoragePaths.DATABASE);
+        Optional<SeasonUpgrade.Result> done;
+        try { done = Files.isRegularFile(database, LinkOption.NOFOLLOW_LINKS) ? SqliteRoundStore.liveResetResult(database, resetId, upgrade) : Optional.empty(); }
+        catch (java.sql.SQLException failure) { throw new IOException("读取进行中数据的重置结果失败：" + failure.getMessage(), failure); }
+        if (done.isPresent()) return new LiveReset(cause, build, previous, done.orElseThrow(), directory);
+        // The backup first: until it exists, nothing else has changed.
+        Path backup = target.resolve(RoundStoragePaths.DATABASE);
+        if (!Files.exists(backup, LinkOption.NOFOLLOW_LINKS)) backup(database, backup);
+        for (String path : statePaths(root)) move(root, target, path);
+        Files.createDirectories(root.resolve(PLAYER_DATA));
         SeasonUpgrade.Result result;
-        if (done >= 0 && marker.size() > done + 3) {
-            result = parseResult(marker, done);
-        } else {
-            Path database = root.resolve(RoundStoragePaths.DATABASE);
-            // The backup first: until it exists, nothing else has changed.
-            Path backup = target.resolve(RoundStoragePaths.DATABASE);
-            if (!Files.exists(backup, LinkOption.NOFOLLOW_LINKS)) backup(database, backup);
-            for (String path : statePaths(root)) move(root, target, path);
-            Files.createDirectories(root.resolve(PLAYER_DATA));
-            try { result = SqliteRoundStore.resetLive(database, upgrade); }
-            catch (java.sql.SQLException failure) { throw new IOException("重置进行中的比赛数据失败：" + failure.getMessage(), failure); }
-            write(target.resolve(MARKER), String.join("\n", marker) + "\n" + DONE + "\n" + result.outcome().name() + "\n"
-                    + result.season() + "\n" + result.previousRules().orElse("") + "\n");
-        }
+        try { result = SqliteRoundStore.resetLive(database, upgrade, resetId); }
+        catch (java.sql.SQLException failure) { throw new IOException("重置进行中的比赛数据失败：" + failure.getMessage(), failure); }
         return new LiveReset(cause, build, previous, result, directory);
-    }
-
-    private static SeasonUpgrade.Result parseResult(List<String> marker, int done) throws IOException {
-        try {
-            return new SeasonUpgrade.Result(SeasonUpgrade.Outcome.valueOf(marker.get(done + 1).trim()),
-                    Integer.parseInt(marker.get(done + 2).trim()), Optional.of(marker.get(done + 3).trim()).filter(value -> !value.isEmpty()));
-        } catch (RuntimeException unreadable) { throw new IOException("Live reset marker is unreadable", unreadable); }
     }
 
     /**
@@ -454,9 +484,16 @@ public final class CompetitionDataTriage {
         return root.relativize(target).toString().replace('\\', '/');
     }
 
+    /** {@code text} as {@code file}, whole and durable: forced to disk under a temporary name, renamed, and the rename forced. */
     private static void write(Path file, String text) throws IOException {
         Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
-        Files.writeString(temporary, text, StandardCharsets.UTF_8);
+        try (var channel = FileChannel.open(temporary, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                StandardOpenOption.TRUNCATE_EXISTING)) {
+            var buffer = ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8));
+            while (buffer.hasRemaining()) channel.write(buffer);
+            channel.force(true);
+        }
         Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        FullCheckpoint.forceDirectory(file.getParent());
     }
 }

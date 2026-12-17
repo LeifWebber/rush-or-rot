@@ -12,14 +12,16 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Records schema 10 to 11, run by the store inside its own write transaction, with foreign keys off (SQLite cannot switch
  * them inside a transaction), before it raises the version. Schema 10 kept every history as a whole round snapshot and had
  * the records reference the live round snapshots; schema 11 keeps a {@link RoundRecord} and references nothing live.
  *
- * <p>Everything is checked before anything is written: each original's and history's digests, the whole revision chain
- * and its replay, exactly as schema 10 verified them. A history in a snapshot format this build no longer reads is
+ * <p>Everything is checked before anything is written ({@link #verify}, which a probe runs alone): each original's and
+ * history's digests, the whole revision chain and its replay, and each original's first-dragon terminal with every row
+ * it rests on, exactly as schema 10 verified them. A history in a snapshot format this build no longer reads is
  * {@link UnmigratableRecordsException}; anything else that does not check out is damage. Either way the caller's
  * transaction rolls back and the file is left as it was.
  */
@@ -34,21 +36,33 @@ final class RecordsMigration {
     private record Rewrite(String sql, Object... values) {}
 
     /**
-     * Whether every schema 10 history decodes in this build, read without writing: {@link UnmigratableRecordsException}
-     * when one is in a snapshot format this build no longer reads, an {@link SQLException} for damage.
+     * A round's first-dragon terminal as schema 10 kept it in its live tables: the SETTLING snapshot, once the terminal
+     * and every event and evidence row it rests on have checked out; empty when the round has none. Damage throws.
      */
-    static void requireConvertible(Connection connection) throws SQLException {
-        for (String table : List.of("history_originals", "history_rounds")) {
-            try (var statement = connection.createStatement();
-                 var rows = statement.executeQuery("SELECT round_id,payload FROM " + table)) {
-                while (rows.next()) legacyRecord(rows.getBytes("payload"), rows.getString("round_id"));
+    @FunctionalInterface
+    interface Terminals { Optional<byte[]> settling(String round) throws SQLException; }
+
+    /**
+     * Every check {@link #migrate} makes before it writes, read without writing: {@link UnmigratableRecordsException}
+     * when a history is in a snapshot format this build no longer reads, an {@link SQLException} for anything else.
+     */
+    static void verify(Connection connection, Terminals terminals) throws SQLException { plan(connection, terminals); }
+
+    /** Converts every record and rebuilds the tables whose shape changed, in the caller's transaction. */
+    static void migrate(Connection connection, Terminals terminals) throws SQLException {
+        var rewrites = plan(connection, terminals);
+        rebuild(connection);
+        for (var rewrite : rewrites) {
+            try (var statement = connection.prepareStatement(rewrite.sql())) {
+                for (int index = 0; index < rewrite.values().length; index++) statement.setObject(index + 1, rewrite.values()[index]);
+                if (statement.executeUpdate() != 1) throw new SQLException("Migrated row is missing");
             }
         }
     }
 
-    /** Converts every record and rebuilds the tables whose shape changed, in the caller's transaction. */
-    static void migrate(Connection connection) throws SQLException {
-        var originals = originals(connection);
+    /** Every record verified as schema 10 verified it, and the rewrites that convert it; writes nothing. */
+    private static List<Rewrite> plan(Connection connection, Terminals terminals) throws SQLException {
+        var originals = originals(connection, terminals);
         var rewrites = new ArrayList<Rewrite>();
         for (var original : originals.entrySet()) {
             var value = original.getValue().converted();
@@ -69,33 +83,31 @@ final class RecordsMigration {
             }
         }
         if (histories != originals.size()) throw new SQLException("Schema 10 originals do not match their histories");
-        rebuild(connection);
-        for (var rewrite : rewrites) {
-            try (var statement = connection.prepareStatement(rewrite.sql())) {
-                for (int index = 0; index < rewrite.values().length; index++) statement.setObject(index + 1, rewrite.values()[index]);
-                if (statement.executeUpdate() != 1) throw new SQLException("Migrated row is missing");
-            }
-        }
+        return rewrites;
     }
 
     /**
      * Every original, checked against its schema 10 digest, with whether its round settled through first-dragon evidence:
-     * schema 10 told that by the round's terminal row, which schema 11 no longer reads.
+     * schema 10 told that by the round's terminal, which schema 11 no longer reads, and verified the original against it.
      */
-    private static Map<String, Original10> originals(Connection connection) throws SQLException {
+    private static Map<String, Original10> originals(Connection connection, Terminals terminals) throws SQLException {
         var result = new HashMap<String, Original10>();
         try (var statement = connection.createStatement(); var rows = statement.executeQuery("""
-                SELECT original.round_id,original.payload,original.trusted_winner,original.payload_digest,
-                    EXISTS(SELECT 1 FROM round_terminals terminal WHERE terminal.round_id=original.round_id) AS evidence
-                FROM history_originals original
+                SELECT round_id,payload,trusted_winner,payload_digest FROM history_originals
                 """)) {
             while (rows.next()) {
                 String round = rows.getString("round_id");
                 byte[] legacy = rows.getBytes("payload");
-                boolean trusted = rows.getBoolean("trusted_winner"), evidence = rows.getBoolean("evidence");
+                boolean trusted = rows.getBoolean("trusted_winner");
                 digest(RecordEncoding.historyDigest(legacy, trusted), rows.getBytes("payload_digest"), "Schema 10 original");
                 var record = legacyRecord(legacy, round);
-                // Schema 10's own rule: only first-dragon evidence establishes an original winner, and with it, it always does.
+                var terminal = terminals.settling(round);
+                boolean evidence = terminal.isPresent();
+                // Schema 10's own rule: the original is the terminal's SETTLING snapshot byte for byte, ...
+                if (evidence && !Arrays.equals(legacy, terminal.orElseThrow())) {
+                    throw new SQLException("Schema 10 original does not match its terminal snapshot: " + round);
+                }
+                // ... and only first-dragon evidence establishes an original winner, and with it, it always does.
                 if (evidence ? trusted != (record.result().winner() != null) : trusted) {
                     throw new SQLException("Schema 10 original does not match its first-dragon evidence: " + round);
                 }

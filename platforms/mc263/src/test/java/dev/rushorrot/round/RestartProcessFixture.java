@@ -112,7 +112,7 @@ public final class RestartProcessFixture {
             clock.addAndGet(nanos(100)); // A slow platform stop drain must not move the captured boundary.
             session.close();
             equal(RoundSession.State.CLOSED, session.state(), "Writer session closed normally");
-            try (var store = new SqliteRoundStore(database, "test")) {
+            try (var store = new SqliteRoundStore(database, "test", "test")) {
                 var stopped = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
                 equal(phase, stopped.phase(), "Normal stop retains phase");
                 equal(boundary.challengeNanos(), stopped.challengeNanos(), "Stop challenge excludes platform drain");
@@ -128,7 +128,7 @@ public final class RestartProcessFixture {
     private void recover(Path database, RoundPhase phase) throws Exception {
         var stopped = RoundSnapshotCodec.decode(Files.readAllBytes(companion(database, "stopped")));
         var previous = RoundSnapshotCodec.decode(Files.readAllBytes(companion(database, "previous")));
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             equal(stopped, RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()), "Separate process sees exact stopped snapshot");
             verifyHistory(store, previous, stopped);
         }
@@ -207,7 +207,7 @@ public final class RestartProcessFixture {
             clock.addAndGet(nanos(100));
             session.close();
         } finally { session.close(); }
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
             check(saved.cleanShutdown() && !saved.timingUncertain(), "Recovered session also stops normally");
             verifyHistory(store, previous, stopped, false);

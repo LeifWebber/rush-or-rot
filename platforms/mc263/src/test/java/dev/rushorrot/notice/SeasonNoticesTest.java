@@ -38,7 +38,7 @@ class SeasonNoticesTest {
         assertTrue(link.isUnderlined());
         assertEquals(new ClickEvent.OpenUrl(RulesVersion.url("0.2.0")), link.getClickEvent());
         var hover = assertInstanceOf(HoverEvent.ShowText.class, link.getHoverEvent());
-        assertEquals("在浏览器打开：" + RulesVersion.SHEET_TEXT, hover.value().getString());
+        assertEquals("在浏览器打开：" + RulesVersion.SHEET_TEXT + "（0.2.0 版）", hover.value().getString(), "Mouse-over names the sheet and the version");
     }
 
     @Test void theLinkFollowsTheSeasonsOwnRulesNotThisBuilds() {

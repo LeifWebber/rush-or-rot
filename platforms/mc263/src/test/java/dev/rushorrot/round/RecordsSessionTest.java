@@ -86,7 +86,7 @@ final class RecordsSessionTest {
             }
             clock.addAndGet(TimeUnit.DAYS.toNanos(2)); // Offline time must not enter results or countdowns.
         }
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertEquals(10, store.history(20, 0).size());
             var board = store.leaderboard(10, 0); // One player won all ten: the board keeps only the fastest.
             assertEquals(1, board.size()); assertEquals(1000L, board.getFirst().challengeMillis());
@@ -235,7 +235,7 @@ final class RecordsSessionTest {
             assertThrows(IllegalStateException.class, session::close);
             assertFalse(request.isDone(), "Main-thread callback was deliberately not drained during shutdown");
         }
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertFalse(RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).cleanShutdown());
         }
     }

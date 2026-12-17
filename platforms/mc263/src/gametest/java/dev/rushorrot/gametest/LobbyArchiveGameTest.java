@@ -198,6 +198,9 @@ public final class LobbyArchiveGameTest {
                     test.assertTrue(rules.isPresent(), "A past season with an edition links to its rules: " + text);
                     test.assertValueEqual(rules.orElseThrow().action().map(action -> ((StaticAction) action).value()).orElseThrow(),
                             new ClickEvent.OpenUrl(dev.rushorrot.RulesVersion.url("0.1.0-alpha")), "The link opens the season's own rules section");
+                    test.assertValueEqual(rules.orElseThrow().button().tooltip().map(Component::getString),
+                            Optional.of("在浏览器打开：" + dev.rushorrot.RulesVersion.SHEET_TEXT + "（0.1.0-alpha 版）"),
+                            "Mouse-over names the sheet and the season's rules version");
                     // A season from before editions were recorded names no release and offers no rules link.
                     var unknown = new dev.rushorrot.core.record.Season(2, 5, 1);
                     var listed = DeskScreens.text(ArchiveIndexPages.seasons(List.of(unknown), Map.of()));

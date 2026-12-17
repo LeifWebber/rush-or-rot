@@ -85,7 +85,7 @@ public final class SessionCrashProcessFixture {
         check(!committed.cleanShutdown(), "Writer is dirty at the forced boundary");
         verifyBoundary(committed, boundary);
         Files.write(companion(database, "durable"), RoundSnapshotCodec.encode(committed));
-        try (var store = new SqliteRoundStore(database, "test")) { verifyRecords(store, committed, boundary); }
+        try (var store = new SqliteRoundStore(database, "test", "test")) { verifyRecords(store, committed, boundary); }
         Path marker = companion(database, "ready");
         Path pendingMarker = companion(database, "ready.pending");
         Files.writeString(pendingMarker, boundary + ":" + ProcessHandle.current().pid());
@@ -99,7 +99,7 @@ public final class SessionCrashProcessFixture {
     private void recover(Path database, String boundary) throws Exception {
         byte[] durableBytes = Files.readAllBytes(companion(database, "durable"));
         var durable = RoundSnapshotCodec.decode(durableBytes);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             check(Arrays.equals(durableBytes, store.latest().orElseThrow().payload()), "Killed writer's WAL commit survives exactly");
             verifyIntegrity(database);
             verifyRecords(store, durable, boundary);
@@ -140,7 +140,7 @@ public final class SessionCrashProcessFixture {
                 equal(restored.remainingPhaseNanos(), session.view().orElseThrow().remainingPhaseNanos(), "Phase remainder is frozen");
                 check(!session.mutationPending(), "Quarantine did not schedule writes or duplicate rewards");
             }
-            try (var store = new SqliteRoundStore(database, "test")) {
+            try (var store = new SqliteRoundStore(database, "test", "test")) {
                 check(Arrays.equals(durableBytes, store.latest().orElseThrow().payload()), "Quarantine close preserves original crash evidence");
                 verifyRecords(store, durable, boundary);
             }
@@ -160,7 +160,7 @@ public final class SessionCrashProcessFixture {
         var rules = RulesConfig.defaults();
         var initial = new RoundSnapshot(ROUND, 3, 12345, 0, rules, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 100, 0, Map.of(HUNTER, hunter, VICTIM, victim, WINNER, winner), true, false, null);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             equal(CommitResult.APPLIED, store.commit(new SnapshotWrite(ROUND, -1, 0,
                     RoundSnapshotCodec.encode(initial), UUID.randomUUID(), "FAULT_TEST_SEED")), "Initial fixture stored");
         }
@@ -231,7 +231,7 @@ public final class SessionCrashProcessFixture {
     private RoundSnapshot awaitDurable(Path database, long version) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
         while (System.nanoTime() < deadline) {
-            try (var store = new SqliteRoundStore(database, "test")) {
+            try (var store = new SqliteRoundStore(database, "test", "test")) {
                 var value = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
                 if (value.version() == version) return value;
                 check(value.version() < version, "Writer unexpectedly committed another version");

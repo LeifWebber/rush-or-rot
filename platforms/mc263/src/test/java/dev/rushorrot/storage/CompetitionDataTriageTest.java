@@ -88,7 +88,7 @@ class CompetitionDataTriageTest {
         assertTrue(discarded.logLine().contains(name) && discarded.logLine().contains("schema " + (SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1)),
                 discarded.logLine());
         // The competition now starts over on a fresh store; the next start finds nothing to discard.
-        new SqliteRoundStore(world.resolve(RoundStoragePaths.DATABASE), "test").close();
+        new SqliteRoundStore(world.resolve(RoundStoragePaths.DATABASE), "test", "test").close();
         assertTrue(before().isEmpty());
     }
 
@@ -123,7 +123,7 @@ class CompetitionDataTriageTest {
         // The database stays where it is; the backup beside the moved state still holds the round given up.
         assertTrue(Files.isRegularFile(database));
         assertEquals(playing, SqliteRoundStore.inspectLatest(target.resolve(RoundStoragePaths.DATABASE)).orElseThrow().roundId());
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertTrue(store.latest().isEmpty(), "The round in play is given up");
             assertEquals(SETTLED_IN_SEASON_2, store.history(2, 10, 0).size(), "Every settled round still reads");
             assertEquals(SETTLED_IN_SEASON_1, store.history(1, 20, 0).size());
@@ -146,7 +146,7 @@ class CompetitionDataTriageTest {
         Path database = world.resolve(RoundStoragePaths.DATABASE);
         Files.createDirectories(database.getParent());
         var round = RoundEngine.create(UUID.randomUUID(), 1, 5, RulesConfig.defaults(), () -> 0).committed();
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.recordEdition("0.1.0-alpha+mc26.3", "0.1.0-alpha");
             store.commit(new SnapshotWrite(round.roundId(), -1, 0, RoundSnapshotCodec.encode(round), UUID.randomUUID(), "TEST_PREPARING"));
         }
@@ -155,7 +155,7 @@ class CompetitionDataTriageTest {
         assertEquals("模组规则已更新到 0.2.0，本赛季还没有结算过的轮次，直接按新规则进行：正在进行的一轮已作废，"
                 + "所有玩家的背包、末影箱、经验和位置已重置。", reset.notice().orElseThrow());
         for (String path : MOVED) assertFalse(Files.exists(world.resolve(path)), path);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertEquals(Season.FIRST, store.currentSeason());
             assertEquals(List.of(new SeasonEdition(1, BUILD.modVersion(), BUILD.rulesVersion(), false)), store.seasonEditions());
         }
@@ -172,7 +172,7 @@ class CompetitionDataTriageTest {
         assertEquals("rush_or_rot/discarded/20261213-080910-live", reset.directory());
         for (String path : MOVED) assertFalse(Files.exists(world.resolve(path)), path);
         assertTrue(Files.isRegularFile(world.resolve(reset.directory()).resolve(RoundStoragePaths.DATABASE)), "Backed up first");
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertTrue(store.latest().isEmpty());
             assertEquals(2, store.currentSeason().number(), "The season goes on");
             assertEquals(SETTLED_IN_SEASON_2, store.history(2, 10, 0).size());
@@ -194,7 +194,7 @@ class CompetitionDataTriageTest {
         for (String path : MOVED) assertTrue(Files.isRegularFile(world.resolve(path)), path);
         assertFalse(Files.exists(world.resolve(CompetitionDataTriage.DISCARDED)));
         assertEquals(10, openedSequence(database), "The round in play resumes");
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertEquals(List.of(new SeasonEdition(2, TestSessions.TEST_MOD_VERSION, TestSessions.TEST_RULES_VERSION, false)), store.seasonEditions());
             assertEquals(2, store.currentSeason().number());
         }
@@ -204,7 +204,7 @@ class CompetitionDataTriageTest {
         Path database = world.resolve(RoundStoragePaths.DATABASE);
         assertTrue(before().isEmpty());
         assertEquals(1, openedSequence(database));
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertEquals(List.of(new SeasonEdition(1, TestSessions.TEST_MOD_VERSION, TestSessions.TEST_RULES_VERSION, false)), store.seasonEditions());
         }
     }
@@ -214,7 +214,8 @@ class CompetitionDataTriageTest {
         // As a start that died after writing its marker and moving the profiles, before the backup was renamed whole.
         Path target = world.resolve(CompetitionDataTriage.DISCARDED).resolve("20261212-000000-rules");
         Files.createDirectories(target.resolve("rush_or_rot"));
-        Files.writeString(target.resolve(CompetitionDataTriage.MARKER), "LIVE_RESET\nRULES\n0.1.0-alpha\n0.2.0+mc26.3\n0.2.0\n7000\n");
+        Files.writeString(target.resolve(CompetitionDataTriage.MARKER), "LIVE_RESET\nRULES\n0.1.0-alpha\n0.2.0+mc26.3\n0.2.0\n"
+                + UUID.randomUUID() + "\n7000\n");
         Files.writeString(target.resolve(RoundStoragePaths.DATABASE + ".partial"), "half a copy");
         Files.move(world.resolve("rush_or_rot/profiles"), target.resolve("rush_or_rot/profiles"));
         var reset = (CompetitionDataTriage.LiveReset) before().orElseThrow();
@@ -225,24 +226,132 @@ class CompetitionDataTriageTest {
         assertTrue(SqliteRoundStore.inspectLatest(target.resolve(RoundStoragePaths.DATABASE)).isPresent(), "The backup was made again, whole");
         assertFalse(Files.exists(target.resolve(RoundStoragePaths.DATABASE + ".partial")));
         assertFalse(Files.exists(target.resolve(CompetitionDataTriage.MARKER)));
-        try (var store = new SqliteRoundStore(database, "test")) { assertEquals(new Season(3, 10, 7000), store.currentSeason()); }
+        try (var store = new SqliteRoundStore(database, "test", "test")) { assertEquals(new Season(3, 10, 7000), store.currentSeason()); }
         try (var entries = Files.list(world.resolve(CompetitionDataTriage.DISCARDED))) { assertEquals(1, entries.count()); }
     }
 
     @Test void aLiveResetWhoseDatabaseWasAlreadyResetLeavesTheNewRoundAlone() throws Exception {
-        fixture(Optional.of("0.1.0-alpha"));
+        Path database = fixture(Optional.of("0.1.0-alpha"));
         var first = (CompetitionDataTriage.LiveReset) before().orElseThrow();
         Path target = world.resolve(first.directory());
-        // As if deleting the marker had failed after the reset: the competition went on and wrote its own state.
+        // As if the start died between the reset's commit and the marker's removal: the marker says nothing of the reset,
+        // which only the database records. The competition then went on and wrote its own state.
         Files.writeString(target.resolve(CompetitionDataTriage.MARKER), "LIVE_RESET\nRULES\n0.1.0-alpha\n0.2.0+mc26.3\n0.2.0\n"
-                + CLOCK.millis() + "\nDONE\nNEW_SEASON\n3\n0.1.0-alpha\n");
+                + resetId(database) + "\n" + CLOCK.millis() + "\n");
+        assertEquals(10, openedSequence(database));
+        UUID playing = SqliteRoundStore.inspectLatest(database).orElseThrow().roundId();
         touch("rush_or_rot/profiles/q/transition.bin");
+        touch("players/data/q.dat");
         var again = (CompetitionDataTriage.LiveReset) before().orElseThrow();
-        assertEquals(first.result(), again.result(), "What the reset did is read back, not done again");
+        assertEquals(first.result(), again.result(), "What the reset did is read back from the database, not done again");
+        assertEquals(first.directory(), again.directory());
         assertTrue(Files.isRegularFile(world.resolve("rush_or_rot/profiles/q/transition.bin")), "The new profiles stay");
+        assertTrue(Files.isRegularFile(world.resolve("players/data/q.dat")), "The new player data stays");
         assertFalse(Files.exists(target.resolve("rush_or_rot/profiles~2")));
+        assertEquals(playing, SqliteRoundStore.inspectLatest(database).orElseThrow().roundId(), "The new round's live tables stay");
         assertFalse(Files.exists(target.resolve(CompetitionDataTriage.MARKER)));
         assertTrue(before().isEmpty());
+    }
+
+    @Test void aLiveResetWaitsForARestoreUnderWayAndIsMadeByThePassAfterIt() throws Exception {
+        Path database = fixture(Optional.of("0.1.0-alpha"));
+        touch(FullCheckpoint.DIRECTORY + "/" + FullCheckpoint.RESTORING);
+        assertTrue(FullCheckpoint.restoreInterrupted(world));
+        assertTrue(before().isEmpty(), "The restore reads the full checkpoints a reset would move");
+        for (String path : MOVED) assertTrue(Files.isRegularFile(world.resolve(path)), path);
+        assertFalse(Files.exists(world.resolve(CompetitionDataTriage.DISCARDED)));
+        // The restore finishes (or fails and leaves its marker): the pass after it judges and resets all the same.
+        var reset = (CompetitionDataTriage.LiveReset) after(failure -> fail(failure)).orElseThrow();
+        assertEquals(CompetitionDataTriage.ResetCause.RULES, reset.cause());
+        assertEquals(SeasonUpgrade.Outcome.NEW_SEASON, reset.result().outcome());
+        for (String path : MOVED) assertFalse(Files.exists(world.resolve(path)), path);
+        try (var store = new SqliteRoundStore(database, "test", "test")) { assertTrue(store.latest().isEmpty()); }
+    }
+
+    @Test void aLiveResetCutShortWaitsForARestoreUnderWayToo() throws Exception {
+        fixture(Optional.of("0.1.0-alpha"));
+        Path target = world.resolve(CompetitionDataTriage.DISCARDED).resolve("20261212-000000-rules");
+        Files.createDirectories(target);
+        Files.writeString(target.resolve(CompetitionDataTriage.MARKER), "LIVE_RESET\nRULES\n0.1.0-alpha\n0.2.0+mc26.3\n0.2.0\n"
+                + UUID.randomUUID() + "\n7000\n");
+        touch(FullCheckpoint.DIRECTORY + "/" + FullCheckpoint.RESTORING);
+        assertTrue(before().isEmpty());
+        assertTrue(Files.isRegularFile(target.resolve(CompetitionDataTriage.MARKER)));
+        assertTrue(Files.isRegularFile(world.resolve(FullCheckpoint.DIRECTORY + "/" + FullCheckpoint.RESTORING)));
+        assertEquals(SeasonUpgrade.Outcome.NEW_SEASON, ((CompetitionDataTriage.LiveReset) after(failure -> fail(failure)).orElseThrow()).result().outcome());
+    }
+
+    @Test void aDiscardDoesNotWaitForARestore() throws Exception {
+        database(SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1, false);
+        touch(FullCheckpoint.DIRECTORY + "/" + FullCheckpoint.RESTORING);
+        assertInstanceOf(CompetitionDataTriage.Discarded.class, before().orElseThrow());
+    }
+
+    @Test void aSeasonAnAdministratorStartedIsJudgedByItsOwnRules() throws Exception {
+        Path database = fixture(Optional.of(BUILD.rulesVersion()));
+        // The round in play is given up as after any reset, and an administrator starts season 3 with the next round.
+        SqliteRoundStore.resetLive(database);
+        var audit = new dev.rushorrot.core.record.AdminAudit(UUID.randomUUID(), null, "owner", "NEW_SEASON", "新赛季", "", "", 1_000);
+        try (var store = new SqliteRoundStore(database, "0.1.9+mc26.3", "0.1.9")) {
+            assertEquals(dev.rushorrot.persistence.CommitResult.APPLIED, store.startSeason(10, audit));
+        }
+        var reset = (CompetitionDataTriage.LiveReset) before().orElseThrow();
+        assertEquals(CompetitionDataTriage.ResetCause.RULES, reset.cause(), "The season records the rules it started under");
+        assertEquals(Optional.of("0.1.9"), reset.previousRules());
+        assertEquals(new SeasonUpgrade.Result(SeasonUpgrade.Outcome.RELABELLED, 3, Optional.of("0.1.9")), reset.result());
+    }
+
+    @Test void aTriageThatCannotSetDataAsideFailsSoTheCompetitionStaysClosed() throws Exception {
+        fixture(Optional.of("0.1.0-alpha"));
+        // Where the old data would be set aside cannot be written to.
+        Path state = Files.createDirectories(world.resolve(CompetitionDataTriage.DISCARDED));
+        assertTrue(state.toFile().setWritable(false));
+        try {
+            org.junit.jupiter.api.Assumptions.assumeFalse(Files.isWritable(state), "Permissions are not enforced for this user");
+            var failure = assertThrows(IOException.class, this::before);
+            assertFalse(failure instanceof CompetitionDataTriage.MigrationBackupException, "Only a migration backup lets the start open");
+            var summary = CompetitionDataTriage.blockedSummary(failure);
+            assertEquals("开服时整理旧比赛数据失败：服务器没有权限写入比赛数据。详情见服务器日志。", summary);
+            plain(summary);
+        } finally { assertTrue(state.toFile().setWritable(true)); }
+        for (String path : MOVED) assertTrue(Files.isRegularFile(world.resolve(path)), path);
+    }
+
+    @Test void aMigrationWhoseBackupFailsGoesOn() throws Exception {
+        Path database = world.resolve(RoundStoragePaths.DATABASE);
+        Files.createDirectories(database.getParent());
+        Files.copy(FIXTURE, database);
+        // Where the old data would be set aside cannot be written to.
+        Path state = Files.createDirectories(world.resolve(CompetitionDataTriage.DISCARDED));
+        assertTrue(state.toFile().setWritable(false));
+        try {
+            org.junit.jupiter.api.Assumptions.assumeFalse(Files.isWritable(state), "Permissions are not enforced for this user");
+            assertThrows(CompetitionDataTriage.MigrationBackupException.class, () -> after(failure -> fail(failure)));
+        } finally { assertTrue(state.toFile().setWritable(true)); }
+        assertEquals(10, openedSequence(database), "The session migrates and resumes all the same");
+    }
+
+    @Test void aBlockedStartNeverOpensTheDatabaseAndSaysWhyOnThePanel() throws Exception {
+        Path database = fixture(Optional.of("0.1.0-alpha"));
+        var counts = counts(database);
+        var callbacks = new LinkedBlockingQueue<Runnable>();
+        String summary = "开服时整理旧比赛数据失败：服务器没有权限写入比赛数据。详情见服务器日志。";
+        try (var session = new RoundSession(database, () -> 0, callbacks::add, (message, error) -> {}, false, "", () -> null,
+                TestSessions.TEST_MOD_VERSION, TestSessions.TEST_RULES_VERSION, summary)) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (session.state() == RoundSession.State.OPENING && System.nanoTime() < deadline) {
+                var callback = callbacks.poll(100, TimeUnit.MILLISECONDS);
+                if (callback != null) callback.run();
+            }
+            assertEquals(RoundSession.State.FAILED, session.state());
+            assertTrue(session.snapshot().isEmpty(), "No round is loaded");
+            assertEquals(summary, session.failureSummary());
+            var fault = dev.rushorrot.admin.AdminFaults.of(session.state(), session.failureSummary(), null, "", Optional.empty(), false).orElseThrow();
+            assertEquals(dev.rushorrot.admin.AdminFaults.Kind.UNAVAILABLE, fault.kind());
+            assertTrue(fault.detail().startsWith(summary), fault.detail());
+        }
+        assertEquals(counts, counts(database), "The old round was never opened, let alone resumed");
+        assertEquals(10, SqliteRoundStore.inspectLatest(database).orElseThrow().sequence());
     }
 
     // ---- Migration: the records are backed up before the session migrates them ----------------------------------
@@ -285,7 +394,7 @@ class CompetitionDataTriageTest {
 
     @Test void aCurrentBlankOrMissingStoreMovesNothing() throws Exception {
         assertTrue(before().isEmpty(), "No store yet");
-        new SqliteRoundStore(world.resolve(RoundStoragePaths.DATABASE), "test").close();
+        new SqliteRoundStore(world.resolve(RoundStoragePaths.DATABASE), "test", "test").close();
         assertTrue(before().isEmpty(), "The current schema");
         for (String path : MOVED) assertTrue(Files.isRegularFile(world.resolve(path)), path);
         assertFalse(Files.exists(world.resolve(CompetitionDataTriage.DISCARDED)));
@@ -313,7 +422,7 @@ class CompetitionDataTriageTest {
         assertTrue(discarded.notice().orElseThrow().contains("读不出来"), discarded.notice().orElseThrow());
         plain(discarded.notice().orElseThrow());
         // A fresh store opens; the next start finds nothing more to move.
-        new SqliteRoundStore(database, "test").close();
+        new SqliteRoundStore(database, "test", "test").close();
         assertTrue(after(heard::add).isEmpty());
         assertEquals(1, heard.size());
     }
@@ -322,7 +431,7 @@ class CompetitionDataTriageTest {
         Path database = world.resolve(RoundStoragePaths.DATABASE);
         Files.createDirectories(database.getParent());
         var round = RoundEngine.create(UUID.randomUUID(), 3, 5, RulesConfig.defaults(), () -> 0).committed();
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(new SnapshotWrite(round.roundId(), -1, 0, RoundSnapshotCodec.encode(round), UUID.randomUUID(), "TEST_PREPARING"));
         }
         assertTrue(before().isEmpty());
@@ -368,7 +477,7 @@ class CompetitionDataTriageTest {
         Path target = world.resolve(first.directory());
         // As if deleting the marker had failed: the competition started over and wrote its own state.
         Files.writeString(target.resolve(CompetitionDataTriage.MARKER), "STORE_VERSION\n9\n" + SqliteRoundStore.RECORDS_VERSION + "\n");
-        new SqliteRoundStore(world.resolve(RoundStoragePaths.DATABASE), "test").close();
+        new SqliteRoundStore(world.resolve(RoundStoragePaths.DATABASE), "test", "test").close();
         touch("rush_or_rot/profiles/q/transition.bin");
         discardedBefore();
         assertTrue(Files.isRegularFile(world.resolve(RoundStoragePaths.DATABASE)), "The new store stays");
@@ -423,13 +532,22 @@ class CompetitionDataTriageTest {
         Path database = world.resolve(RoundStoragePaths.DATABASE);
         Files.createDirectories(database.getParent());
         Files.copy(FIXTURE, database);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             rules.ifPresent(version -> {
                 try { store.recordEdition("0.1.0-alpha+mc26.3", version); }
                 catch (java.sql.SQLException failure) { throw new AssertionError(failure); }
             });
         }
         return database;
+    }
+
+    /** The id of the live reset that made {@code database}'s live tables. */
+    private static String resetId(Path database) throws Exception {
+        try (var raw = DriverManager.getConnection("jdbc:sqlite:" + database);
+             var rows = raw.createStatement().executeQuery("SELECT reset_id FROM live_schema")) {
+            assertTrue(rows.next());
+            return rows.getString(1);
+        }
     }
 
     /** Rewrites the latest round snapshot in the format version before this build's, whole and consistent; returns it. */

@@ -239,7 +239,7 @@ public final class AdminCommandGameTest {
         var rules = RulesConfig.defaults();
         var initial = new RoundSnapshot(UUID.randomUUID(), 1, 123, 0, rules, RoundPhase.WAITING, PauseReason.NOT_RUNNING,
                 0, 0, Map.of(player, Participant.of(player, "Human", d -> { d.online = true; d.ready = true; })), true, false, null);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(new SnapshotWrite(initial.roundId(), -1, 0, RoundSnapshotCodec.encode(initial), UUID.randomUUID(), "ROUND_CREATED"));
         }
         var callbacks = new LinkedBlockingQueue<Runnable>(); var output = new RecordingSource();
@@ -312,7 +312,7 @@ public final class AdminCommandGameTest {
                             d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
                         })),
                 true, false, null);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(new SnapshotWrite(roundId, -1, 0, RoundSnapshotCodec.encode(initial), UUID.randomUUID(), "ROUND_CREATED"));
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
@@ -391,7 +391,7 @@ public final class AdminCommandGameTest {
                             d.role = ParticipantRole.HUMAN_ACTIVE; d.joinedAtChallengeNanos = 0; d.lifeSequence = 1;
                         })),
                 true, false, null);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(new SnapshotWrite(roundId, -1, 0, RoundSnapshotCodec.encode(initial), UUID.randomUUID(), "ROUND_CREATED"));
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
@@ -749,7 +749,7 @@ public final class AdminCommandGameTest {
                 new RoundResult(RoundResult.Kind.COMPLETED, player, "synthetic historical completion without dragon evidence"));
         var current = new RoundSnapshot(UUID.randomUUID(), 2, 456, 0, rules, RoundPhase.PREPARING,
                 PauseReason.SERVER_STOPPED, 0, 0, Map.of(), true, false, null);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(new SnapshotWrite(history, -1, 0, RoundSnapshotCodec.encode(running), UUID.randomUUID(), "ROUND_CREATED"));
             store.commit(new SnapshotWrite(history, 0, 1, RoundSnapshotCodec.encode(settled), UUID.randomUUID(), "FINISH"));
             store.commit(new SnapshotWrite(current.roundId(), -1, 0, RoundSnapshotCodec.encode(current), UUID.randomUUID(), "ROUND_CREATED"));

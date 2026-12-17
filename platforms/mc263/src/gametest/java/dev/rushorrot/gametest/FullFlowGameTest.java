@@ -573,7 +573,7 @@ public final class FullFlowGameTest {
             var db=f.server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve(dev.rushorrot.storage.RoundStoragePaths.DATABASE);
             var rules=f.round().rules();
             io=java.util.concurrent.CompletableFuture.runAsync(()->{
-                try(var store=new dev.rushorrot.persistence.SqliteRoundStore(db, "gametest")){
+                try(var store=new dev.rushorrot.persistence.SqliteRoundStore(db, "gametest", "gametest")){
                     for(int index=0;index<22;index++){
                         var id=UUID.randomUUID();var participants=new LinkedHashMap<UUID,Participant>();
                         for(int n=0;n<42;n++){var p=Participant.of(UUID.randomUUID(), "PageFixture"+n, d -> {

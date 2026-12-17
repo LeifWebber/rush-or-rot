@@ -30,7 +30,7 @@ public final class SeasonNoticeGameTest {
     public void aSeasonTheRulesOpenedIsToldOnceOnJoinWithItsRulesAClickAway(GameTestHelper test) throws Exception {
         Path database = Files.createTempDirectory("ror-season-notice-").toRealPath().resolve("rounds.sqlite");
         AdminCommandGameTest.seedHistoricalFixture(database);
-        try (var store = new SqliteRoundStore(database, "test")) { store.recordEdition("0.1.0+mc26.3", "0.1.0"); }
+        try (var store = new SqliteRoundStore(database, "test", "test")) { store.recordEdition("0.1.0+mc26.3", "0.1.0"); }
         var upgraded = SqliteRoundStore.resetLive(database, Optional.of(new SeasonUpgrade("0.2.0+mc26.3", "0.2.0", 1_000)));
         test.assertValueEqual(upgraded.outcome(), SeasonUpgrade.Outcome.NEW_SEASON, "The fixture's rules opened season 2");
         var client = TestClient.named(test.getLevel().getServer(), "Notice");
@@ -49,7 +49,8 @@ public final class SeasonNoticeGameTest {
             test.assertValueEqual(link.getClickEvent(), new ClickEvent.OpenUrl(dev.rushorrot.RulesVersion.url("0.2.0")),
                     "\"这里\" opens the season's own rules section");
             test.assertTrue(link.getHoverEvent() instanceof HoverEvent.ShowText shown
-                    && shown.value().getString().equals("在浏览器打开：" + dev.rushorrot.RulesVersion.SHEET_TEXT), "Mouse-over names the sheet");
+                    && shown.value().getString().equals("在浏览器打开：" + dev.rushorrot.RulesVersion.SHEET_TEXT + "（0.2.0 版）"),
+                    "Mouse-over names the sheet and the version");
             test.assertTrue(link.isUnderlined(), "The link looks like one");
 
             client.clearPackets();

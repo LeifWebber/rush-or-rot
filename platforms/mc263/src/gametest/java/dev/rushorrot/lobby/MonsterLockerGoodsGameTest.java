@@ -188,7 +188,7 @@ public final class MonsterLockerGoodsGameTest {
                 }));
                 var snapshot = new RoundSnapshot(id, 1, 9, 0, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                         100, 0, players, true, false, null);
-                try (var store = new SqliteRoundStore(path, "test")) {
+                try (var store = new SqliteRoundStore(path, "test", "test")) {
                     if (store.commit(new SnapshotWrite(id, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE")) != CommitResult.APPLIED)
                         throw new IllegalStateException("Fixture round not stored");
                 }

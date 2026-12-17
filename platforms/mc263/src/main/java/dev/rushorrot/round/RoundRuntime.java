@@ -121,13 +121,18 @@ public final class RoundRuntime {
             // Before anything opens the round database, its profiles or checkpoints: data this build cannot carry on
             // would stop the competition, so what it cannot (the round in play, or all of it) moves aside, and a rules
             // change gives up the round in play and may open a season (CompetitionDataTriage).
-            triage(server, dev.rushorrot.storage.CompetitionDataTriage.Pass.BEFORE_RESTORE);
-            var recovery = new dev.rushorrot.storage.FullCheckpoint(server.getWorldPath(LevelResource.ROOT)).restore();
-            if (!recovery.message().isEmpty()) LOGGER.warn("{}", recovery.message());
-            // The restore has had its chance to repair the database; whatever still cannot be read goes the same way,
-            // and records the session is about to migrate are backed up first.
-            if (triage(server, dev.rushorrot.storage.CompetitionDataTriage.Pass.AFTER_RESTORE)) {
-                recovery = dev.rushorrot.storage.FullCheckpoint.Recovery.none();
+            var triaged = triage(server, dev.rushorrot.storage.CompetitionDataTriage.Pass.BEFORE_RESTORE);
+            var recovery = dev.rushorrot.storage.FullCheckpoint.Recovery.none();
+            // A triage that failed keeps the competition closed for this start, the database unopened: the next start
+            // takes everything up again from the top, the restore included, so it is not run on data half set aside.
+            if (triaged.blocked().isEmpty()) {
+                recovery = new dev.rushorrot.storage.FullCheckpoint(server.getWorldPath(LevelResource.ROOT)).restore();
+                if (!recovery.message().isEmpty()) LOGGER.warn("{}", recovery.message());
+                // The restore has had its chance to repair the database; whatever still cannot be read goes the same way,
+                // a live reset that waited for the restore is made, and records the session is about to migrate are
+                // backed up first.
+                triaged = triage(server, dev.rushorrot.storage.CompetitionDataTriage.Pass.AFTER_RESTORE);
+                if (triaged.roundGivenUp()) recovery = dev.rushorrot.storage.FullCheckpoint.Recovery.none();
             }
             var lobby = LobbyWorld.open(server);
             var profiles = new PlayerProfiles(server, server.getWorldPath(LevelResource.ROOT).resolve("rush_or_rot/profiles"),
@@ -150,7 +155,7 @@ public final class RoundRuntime {
                         else if (SESSIONS.get(server) == reference[0]) task.run();
                     }), (message, error) -> LOGGER.error(message, error), recovery.restored(), recovery.message(),
                     () -> ServerDifficulty.current(server), dev.rushorrot.ModVersion.current(),
-                    dev.rushorrot.RulesVersion.version());
+                    dev.rushorrot.RulesVersion.version(), triaged.blocked().orElse(""));
             reference[0] = session;
             SESSIONS.put(server, session);
             new dev.rushorrot.storage.RecoveryRuntime(server, session, profiles,
@@ -324,6 +329,8 @@ public final class RoundRuntime {
                 try { dev.rushorrot.lobby.CampCrowning.tick(server); }
                 catch (RuntimeException error) { LOGGER.error("Camp crowning failed", error); }
                 dev.rushorrot.admin.AdminAlerts.tick(server, ADMIN.fault(server));
+                try { dev.rushorrot.notice.SeasonNotices.tick(server, session); }
+                catch (RuntimeException error) { LOGGER.error("Season notices failed", error); }
                 if (dev.rushorrot.storage.RecoveryRuntime.tick(server)) return;
                 if (lobby.failure().isPresent() && session.state() != RoundSession.State.FAILED
                         && session.state() != RoundSession.State.RECHECKING) {
@@ -577,6 +584,7 @@ public final class RoundRuntime {
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             DISCARD_NOTES.remove(server);
+            dev.rushorrot.notice.SeasonNotices.stop(server);
             var session = SESSIONS.get(server);
             if (session == null) return;
             dev.rushorrot.admin.AdminAlerts.stop(server);
@@ -666,7 +674,7 @@ public final class RoundRuntime {
             var session = SESSIONS.get(server);
             if (session != null) {
                 dev.rushorrot.admin.AdminAlerts.joined(handler.player, ADMIN.fault(server));
-                dev.rushorrot.notice.SeasonNotices.greet(session, handler.player);
+                dev.rushorrot.notice.SeasonNotices.joined(server, handler.player);
             }
             var discarded = DISCARD_NOTES.get(server);
             if (discarded != null) dev.rushorrot.admin.AdminAlerts.startupNote(handler.player, discarded);
@@ -683,11 +691,19 @@ public final class RoundRuntime {
     }
 
     /**
-     * Sets aside what of the competition data this start cannot carry on (see {@link dev.rushorrot.storage.CompetitionDataTriage}),
-     * on {@code pass}'s side of the full checkpoint restore. True when the round the database held was given up. An action
-     * that fails is logged and the start goes on: the round session then reports it.
+     * What a pass of the start-up triage left: whether the round the database held was given up, and, when an action
+     * failed, why the competition must not open on this start, in plain words for the panel.
      */
-    private static boolean triage(MinecraftServer server, dev.rushorrot.storage.CompetitionDataTriage.Pass pass) {
+    private record Triaged(boolean roundGivenUp, Optional<String> blocked) {}
+
+    /**
+     * Sets aside what of the competition data this start cannot carry on (see {@link dev.rushorrot.storage.CompetitionDataTriage}),
+     * on {@code pass}'s side of the full checkpoint restore. An action that fails is logged and the start goes on with the
+     * competition closed (the camp stays open): a rules change or a round in play given up halfway must never resume the
+     * old round under the new build. Only a failed backup before a migration lets it open, as the migration checks
+     * everything and rolls back whole.
+     */
+    private static Triaged triage(MinecraftServer server, dev.rushorrot.storage.CompetitionDataTriage.Pass pass) {
         var root = server.getWorldPath(LevelResource.ROOT);
         var clock = java.time.Clock.systemDefaultZone();
         var build = new dev.rushorrot.storage.CompetitionDataTriage.Build(dev.rushorrot.ModVersion.current(), dev.rushorrot.RulesVersion.version());
@@ -698,10 +714,14 @@ public final class RoundRuntime {
                 LOGGER.warn("{}", done.logLine());
                 done.notice().ifPresent(notice -> DISCARD_NOTES.put(server, notice));
             });
-            return outcome.filter(dev.rushorrot.storage.CompetitionDataTriage.Outcome::roundGivenUp).isPresent();
+            return new Triaged(outcome.filter(dev.rushorrot.storage.CompetitionDataTriage.Outcome::roundGivenUp).isPresent(), Optional.empty());
+        } catch (dev.rushorrot.storage.CompetitionDataTriage.MigrationBackupException failure) {
+            LOGGER.error("{}；照常升级比赛战绩数据库：升级前会完整核对旧数据，出错整体回滚", failure.getMessage(), failure);
+            return new Triaged(false, Optional.empty());
         } catch (Exception failure) {
-            LOGGER.error("处理无法继续使用的比赛数据失败：{}", failure.getMessage(), failure);
-            return false;
+            LOGGER.error("开服时整理旧比赛数据失败，这次开服不打开比赛（营地照常开放）；按原因处理（例如磁盘空间、世界目录的写权限）后重启服务器，"
+                    + "会从中断处接着完成：{}", failure.getMessage(), failure);
+            return new Triaged(false, Optional.of(dev.rushorrot.storage.CompetitionDataTriage.blockedSummary(failure)));
         }
     }
 

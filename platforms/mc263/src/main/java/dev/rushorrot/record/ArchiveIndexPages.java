@@ -1,6 +1,5 @@
 package dev.rushorrot.record;
 
-import dev.rushorrot.RulesVersion;
 import dev.rushorrot.core.record.LeaderboardEntry;
 import dev.rushorrot.core.record.ModVersions;
 import dev.rushorrot.core.record.RoundListing;
@@ -118,7 +117,7 @@ public final class ArchiveIndexPages {
         String at = "season/" + season.number() + "/";
         if (page > 1) buttons.add(button("上一页", at + (page - 1), NUMBER_BUTTON));
         if (rows.size() > PAGE) buttons.add(button("下一页", at + (page + 1), NUMBER_BUTTON));
-        edition.ifPresent(e -> buttons.add(RecordDeskPages.rulesButton(RULES, RulesVersion.url(e.rulesVersion()), WIDE_BUTTON)));
+        edition.ifPresent(e -> buttons.add(RecordDeskPages.rulesButton(RULES, e.rulesVersion(), WIDE_BUTTON)));
         buttons.add(button("往届赛季", "seasons", NUMBER_BUTTON));
         buttons.add(button("档案目录", "index/1", NUMBER_BUTTON));
         return dialog(season.title() + " · 第 " + page + " 页", body, buttons);

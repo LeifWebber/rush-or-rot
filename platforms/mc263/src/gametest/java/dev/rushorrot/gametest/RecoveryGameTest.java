@@ -75,7 +75,7 @@ public final class RecoveryGameTest {
             .thenExecute(() -> {
                 f.assertReleased(f.second, f.closedLevels, f.closed.roundId());
                 f.task = CompletableFuture.runAsync(() -> {
-                    try (var store = new SqliteRoundStore(f.database, "test")) {
+                    try (var store = new SqliteRoundStore(f.database, "test", "test")) {
                         var audits = store.audits(null, 10, 0);
                         test.assertValueEqual(audits.stream().map(a -> a.action()).toList(),
                                 List.of("AUTO_VOID_RECOVERY", "RECHECK_STORAGE", "AUTO_VOID_RECOVERY", "RECHECK_STORAGE"),

@@ -282,7 +282,7 @@ public final class IdentityRuntimeGameTest {
         }
 
         void assertStoredIdentity() {
-            try (var store = new SqliteRoundStore(server.getWorldPath(LevelResource.ROOT).resolve(dev.rushorrot.storage.RoundStoragePaths.DATABASE), "test")) {
+            try (var store = new SqliteRoundStore(server.getWorldPath(LevelResource.ROOT).resolve(dev.rushorrot.storage.RoundStoragePaths.DATABASE), "test", "test")) {
                 var saved = RoundSnapshotCodec.decode(store.load(round().roundId()).orElseThrow().payload()).participants().get(profile.id());
                 test.assertValueEqual(saved.role(), ParticipantRole.MONSTER_LOBBY, "The real SQLite snapshot stores the monster role");
                 test.assertValueEqual(saved.lifeSequence(), 1, "The real SQLite snapshot preserves the human life count");

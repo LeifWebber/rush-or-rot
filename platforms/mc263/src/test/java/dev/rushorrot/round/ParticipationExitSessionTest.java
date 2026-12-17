@@ -32,7 +32,7 @@ class ParticipationExitSessionTest {
                         d.role = ParticipantRole.HUMAN_ACTIVE; d.humanNanos = 34; d.joinedAtChallengeNanos = 0;
                         d.lifeSequence = 1;
                     })), true, false, null);
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             store.commit(new SnapshotWrite(round.roundId(), -1, 0, RoundSnapshotCodec.encode(round), UUID.randomUUID(), "INITIAL"));
         }
         return path;
@@ -98,7 +98,7 @@ class ParticipationExitSessionTest {
             assertFalse(reply.get().success());
             assertEquals(RoundSession.State.FAILED, session.state());
             assertEquals(ParticipantRole.HUMAN_ACTIVE, session.snapshot().orElseThrow().participants().get(a).role());
-            try (var store = new SqliteRoundStore(path, "test")) {
+            try (var store = new SqliteRoundStore(path, "test", "test")) {
                 assertEquals(ParticipantRole.HUMAN_ACTIVE, RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).participants().get(a).role());
                 assertTrue(store.audits(null, 20, 0).isEmpty(), "The snapshot and audit both roll back");
             }
@@ -146,7 +146,7 @@ class ParticipationExitSessionTest {
         }));
         var snapshot = new RoundSnapshot(round, 1, 123, 0, RulesConfig.defaults(), RoundPhase.RUNNING, PauseReason.SERVER_STOPPED,
                 0, 0, players, true, false, null);
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "INITIAL"));
         }
         var callbacks = new LinkedBlockingQueue<Runnable>();
@@ -173,7 +173,7 @@ class ParticipationExitSessionTest {
             assertTrue(revived.get().success(), revived.get().message());
             assertEquals(ParticipantRole.HUMAN_ACTIVE, session.snapshot().orElseThrow().participants().get(control).role());
         }
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).participants();
             assertEquals(ParticipantRole.DISQUALIFIED, saved.get(excluded).role());
             assertEquals(0, saved.get(excluded).revivalCharges());

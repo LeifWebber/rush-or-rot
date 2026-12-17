@@ -45,7 +45,7 @@ class ArrowReserveSessionTest {
                     "Counted while queued, before either is committed");
             settle(session);
             assertEquals(1, reserve(session).at(now + 1).arrows());
-            try (var store = new SqliteRoundStore(path, "test")) {
+            try (var store = new SqliteRoundStore(path, "test", "test")) {
                 var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload()).participants().get(player);
                 assertEquals(reserve(session), saved.arrowReserve().orElseThrow(), "The stock is in the stored round");
             }
@@ -125,7 +125,7 @@ class ArrowReserveSessionTest {
     @Test void recoveryDropsTheQueuedReserveArrowEventsWithTheQueue() throws Exception {
         Path path = seed();
         Path savePoint = path.resolveSibling("save-point.sqlite");
-        try (var store = new SqliteRoundStore(path, "test")) { store.exportCheckpoint(savePoint); }
+        try (var store = new SqliteRoundStore(path, "test", "test")) { store.exportCheckpoint(savePoint); }
         var saved = SqliteRoundStore.inspectLatest(savePoint).orElseThrow();
         try (var session = open(path)) {
             deploy(session, 4);
@@ -231,7 +231,7 @@ class ArrowReserveSessionTest {
         });
         var snapshot = new RoundSnapshot(round, 1, 123, 0, base, RoundPhase.RUNNING,
                 PauseReason.SERVER_STOPPED, 123, 0, Map.of(player, participant, quarry, human), true, false, null);
-        try (var store = new SqliteRoundStore(path, "test")) {
+        try (var store = new SqliteRoundStore(path, "test", "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(snapshot), UUID.randomUUID(), "FIXTURE"));
         }
         return path;

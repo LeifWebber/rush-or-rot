@@ -221,7 +221,7 @@ public final class ServerCrashRegression implements ModInitializer {
                 require(walBytes > baselineWalBytes, "real committed or uncommitted WAL frames reached disk");
                 details.addProperty("walBytesBefore", baselineWalBytes); details.addProperty("walBytesAtKill", walBytes);
                 // A separate read connection sees only committed data, including within a blocked trigger.
-                try (var read = new SqliteRoundStore(database, "test")) {
+                try (var read = new SqliteRoundStore(database, "test", "test")) {
                     expected = RoundSnapshotCodec.decode(read.latest().orElseThrow().payload());
                 }
                 require(session.snapshot().orElseThrow().equals(before), "main-thread commit callback has not applied native effects");
@@ -301,7 +301,7 @@ public final class ServerCrashRegression implements ModInitializer {
             try {
                 require(failure == null && stopping && steps.isEmpty() && !operation.equals("write"), "only completed recovery may stop normally");
                 if (operation.equals("void")) {
-                    try (var store = new SqliteRoundStore(database, "test")) {
+                    try (var store = new SqliteRoundStore(database, "test", "test")) {
                         store.checkIntegrity();
                         var history = store.history(10, 0);
                         require(history.size() == 1 && history.getFirst().roundId().equals(expected.roundId()), "the voided round owns exactly one history");
@@ -315,7 +315,7 @@ public final class ServerCrashRegression implements ModInitializer {
                         var latest = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
                         require(!latest.roundId().equals(expected.roundId()) && latest.sequence() == expected.sequence() + 1, "the next round replaced it");
                     }
-                } else try (var store = new SqliteRoundStore(database, "test")) {
+                } else try (var store = new SqliteRoundStore(database, "test", "test")) {
                     store.checkIntegrity();
                     var saved = RoundSnapshotCodec.decode(store.latest().orElseThrow().payload());
                     require(Arrays.equals(RoundSnapshotCodec.encode(expected), store.latest().orElseThrow().payload()) && !saved.cleanShutdown(),

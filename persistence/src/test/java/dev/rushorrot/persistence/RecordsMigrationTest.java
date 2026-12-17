@@ -25,6 +25,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,7 +62,7 @@ class RecordsMigrationTest {
         assertEquals(round(10), inspected.roundId()); assertEquals(RoundPhase.RUNNING, inspected.phase());
         assertEquals(10, userVersion(db));
 
-        try (var store = new SqliteRoundStore(db, "1.0.0-test")) {
+        try (var store = new SqliteRoundStore(db, "1.0.0-test", "test")) {
             assertEquals(expected(), FixtureDump.of(store, PLAYERS, LAST_SEQUENCE));
             store.checkIntegrity();
             // The round in play is still the one to resume, with what it recorded so far.
@@ -102,12 +103,12 @@ class RecordsMigrationTest {
         assertEquals(sequences, sequences(db));
         assertEquals(schema(fresh()), schema(db), "A migrated database has exactly the tables, keys and indexes of a fresh one");
         // Reopening migrates nothing again and still shows the same records.
-        try (var store = new SqliteRoundStore(db, "1.0.0-test")) { assertEquals(expected(), FixtureDump.of(store, PLAYERS, LAST_SEQUENCE)); }
+        try (var store = new SqliteRoundStore(db, "1.0.0-test", "test")) { assertEquals(expected(), FixtureDump.of(store, PLAYERS, LAST_SEQUENCE)); }
         assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, SqliteRoundStore.RECORDS_VERSION, true), SqliteRoundStore.probe(db));
     }
 
     @Test void aSchema11DatabaseGainsEmptySeasonEditionsAndNoticesAndShowsTheSameRecords() throws Exception {
-        new SqliteRoundStore(db, "test").close();
+        new SqliteRoundStore(db, "test", "test").close();
         // Schema 11 is schema 12 without its two new tables.
         try (var raw = raw(db); var sql = raw.createStatement()) {
             sql.execute("DROP TABLE season_editions"); sql.execute("DROP TABLE season_notices"); sql.execute("PRAGMA user_version=11");
@@ -120,7 +121,7 @@ class RecordsMigrationTest {
         assertEquals(round(10), SqliteRoundStore.inspectLatest(db).orElseThrow().roundId(), "Read-only inspection reads schema 11");
         assertEquals(11, userVersion(db), "Nothing read-only migrates");
 
-        try (var store = new SqliteRoundStore(db, "test")) {
+        try (var store = new SqliteRoundStore(db, "test", "test")) {
             assertEquals(expected(), FixtureDump.of(store, PLAYERS, LAST_SEQUENCE));
             assertEquals(List.of(), store.seasonEditions());
             assertFalse(store.noticeSeen(2, A));
@@ -149,7 +150,7 @@ class RecordsMigrationTest {
         var counts = TableCounts.of(db);
         var probe = SqliteRoundStore.probe(db);
         assertEquals(StoreProbe.Records.UNMIGRATABLE, probe.records()); assertTrue(probe.discardsRecords());
-        var refused = assertThrows(UnmigratableRecordsException.class, () -> new SqliteRoundStore(db, "test"));
+        var refused = assertThrows(UnmigratableRecordsException.class, () -> new SqliteRoundStore(db, "test", "test"));
         assertEquals(10, refused.storedVersion());
         assertThrows(UnmigratableRecordsException.class, () -> SqliteRoundStore.resetLive(db));
         assertEquals(10, userVersion(db), "The migration rolled back");
@@ -164,16 +165,94 @@ class RecordsMigrationTest {
         try (var raw = raw(db); var sql = raw.createStatement()) {
             sql.execute("UPDATE history_revisions SET before_digest=zeroblob(32) WHERE round_id='" + round(4) + "'");
         }
-        var damaged = assertThrows(SQLException.class, () -> new SqliteRoundStore(db, "test"));
+        // The probe makes the migration's own checks, so a start sets such a database aside rather than failing to migrate it.
+        var probed = assertThrows(SQLException.class, () -> SqliteRoundStore.probe(db));
+        assertFalse(probed instanceof UnmigratableRecordsException, "Damage is not an old format");
+        assertTrue(probed.getMessage().contains("Schema 10 revision predecessor digest mismatch"), probed.getMessage());
+        var damaged = assertThrows(SQLException.class, () -> new SqliteRoundStore(db, "test", "test"));
         assertFalse(damaged instanceof UnmigratableRecordsException, "Damage is not an old format");
         assertTrue(damaged.getMessage().contains("Schema 10 revision predecessor digest mismatch"), damaged.getMessage());
         assertEquals(10, userVersion(db));
     }
 
+    // Schema 10 verified each original against its first-dragon terminal and every row the terminal rests on; so does the
+    // migration, and a terminal that does not check out is damage, never an old format.
+
+    @Test void aTerminalNamingAnotherDragonIsNeverMigrated() throws Exception {
+        refusedAsDamage("UPDATE round_terminals SET first_dragon_id='" + UUID.randomUUID() + "' WHERE round_id='" + round(1) + "'",
+                "Terminal payload or tags are invalid");
+    }
+
+    @Test void aTerminalWhoseSnapshotIsNotItsWriteIsNeverMigrated() throws Exception {
+        byte[] other = TestPayloads.snapshot(round(1), 0, 99);
+        try (var raw = raw(db); var update = raw.prepareStatement("UPDATE round_terminals SET payload=?,payload_digest=? WHERE round_id=?")) {
+            update.setBytes(1, other); update.setBytes(2, WriteDigest.payload(other)); update.setString(3, round(1).toString());
+            assertEquals(1, update.executeUpdate());
+        }
+        refusedAsDamage(null, "Terminal event snapshot payload digest is missing or does not match");
+    }
+
+    @Test void aTerminalWhoseEvidenceDigestIsWrongIsNeverMigrated() throws Exception {
+        refusedAsDamage("UPDATE evidence_events SET write_digest=zeroblob(32) WHERE event_id=(SELECT combat_event_id FROM round_terminals WHERE round_id='"
+                + round(1) + "')", "Terminal labels or owning write digests do not match");
+    }
+
+    @Test void anOriginalThatIsNotItsTerminalsSnapshotIsDamage() throws Exception {
+        try (var raw = raw(db)) {
+            var refused = assertThrows(SQLException.class, () -> RecordsMigration.verify(raw, round -> Optional.of(new byte[] {1})));
+            assertFalse(refused instanceof UnmigratableRecordsException);
+            assertTrue(refused.getMessage().startsWith("Schema 10 original does not match its terminal snapshot"), refused.getMessage());
+        }
+    }
+
+    /** {@code damage} (when given) leaves a database neither the probe passes nor a writing open migrates, nor changes. */
+    private void refusedAsDamage(String damage, String reason) throws Exception {
+        if (damage != null) try (var raw = raw(db); var sql = raw.createStatement()) { assertEquals(1, sql.executeUpdate(damage)); }
+        String before = contents(db);
+        for (var attempt : List.<org.junit.jupiter.api.function.Executable>of(() -> SqliteRoundStore.probe(db),
+                () -> new SqliteRoundStore(db, "test", "test").close(), () -> SqliteRoundStore.resetLive(db))) {
+            var refused = assertThrows(SQLException.class, attempt);
+            assertFalse(refused instanceof UnmigratableRecordsException, "Damage is not an old format");
+            assertTrue(chain(refused).contains(reason), chain(refused));
+        }
+        assertEquals(10, userVersion(db));
+        assertEquals(before, contents(db), "Refused, the file holds what it held");
+    }
+
+    private static String chain(Throwable failure) {
+        var text = new StringBuilder();
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) text.append(cause.getMessage()).append(" <- ");
+        return text.toString();
+    }
+
+    /** Every row of every table, as text: equal contents mean nothing was written. */
+    private static String contents(Path database) throws SQLException {
+        var out = new StringBuilder();
+        try (var raw = raw(database); var sql = raw.createStatement()) {
+            var tables = new ArrayList<String>();
+            try (var rows = sql.executeQuery("SELECT name, sql FROM sqlite_master ORDER BY type, name")) {
+                while (rows.next()) { out.append(rows.getString(2)).append('\n'); tables.add(rows.getString(1)); }
+            }
+            for (String table : tables) {
+                try (var rows = sql.executeQuery("SELECT * FROM \"" + table + "\" ORDER BY 1")) {
+                    int columns = rows.getMetaData().getColumnCount();
+                    while (rows.next()) {
+                        for (int column = 1; column <= columns; column++) {
+                            Object value = rows.getObject(column);
+                            out.append(value instanceof byte[] bytes ? java.util.HexFormat.of().formatHex(bytes) : String.valueOf(value)).append('|');
+                        }
+                        out.append('\n');
+                    }
+                } catch (SQLException index) { /* an index or trigger: its definition is enough */ }
+            }
+        }
+        return out.toString();
+    }
+
     // ---- Live reset -------------------------------------------------------------------------------------------------
 
     @Test void aLiveResetDropsTheRoundInPlayAndKeepsEveryRecord() throws Exception {
-        new SqliteRoundStore(db, "test").close();
+        new SqliteRoundStore(db, "test", "test").close();
         var before = TableCounts.of(db);
         var residue = new TreeMap<String, Integer>();
         try (var raw = raw(db); var sql = raw.createStatement()) {
@@ -202,7 +281,7 @@ class RecordsMigrationTest {
         assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, SqliteRoundStore.RECORDS_VERSION, true), SqliteRoundStore.probe(db));
         assertTrue(SqliteRoundStore.inspectLatest(db).isEmpty());
 
-        try (var store = new SqliteRoundStore(db, "test")) {
+        try (var store = new SqliteRoundStore(db, "test", "test")) {
             store.checkIntegrity();
             assertEquals(expected(), FixtureDump.of(store, PLAYERS, LAST_SEQUENCE), "Every record reads and verifies without the live tables");
             assertTrue(store.latest().isEmpty());
@@ -242,7 +321,7 @@ class RecordsMigrationTest {
     @Test void aLiveResetOfASchema10DatabaseMigratesItFirst() throws Exception {
         SqliteRoundStore.resetLive(db);
         assertEquals(SqliteRoundStore.RECORDS_VERSION, userVersion(db));
-        try (var store = new SqliteRoundStore(db, "test")) {
+        try (var store = new SqliteRoundStore(db, "test", "test")) {
             assertTrue(store.latest().isEmpty());
             assertEquals(expected(), FixtureDump.of(store, PLAYERS, LAST_SEQUENCE));
         }
@@ -258,12 +337,12 @@ class RecordsMigrationTest {
                 false, false, null);
         var write = new SnapshotWrite(round, 0, 1, RoundSnapshotCodec.encode(checkpoint), operation, "ADMIN_CHECKPOINT");
         var audit = audit(operation, round, "CHECKPOINT");
-        try (var store = new SqliteRoundStore(fresh, "test")) {
+        try (var store = new SqliteRoundStore(fresh, "test", "test")) {
             store.commit(new SnapshotWrite(round, -1, 0, RoundSnapshotCodec.encode(created), UUID.randomUUID(), "ROUND_CREATED"));
             assertEquals(CommitResult.APPLIED, store.commitAdmin(write, audit));
         }
         SqliteRoundStore.resetLive(fresh);
-        try (var store = new SqliteRoundStore(fresh, "test")) {
+        try (var store = new SqliteRoundStore(fresh, "test", "test")) {
             assertEquals(CommitResult.DUPLICATE, store.commitAdmin(write, audit));
             assertEquals(List.of(audit), store.audits(round, 10, 0));
             assertEquals(1, store.nextRoundSequence(), "Nothing settled and no season started");
@@ -277,7 +356,7 @@ class RecordsMigrationTest {
         assertEquals(10, userVersion(db), "Probing never migrates");
 
         Path current = fresh();
-        try (var store = new SqliteRoundStore(current, "test")) {
+        try (var store = new SqliteRoundStore(current, "test", "test")) {
             store.commit(new SnapshotWrite(round(1), -1, 0, TestPayloads.snapshot(round(1), 0, 10), UUID.randomUUID(), "ROUND_CREATED"));
         }
         var opens = SqliteRoundStore.probe(current);
@@ -301,7 +380,7 @@ class RecordsMigrationTest {
         var reset = SqliteRoundStore.probe(otherLive);
         assertEquals(new StoreProbe(StoreProbe.Records.CURRENT, SqliteRoundStore.RECORDS_VERSION, false), reset);
         assertTrue(reset.needsLiveReset()); assertFalse(reset.opens());
-        var refused = assertThrows(IncompatibleLiveDataException.class, () -> new SqliteRoundStore(otherLive, "test"));
+        var refused = assertThrows(IncompatibleLiveDataException.class, () -> new SqliteRoundStore(otherLive, "test", "test"));
         assertEquals(2, refused.storedVersion()); assertEquals(SqliteRoundStore.LIVE_VERSION, refused.supportedVersion());
         assertThrows(IncompatibleLiveDataException.class, () -> SqliteRoundStore.inspectLatest(otherLive));
         SqliteRoundStore.resetLive(otherLive);
@@ -336,13 +415,13 @@ class RecordsMigrationTest {
 
     private Path fresh() throws Exception {
         Path fresh = directory.toRealPath().resolve("fresh-" + UUID.randomUUID() + ".sqlite");
-        new SqliteRoundStore(fresh, "test").close();
+        new SqliteRoundStore(fresh, "test", "test").close();
         return fresh;
     }
 
     private Path copy(Path source, String name) throws Exception {
         Path target = directory.toRealPath().resolve(name);
-        try (var store = new SqliteRoundStore(source, "test")) { store.exportCheckpoint(target); }
+        try (var store = new SqliteRoundStore(source, "test", "test")) { store.exportCheckpoint(target); }
         return target;
     }
 

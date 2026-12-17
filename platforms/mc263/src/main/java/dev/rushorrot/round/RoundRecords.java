@@ -196,19 +196,25 @@ public final class RoundRecords {
                 dev.rushorrot.core.record.SeasonEdition::season, edition -> edition)));
     }
     /**
-     * Claims the notice that the latest season opened for {@code player} ({@link dev.rushorrot.core.record.SeasonNotice}):
-     * the season's edition when it is due and this call recorded that the player has been told; empty when it is not
-     * due or was already told. Marked before it is told, so a player is never told twice; a lost write only means they
-     * are told on a later join. Not durable evidence: a failure never stops the session.
+     * The edition of the latest season when its opening notice is due to {@code player}
+     * ({@link dev.rushorrot.core.record.SeasonNotice}) and they have not been told yet; empty otherwise. Only reads: the
+     * caller tells the player, then {@link #markSeasonNoticeSeen}.
      */
-    public CompletableFuture<Optional<dev.rushorrot.core.record.SeasonEdition>> claimSeasonNotice(UUID player) {
+    public CompletableFuture<Optional<dev.rushorrot.core.record.SeasonEdition>> seasonNoticeDue(UUID player) {
         Objects.requireNonNull(player);
         return query(store -> {
             var latest = store.currentSeason();
             var edition = dev.rushorrot.core.record.SeasonNotice.due(latest, store.seasonEditions());
-            if (edition.isEmpty() || store.noticeSeen(latest.number(), player)) return Optional.empty();
-            return store.markNoticeSeen(latest.number(), player) ? edition : Optional.empty();
+            return edition.isEmpty() || store.noticeSeen(latest.number(), player) ? Optional.empty() : edition;
         });
+    }
+    /**
+     * Records that {@code player} has been told season {@code season} opened; false when that was already recorded. Not
+     * durable evidence: a failure never stops the session, and only means the player may be told again on a later join.
+     */
+    public CompletableFuture<Boolean> markSeasonNoticeSeen(int season, UUID player) {
+        Objects.requireNonNull(player);
+        return query(store -> store.markNoticeSeen(season, player));
     }
     /** On the IO thread: the number of the season {@code playing} belongs to. */
     private static int seasonInPlay(SqliteRoundStore store, long playing) throws java.sql.SQLException {

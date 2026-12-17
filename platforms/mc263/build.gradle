@@ -472,6 +472,8 @@ tasks.withType(JavaCompile).configureEach {
 // top, and its GitHub heading anchor. The runtime reads only this resource (dev.rushorrot.RulesVersion), never the sheet.
 def rulesSheet = rootProject.file('docs/规则公示/规则与数值说明.md')
 def generateRulesVersion = tasks.register('generateRulesVersion') {
+    // A build never ships default rules that changed under the same rules version (core's checkRulesFingerprint).
+    dependsOn ':core:checkRulesFingerprint'
     def output = layout.buildDirectory.dir('generated/rules-version')
     inputs.file rulesSheet
     outputs.dir output

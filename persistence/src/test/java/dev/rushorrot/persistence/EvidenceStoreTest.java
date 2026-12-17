@@ -18,7 +18,7 @@ final class EvidenceStoreTest {
         Path database = root.toRealPath().resolve("evidence.sqlite");
         UUID round = UUID.randomUUID(), event = UUID.randomUUID();
         var write = new EvidenceWrite(round, event, "COMBAT", TestPayloads.combat(round, event, 1));
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertThrows(java.sql.SQLException.class, () -> store.recordEvidence(write));
             store.commit(initial(round));
             assertEquals(CommitResult.APPLIED, store.recordEvidence(write));
@@ -31,7 +31,7 @@ final class EvidenceStoreTest {
             assertThrows(EventCollisionException.class, () -> store.commit(
                     new SnapshotWrite(round, 0, 1, TestPayloads.snapshot(round, 1, 2), event, "CHECKPOINT")));
         }
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             assertArrayEquals(write.payload(), store.evidence(round, "COMBAT", 1).getFirst().payload());
             assertEquals(CommitResult.DUPLICATE, store.recordEvidence(write));
         }
@@ -40,7 +40,7 @@ final class EvidenceStoreTest {
     @Test void corruptedEvidenceStopsQueryInsteadOfReturningGuessedAttribution() throws Exception {
         Path database = root.toRealPath().resolve("corrupt.sqlite");
         UUID round = UUID.randomUUID(), event = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(initial(round));
             store.recordEvidence(new EvidenceWrite(round, event, "COMBAT", TestPayloads.combat(round, event, 1)));
             try (var connection = DriverManager.getConnection("jdbc:sqlite:" + database); var sql = connection.createStatement()) {
@@ -53,7 +53,7 @@ final class EvidenceStoreTest {
     @Test void undecodableCombatEvidenceIsRefusedBeforeAnyRowIsWritten() throws Exception {
         Path database = root.toRealPath().resolve("refused.sqlite");
         UUID round = UUID.randomUUID(), event = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(initial(round));
             var before = TableCounts.of(database);
             for (byte[] payload : new byte[][] {"not combat".getBytes(StandardCharsets.UTF_8),
@@ -73,7 +73,7 @@ final class EvidenceStoreTest {
     @Test void combatEvidenceOfAnotherRoundIsRefusedBeforeAnyRowIsWritten() throws Exception {
         Path database = root.toRealPath().resolve("other-round.sqlite");
         UUID labelled = UUID.randomUUID(), content = UUID.randomUUID(), event = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(initial(labelled)); store.commit(initial(content));
             var before = TableCounts.of(database);
             var refused = assertThrows(IllegalArgumentException.class, () -> store.recordEvidence(
@@ -86,7 +86,7 @@ final class EvidenceStoreTest {
     @Test void combatEvidenceOfAnotherEventIsRefusedBeforeAnyRowIsWritten() throws Exception {
         Path database = root.toRealPath().resolve("other-event.sqlite");
         UUID round = UUID.randomUUID(), labelled = UUID.randomUUID(), content = UUID.randomUUID();
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(initial(round));
             var before = TableCounts.of(database);
             var refused = assertThrows(IllegalArgumentException.class, () -> store.recordEvidence(
@@ -103,7 +103,7 @@ final class EvidenceStoreTest {
         Path database = root.toRealPath().resolve("opaque.sqlite");
         UUID round = UUID.randomUUID();
         byte[] opaque = "not combat".getBytes(StandardCharsets.UTF_8);
-        try (var store = new SqliteRoundStore(database, "test")) {
+        try (var store = new SqliteRoundStore(database, "test", "test")) {
             store.commit(initial(round));
             assertEquals(CommitResult.APPLIED, store.recordEvidence(new EvidenceWrite(round, UUID.randomUUID(), "NOTE", opaque)));
             assertArrayEquals(opaque, store.evidence(round, "NOTE", 10).getFirst().payload());

@@ -30,7 +30,7 @@ class HonoursStoreTest {
 
     @BeforeEach void database() throws Exception { db = directory.toRealPath().resolve("honours.sqlite"); }
 
-    private SqliteRoundStore open() throws Exception { return new SqliteRoundStore(db, VERSION); }
+    private SqliteRoundStore open() throws Exception { return new SqliteRoundStore(db, VERSION, "test"); }
 
     @Test void oneBoardKeepsEachPlayersFastestClearAcrossRulesWithMillisecondRanks() throws Exception {
         try (var store = open()) {

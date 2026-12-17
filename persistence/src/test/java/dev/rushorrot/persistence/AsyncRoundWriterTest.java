@@ -29,7 +29,7 @@ class AsyncRoundWriterTest {
     @Test
     void completionRetainsRoundEventAndVersionTagsAndReadsUseTheSameQueue() throws Exception {
         UUID event = UUID.randomUUID();
-        try (var writer = new AsyncRoundWriter(new SqliteRoundStore(database, "test"))) {
+        try (var writer = new AsyncRoundWriter(new SqliteRoundStore(database, "test", "test"))) {
             var completed = writer.submitTagged(new SnapshotWrite(round, -1, 0, payload(0, 10), event, "CREATE"))
                     .toCompletableFuture().get(5, TimeUnit.SECONDS);
             assertEquals(round, completed.roundId());
@@ -45,7 +45,7 @@ class AsyncRoundWriterTest {
     @Test
     void failedWriteCompletesExceptionallyWithoutPoisoningTheQueueOrPublishingData() throws Exception {
         UUID event = UUID.randomUUID();
-        try (var writer = new AsyncRoundWriter(new SqliteRoundStore(database, "test"))) {
+        try (var writer = new AsyncRoundWriter(new SqliteRoundStore(database, "test", "test"))) {
             var original = new SnapshotWrite(round, -1, 0, payload(0, 10), event, "CREATE");
             writer.submit(original).toCompletableFuture().get(5, TimeUnit.SECONDS);
             var bad = new SnapshotWrite(round, 0, 1, payload(1, 11), event, "CREATE");
@@ -58,7 +58,7 @@ class AsyncRoundWriterTest {
 
     @Test
     void closeDrainsEveryAcceptedWriteThenClosesStoreAndRejectsNewSubmissions() throws Exception {
-        var store = new SqliteRoundStore(database, "test");
+        var store = new SqliteRoundStore(database, "test", "test");
         var writer = new AsyncRoundWriter(store);
         var writes = new ArrayList<CompletableFuture<CommitResult>>();
         for (int version = 0; version < 40; version++) writes.add(writer.submit(write(version - 1, 100 + version)).toCompletableFuture());
@@ -68,7 +68,7 @@ class AsyncRoundWriterTest {
         var failure = assertThrows(CompletionException.class, () -> writer.submit(write(39, 200)).toCompletableFuture().join());
         assertInstanceOf(RejectedExecutionException.class, failure.getCause());
         writer.close();
-        try (var reopened = new SqliteRoundStore(database, "test")) {
+        try (var reopened = new SqliteRoundStore(database, "test", "test")) {
             assertEquals(39, reopened.load(round).orElseThrow().version());
             assertArrayEquals(payload(39, 139), reopened.load(round).orElseThrow().payload());
         }
@@ -78,7 +78,7 @@ class AsyncRoundWriterTest {
     void boundedQueueRejectsExcessWorkAndNeverRunsDatabaseIoOnSubmittingThread() throws Exception {
         var workerEntered = new CountDownLatch(1);
         var releaseWorker = new CountDownLatch(1);
-        try (var store = new SqliteRoundStore(database, 2_000, "test");
+        try (var store = new SqliteRoundStore(database, 2_000, "test", "test");
              var writer = new AsyncRoundWriter(store, 1);
              var lock = DriverManager.getConnection("jdbc:sqlite:" + database);
              var sql = lock.createStatement()) {
@@ -111,7 +111,7 @@ class AsyncRoundWriterTest {
 
     @Test
     void closePreservesOwnerInterruptAndStillDrainsAcceptedWork() throws Exception {
-        var writer = new AsyncRoundWriter(new SqliteRoundStore(database, "test"));
+        var writer = new AsyncRoundWriter(new SqliteRoundStore(database, "test", "test"));
         var write = writer.submit(write(-1, 10));
         Thread.currentThread().interrupt();
         try {
@@ -123,7 +123,7 @@ class AsyncRoundWriterTest {
 
     @Test
     void asyncNativeWriteFailurePropagatesAndAllowsExplicitRetry() throws Exception {
-        try (var writer = new AsyncRoundWriter(new SqliteRoundStore(database, 30, "test"));
+        try (var writer = new AsyncRoundWriter(new SqliteRoundStore(database, 30, "test", "test"));
              var lock = DriverManager.getConnection("jdbc:sqlite:" + database);
              var sql = lock.createStatement()) {
             writer.submit(write(-1, 10)).toCompletableFuture().get(5, TimeUnit.SECONDS);

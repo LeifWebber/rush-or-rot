@@ -47,6 +47,12 @@ public final class RulesVersion {
     /** {@code version}'s section of the sheet: where a season that recorded that rules version links to. */
     public static URI url(String version) { return URI.create(SHEET_URL + "#" + encode(anchor(version))); }
 
+    /**
+     * What a link to {@code version}'s section shows on mouse-over: the sheet spelled out, for players whose client ignores
+     * web links, and which version's section it opens.
+     */
+    public static String linkHover(String version) { return "在浏览器打开：" + SHEET_TEXT + "（" + version + " 版）"; }
+
     /** Loaded on first use, so the sheet's address never depends on the generated resource. */
     private static final class Generated {
         static final Properties PROPERTIES = load();

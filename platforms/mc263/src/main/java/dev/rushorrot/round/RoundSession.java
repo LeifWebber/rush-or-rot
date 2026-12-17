@@ -198,7 +198,19 @@ public final class RoundSession implements AutoCloseable {
             BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
             Supplier<Difficulty> serverDifficulty, String modVersion, String rulesVersion) {
         this(database, clock, callbacks, diagnostics, restoredFullCheckpoint, startupRecoveryMessage, serverDifficulty,
-                modVersion, rulesVersion, RulesConfig.defaults());
+                modVersion, rulesVersion, "");
+    }
+
+    /**
+     * {@code startupBlock}, when not empty, says in plain words why this start must not open the competition (the start-up
+     * triage of the competition data failed): the session never opens the database and fails at once with it as its
+     * {@link #failureSummary}, so the camp stays open and the panel says the competition could not be opened.
+     */
+    public RoundSession(Path database, MonotonicClock clock, Executor callbacks,
+            BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
+            Supplier<Difficulty> serverDifficulty, String modVersion, String rulesVersion, String startupBlock) {
+        this(database, clock, callbacks, diagnostics, restoredFullCheckpoint, startupRecoveryMessage, serverDifficulty,
+                modVersion, rulesVersion, RulesConfig.defaults(), startupBlock);
     }
 
     /**
@@ -209,7 +221,16 @@ public final class RoundSession implements AutoCloseable {
     RoundSession(Path database, MonotonicClock clock, Executor callbacks,
             BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
             Supplier<Difficulty> serverDifficulty, String modVersion, String rulesVersion, RulesConfig baseRules) {
+        this(database, clock, callbacks, diagnostics, restoredFullCheckpoint, startupRecoveryMessage, serverDifficulty,
+                modVersion, rulesVersion, baseRules, "");
+    }
+
+    private RoundSession(Path database, MonotonicClock clock, Executor callbacks,
+            BiConsumer<String, Throwable> diagnostics, boolean restoredFullCheckpoint, String startupRecoveryMessage,
+            Supplier<Difficulty> serverDifficulty, String modVersion, String rulesVersion, RulesConfig baseRules,
+            String startupBlock) {
         Objects.requireNonNull(database);
+        Objects.requireNonNull(startupBlock);
         this.baseRules = Objects.requireNonNull(baseRules);
         this.modVersion = Objects.requireNonNull(modVersion);
         this.rulesVersion = Objects.requireNonNull(rulesVersion);
@@ -253,12 +274,19 @@ public final class RoundSession implements AutoCloseable {
             thread.setDaemon(true);
             return thread;
         });
-        this.opening = supplyIo(() -> open(database));
+        this.opening = startupBlock.isEmpty() ? supplyIo(() -> open(database))
+                : CompletableFuture.failedFuture(new StartupBlockedException(startupBlock));
         opening.whenComplete((loaded, error) -> callbacks.execute(() -> {
             if (stopping || state != State.OPENING) return;
-            if (error != null) fail("轮次数据库打开失败", error);
+            if (error instanceof StartupBlockedException) fail("这次开服没有打开比赛数据库", error);
+            else if (error != null) fail("轮次数据库打开失败", error);
             else install(loaded);
         }));
+    }
+
+    /** This start must not open the competition; the message is already in plain words for the panel. */
+    private static final class StartupBlockedException extends IllegalStateException {
+        StartupBlockedException(String summary) { super(summary); }
     }
 
     private static RulesConfig withDifficulty(RulesConfig rules, Difficulty difficulty) {
@@ -266,7 +294,7 @@ public final class RoundSession implements AutoCloseable {
     }
 
     private Loaded open(Path database) throws Exception {
-        store = new SqliteRoundStore(database, modVersion);
+        store = new SqliteRoundStore(database, modVersion, rulesVersion);
         // A season without an edition (a fresh database's first, or one from before editions) runs on this build's rules:
         // only a later build with other rules opens a new season (CompetitionDataTriage).
         store.recordEdition(modVersion, rulesVersion);
@@ -648,7 +676,7 @@ public final class RoundSession implements AutoCloseable {
                 throw new java.io.IOException("原数据库缺失或不是普通文件，拒绝重新建库");
             }
             if (store != null) { store.close(); store = null; }
-            store = new SqliteRoundStore(database, modVersion);
+            store = new SqliteRoundStore(database, modVersion, rulesVersion);
             store.checkIntegrity();
             var data = store.latest().orElseThrow(() -> new IllegalStateException("原数据库没有轮次快照"));
             var durable = RoundSnapshotCodec.decode(data.payload(), baseRules);
@@ -1854,8 +1882,14 @@ public final class RoundSession implements AutoCloseable {
         if (failureBoundary == null) failureBoundary = clock.nanoTime();
         Throwable cause = error;
         while (cause instanceof CompletionException && cause.getCause() != null) cause = cause.getCause();
-        problem = prefix + "：" + (cause == null ? "未知错误" : cause.getMessage()) + "。" + StorageFailure.advice(error);
-        failureSummary = StorageFailure.plain(error);
+        if (cause instanceof StartupBlockedException blocked) {
+            // Its cause and what to do about it are in the log line the start-up triage wrote.
+            problem = prefix + "：" + blocked.getMessage() + "处理好后重启服务器即可。";
+            failureSummary = blocked.getMessage();
+        } else {
+            problem = prefix + "：" + (cause == null ? "未知错误" : cause.getMessage()) + "。" + StorageFailure.advice(error);
+            failureSummary = StorageFailure.plain(error);
+        }
         state = State.FAILED;
         diagnostics.accept(problem, cause);
         // Critical events stay queued as they were; a player's request will not be proposed in this session.
