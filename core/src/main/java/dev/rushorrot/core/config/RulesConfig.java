@@ -215,6 +215,7 @@ public record RulesConfig(
             Map.entry("coin.price.commonPotionBox", 6.0), Map.entry("coin.limit.commonPotionBox", 3.0),
             Map.entry("coin.price.rarePotionBox", 12.0), Map.entry("coin.limit.rarePotionBox", 2.0),
             Map.entry("coin.price.epicPotionBox", 26.0), Map.entry("coin.limit.epicPotionBox", 1.0),
+            // Every bundle of tipped arrows at the base price too (ShopOffer.flatPrice).
             Map.entry("coin.price.slownessArrows", 8.0), Map.entry("coin.limit.slownessArrows", 2.0),
             Map.entry("coin.price.poisonArrows", 10.0), Map.entry("coin.limit.poisonArrows", 2.0),
             // Keys keep one price and may be bought up to MAX_KEY_LIMIT, a stack in the backpack, so coins bound them.
