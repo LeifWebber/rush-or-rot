@@ -168,9 +168,10 @@ public final class FortressSpawners {
     public static FortressSearch search(ServerPlayer player) { return search(player.level(), player.position()); }
 
     /**
-     * 命运图腾's search from {@code at} in {@code level}: the nearest fortress of the 7 × 7 candidate regions around
-     * {@code at} that still has a blaze spawner, by the distance from {@code at} to its anchor, {@link FortressSearch#SEARCHING}
-     * while a candidate that could be nearer is still being read, and {@link FortressSearch#NONE} once all are read and
+     * 命运图腾's search from {@code at} in {@code level}: the nearest fortress that still has a blaze spawner, by the
+     * distance from {@code at} to its anchor, looked for ring of candidate regions by ring around {@code at} as far as it
+     * takes ({@link FortressIndex}); {@link FortressSearch#SEARCHING} while a candidate that could be nearer is still
+     * being read, and {@link FortressSearch#NONE} once every candidate out to {@link FortressIndex#MAX_RINGS} is read and
      * none has one, or when {@code level} is not a round's nether. Light enough for every holder every tick: the heavy
      * part is redone only as reads land, removals change, or once a second. Asks for the unread candidates around
      * {@code at}, read over the following ticks. Server thread.

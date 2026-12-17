@@ -89,15 +89,83 @@ class FortressIndexTest {
         return search;
     }
 
-    @Test void theRangeIsTheSevenBySevenCandidatesAroundTheSearchersRegion() {
+    /** Long enough for an empty nether to be read out to {@link FortressIndex#MAX_RINGS}. */
+    private static final int ALL_THE_WAY = 2000;
+
+    /** Which ring around region ({@code rx}, {@code rz}) the candidate {@code start} is of. */
+    private static int ring(NetherFortresses.Start start, int rx, int rz) {
+        return Math.max(Math.abs(Math.floorDiv(start.chunkX(), SPACING) - rx), Math.abs(Math.floorDiv(start.chunkZ(), SPACING) - rz));
+    }
+
+    @Test void anEmptyNetherIsReadRingByRingOutToTheBoundThenNone() {
         // Block -1 lies in chunk -1, region -1: floor division, not truncation.
-        assertEquals(FortressSearch.NONE, settle(-1, -1, 100));
+        assertEquals(FortressSearch.SEARCHING, settle(-1, -1, 20), "Not none while the near rings are read");
+        assertEquals(FortressSearch.NONE, settle(-1, -1, ALL_THE_WAY));
+        int rings = FortressIndex.MAX_RINGS, side = 2 * rings + 1;
         var expected = new HashSet<NetherFortresses.Start>();
-        for (int rx = -4; rx <= 2; rx++) for (int rz = -4; rz <= 2; rz++) expected.add(start(rx, rz));
-        assertEquals(49, expected.size());
-        assertEquals(expected, new HashSet<>(nether.reads));
-        assertEquals(49, nether.reads.size(), "Each candidate is read once");
+        for (int rx = -1 - rings; rx <= -1 + rings; rx++) for (int rz = -1 - rings; rz <= -1 + rings; rz++) expected.add(start(rx, rz));
+        assertEquals(side * side, expected.size());
+        assertEquals(expected, new HashSet<>(nether.reads), "Every candidate out to the bound, none past it");
+        assertEquals(side * side, nether.reads.size(), "Each candidate is read once");
         assertTrue(nether.mostInFlight <= FortressIndex.MAX_IN_FLIGHT, "At most four reads at once: " + nether.mostInFlight);
+        // The near rings at once, then one ring after another: no read of a farther ring before a nearer one's.
+        int reached = FortressIndex.NEAR_RINGS;
+        for (var read : nether.reads) {
+            int ring = Math.max(ring(read, -1, -1), FortressIndex.NEAR_RINGS);
+            assertTrue(ring >= reached, "Ring " + ring + " read after ring " + reached);
+            reached = ring;
+        }
+    }
+
+    @Test void aFortressPastTheNearRingsIsFoundAndNoFartherRingIsRead() {
+        double x = centre(0, 3), z = centre(0, 5);
+        var far = nether.fortress(6, 0, new StructurePlace((int) centre(6, 3), 60, (int) z), new StructurePlace(0, 0, 0));
+        assertEquals(new FortressSearch.Found(far), settle(x, z, ALL_THE_WAY));
+        assertEquals(6, nether.reads.stream().mapToInt(read -> ring(read, 0, 0)).max().orElseThrow(),
+                "Nothing past its ring could be nearer");
+    }
+
+    @Test void aNearerFortressOfAFartherRingWins() {
+        // At region 0's east edge: region -4's fortress (ring 4) is 2102 blocks west, region 5's (ring 5) 1786 east.
+        double x = 430, z = centre(0, 5);
+        nether.fortress(-4, 0, new StructurePlace((int) centre(-4, 3), 60, (int) z), new StructurePlace(0, 0, 0));
+        var east = nether.fortress(5, 0, new StructurePlace((int) centre(5, 3), 60, (int) z), new StructurePlace(1, 0, 0));
+        assertEquals(new FortressSearch.Found(east), settle(x, z, ALL_THE_WAY));
+    }
+
+    @Test void aFartherRingWaitsForEveryNearerCandidate() {
+        double x = centre(0, 3), z = centre(0, 5);
+        var far = nether.fortress(5, 0, new StructurePlace((int) centre(5, 3), 60, (int) z), new StructurePlace(0, 0, 0));
+        nether.held.add(start(-1, 1));
+        assertEquals(FortressSearch.SEARCHING, settle(x, z, 200), "One near candidate is still being read");
+        assertTrue(nether.reads.stream().allMatch(read -> ring(read, 0, 0) <= FortressIndex.NEAR_RINGS),
+                "Nothing past the near rings is asked for meanwhile");
+        nether.held.clear();
+        assertEquals(new FortressSearch.Found(far), settle(x, z, ALL_THE_WAY));
+    }
+
+    @Test void aFortressPastTheBoundIsNotLookedFor() {
+        var beyond = nether.fortress(FortressIndex.MAX_RINGS + 1, 0, new StructurePlace((int) centre(FortressIndex.MAX_RINGS + 1, 3), 60, 88),
+                new StructurePlace(0, 0, 0));
+        assertEquals(FortressSearch.NONE, settle(centre(0, 3), centre(0, 5), ALL_THE_WAY));
+        assertFalse(nether.reads.contains(beyond.start()));
+    }
+
+    @Test void brokenSpawnersSendTheSearchOutward() {
+        // A caged fortress in each of the near rings, then one in ring 5; breaking the nearest each time moves outward.
+        double x = centre(0, 3), z = centre(0, 5);
+        var spawners = new ArrayList<StructurePlace>();
+        var sites = new ArrayList<FortressSite>();
+        for (int rx : new int[]{0, 1, 2, 3, 5}) {
+            var spawner = new StructurePlace(rx, 0, 0);
+            spawners.add(spawner);
+            sites.add(nether.fortress(rx, 0, new StructurePlace((int) centre(rx, 3), 60, (int) z), spawner));
+        }
+        for (int i = 0; i < sites.size(); i++) {
+            assertEquals(new FortressSearch.Found(sites.get(i)), settle(x, z, ALL_THE_WAY), "The nearest left, " + i);
+            ledger.breaks(spawners.get(i));
+        }
+        assertEquals(FortressSearch.NONE, settle(x, z, ALL_THE_WAY), "Every one broken, out to the bound");
     }
 
     @Test void theNearestCandidatesAreReadFirst() {
@@ -112,7 +180,7 @@ class FortressIndexTest {
         nether.held.add(start(3, 3));
         assertEquals(FortressSearch.SEARCHING, settle(0, 64, 100), "One candidate is still being read");
         nether.held.clear();
-        assertEquals(FortressSearch.NONE, settle(0, 64, 3));
+        assertEquals(FortressSearch.NONE, settle(0, 64, ALL_THE_WAY));
         nether.reads.clear();
         assertEquals(FortressSearch.NONE, settle(0, 64, 3));
         assertTrue(nether.reads.isEmpty(), "Read once, never again");
@@ -126,7 +194,7 @@ class FortressIndexTest {
         assertEquals(new FortressSearch.Found(near), settle(10, 0, 100));
         assertEquals(java.util.Optional.of(false), index.caged(bare.start()), "A fortress built without a spawner has none");
         assertEquals(java.util.Optional.of(List.of()), index.spawners(bare.start()));
-        assertEquals(java.util.Optional.empty(), index.caged(start(5, 5)), "Out of range: not read");
+        assertEquals(java.util.Optional.empty(), index.caged(start(5, 5)), "Farther than needed: not read");
     }
 
     @Test void aFortressIsFoundBeforeTheFarCandidatesAreRead() {
@@ -209,7 +277,7 @@ class FortressIndexTest {
         assertEquals(1, nether.reads.stream().filter(first::equals).count());
         for (int i = 0; i < FortressIndex.RETRY_TICKS + FortressIndex.RECHECK_TICKS + 2; i++) { index.search(centre(0, 3), 64, centre(0, 5)); index.tick(); }
         assertEquals(2, nether.reads.stream().filter(first::equals).count(), "Read again after the pause");
-        assertEquals(FortressSearch.NONE, settle(centre(0, 3), centre(0, 5), 100));
+        assertEquals(FortressSearch.NONE, settle(centre(0, 3), centre(0, 5), ALL_THE_WAY));
     }
 
     @Test void aReadPendingTooLongIsCancelledCountedAsFailedAndAskedAgainAfterThePause() {
@@ -232,7 +300,7 @@ class FortressIndexTest {
         assertEquals(1, nether.cancelled.size());
         for (int i = 0; i < FortressIndex.RECHECK_TICKS + 2; i++) { index.search(x, 64, z); index.tick(); }
         assertEquals(2, nether.reads.stream().filter(own::equals).count(), "Read again once the pause is over");
-        assertEquals(FortressSearch.NONE, settle(x, z, 100));
+        assertEquals(FortressSearch.NONE, settle(x, z, ALL_THE_WAY));
         assertEquals(java.util.Optional.of(FortressIndex.NOT_FORTRESS), index.outcome(own));
     }
 

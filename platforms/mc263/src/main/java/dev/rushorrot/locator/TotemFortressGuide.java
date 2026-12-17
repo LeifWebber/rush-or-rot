@@ -25,7 +25,7 @@ import net.minecraft.world.phys.Vec3;
 /**
  * 命运图腾's fortress guide (docs/plan/命运图腾与下界要塞.md 3 定位栏与动作栏, 4 物品说明和个人提示): while a human of the
  * round's nether holds a totem in either hand, the deep red bowtie of {@link FortressWaypoints} points at the nearest
- * fortress in range that still has a blaze spawner, and the action bar keeps that fortress's coordinates, distance and
+ * fortress that still has a blaze spawner, and the action bar keeps that fortress's coordinates, distance and
  * height gap; otherwise the bowtie is the public one ({@link FortressWaypoints#REVEALED}). The decisions are
  * {@link TotemFortressCourse}'s; this class feeds it and speaks.
  *

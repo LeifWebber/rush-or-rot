@@ -28,6 +28,6 @@ class TotemFortressTextTest {
         }
         assertEquals("图腾之力已消散，定位栏改指已公布的下界要塞", TotemFortressText.SPENT);
         assertEquals("拿起命运图腾，将引导你找到要塞", TotemFortressText.TAKE_UP);
-        assertEquals("附近没有带烈焰人刷怪笼的要塞 · 收起图腾查看已公布的要塞", TotemFortressText.NONE);
+        assertEquals("下界找不到带烈焰人刷怪笼的要塞 · 收起图腾查看已公布的要塞", TotemFortressText.NONE);
     }
 }

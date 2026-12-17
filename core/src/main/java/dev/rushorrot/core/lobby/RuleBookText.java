@@ -91,7 +91,7 @@ public final class RuleBookText {
                 + TotemTrade.spendThreshold(rules) + " 怪物币的怪物可找女巫换。");
         pages.add("下界要塞\n\n有人类走进一座下界要塞后，它会在 " + minutesOrSeconds(dev.rushorrot.core.round.FortressReveal.revealNanos(rules))
                 + "后公布，下界的人类都能在定位栏上看到深红色蝴蝶结。\n\n"
-                + "手持命运图腾时，下界的定位栏改指附近最近、仍有烈焰人刷怪笼的要塞，动作栏显示它的坐标。怪物玩家毁不掉要塞的刷怪笼。");
+                + "手持命运图腾时，下界的定位栏改指离你最近、仍有烈焰人刷怪笼的要塞，动作栏显示它的坐标。怪物玩家毁不掉要塞的刷怪笼。");
         pages.add("受害者头颅\n\n怪物猎杀人类会得到他的头颅，刻着他的死因，复生时自动带走。在营地丢出，可以送给其他怪物。\n\n"
                 + "人类戴上玩家头颅，别人的定位栏上就看不到他。");
         pages.add("救场\n\n所有人类阵亡后进入 " + seconds(RoundEngine.rescueMillis(rules))

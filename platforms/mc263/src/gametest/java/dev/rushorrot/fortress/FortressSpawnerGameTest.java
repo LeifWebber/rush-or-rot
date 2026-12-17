@@ -42,8 +42,9 @@ import net.minecraft.world.phys.Vec3;
  * blast are recorded once, a removal waits while the round takes no event, a fortress keeps its spawner until its last
  * goes, a loaded spawner of another mob is corrected to broken, a monster's creeper blast and a companion's blast leave
  * the fortress's spawner while the ground beside it goes, a monster cannot dig it, and spawners elsewhere are not the
- * nether's. The round is scripted through {@link FortressSpawners.Access}; one sequence, because the spawners are
- * configured once per server.
+ * nether's. With the near fixtures emptied, the search goes on out to a fourth fixture past the near rings; with that one
+ * dug too, it says none only once it has read out to its bound. The round is scripted through
+ * {@link FortressSpawners.Access}; one sequence, because the spawners are configured once per server.
  */
 public final class FortressSpawnerGameTest {
     /** Holds the fixture chunks fully loaded, without blocking the server thread while they generate. */
@@ -58,9 +59,9 @@ public final class FortressSpawnerGameTest {
         var f = new Object() {
             ServerLevel nether; Structure structure; final List<ChunkPos> held = new ArrayList<>();
             CompletableFuture<?> loads, closed;
-            StructureStart two, zombie, bare;
-            FortressSite twoSite, zombieSite, bareSite;
-            BlockPos a, b, z, beside, ground;
+            StructureStart two, zombie, bare, far;
+            FortressSite twoSite, zombieSite, bareSite, farSite;
+            BlockPos a, b, z, c, beside, ground;
         };
         TestTeardown.atEnd(test, () -> {
             FortressSpawners.unconfigure(server);
@@ -77,9 +78,10 @@ public final class FortressSpawnerGameTest {
             f.nether.getGameRules().set(GameRules.MOB_GRIEFING, true, server);
             FortressSpawners.configure(server, script);
             f.structure = f.nether.registryAccess().lookupOrThrow(Registries.STRUCTURE).getOrThrow(BuiltinStructures.FORTRESS).value();
-            // Three candidates of the origin's range, loaded fully before anything reads them.
+            // Three candidates of the origin's near rings and one of its fifth ring, loaded fully before anything reads
+            // them. A GameTest server generates no structures: these are the nether's only fortresses.
             var loads = new ArrayList<CompletableFuture<?>>();
-            for (var region : List.of(new int[]{1, 1}, new int[]{1, 2}, new int[]{2, 1})) {
+            for (var region : List.of(new int[]{1, 1}, new int[]{1, 2}, new int[]{2, 1}, new int[]{5, 0})) {
                 var chunk = candidate(f.nether, region[0], region[1]);
                 f.held.add(chunk);
                 loads.add(f.nether.getChunkSource().addTicketAndLoadWithRadius(FIXTURE, chunk, 0));
@@ -115,10 +117,19 @@ public final class FortressSpawnerGameTest {
             spawner(level, f.z, EntityTypes.ZOMBIE);
             // No throne at all, in the third.
             f.bare = install(level, f.structure, f.held.get(2));
+            // One blaze spawner, past the near rings.
+            var far = f.held.get(3);
+            int farWest = far.getMinBlockX(), farNorth = far.getMinBlockZ();
+            fill(level, new BlockPos(farWest, 64, farNorth), new BlockPos(farWest + 8, 75, farNorth + 11), Blocks.NETHER_BRICKS.defaultBlockState());
+            f.far = install(level, f.structure, far, new BoundingBox(farWest + 1, 64, farNorth + 1, farWest + 7, 71, farNorth + 9));
+            f.c = new BlockPos(farWest + 4, 69, farNorth + 4);
+            spawner(level, f.c, EntityTypes.BLAZE);
             f.twoSite = FortressSite.of(f.two);
             f.zombieSite = FortressSite.of(f.zombie);
             f.bareSite = FortressSite.of(f.bare);
-            test.assertTrue(script.reports.stream().noneMatch(Set.of(place(f.a), place(f.b), place(f.z))::contains), "Placing spawners removes none");
+            f.farSite = FortressSite.of(f.far);
+            test.assertTrue(script.reports.stream().noneMatch(Set.of(place(f.a), place(f.b), place(f.z), place(f.c))::contains),
+                    "Placing spawners removes none");
 
             // Not a round's nether: nothing to search. The round's nether: searching at first.
             test.assertValueEqual(FortressSpawners.search(test.getLevel(), Vec3.ZERO), FortressSearch.NONE, "No search outside the round's nether");
@@ -133,11 +144,10 @@ public final class FortressSpawnerGameTest {
         }).thenExecute(() -> {
             var level = f.nether;
             var result = FortressSpawners.search(level, origin());
-            test.assertTrue(result instanceof FortressSearch.Found || result == FortressSearch.NONE, "Found or none: " + result);
-            if (result instanceof FortressSearch.Found found) {
-                test.assertValueEqual(FortressSpawners.caged(level, found.site().start()), Optional.of(true), "What is found still has a spawner");
-                test.assertTrue(FortressSpawners.spawners(level, found.site().start()).isPresent(), "And its planned spawners are known");
-            }
+            test.assertTrue(result instanceof FortressSearch.Found, "Found: " + result);
+            var found = (FortressSearch.Found) result;
+            test.assertValueEqual(FortressSpawners.caged(level, found.site().start()), Optional.of(true), "What is found still has a spawner");
+            test.assertTrue(FortressSpawners.spawners(level, found.site().start()).isPresent(), "And its planned spawners are known");
             // The fixtures, read from their loaded chunks.
             test.assertValueEqual(FortressSpawners.spawners(level, f.twoSite.start()), Optional.of(List.of(place(f.a), place(f.b))), "Two planned");
             test.assertValueEqual(FortressSpawners.caged(level, f.twoSite.start()), Optional.of(true), "Two blaze spawners");
@@ -255,9 +265,24 @@ public final class FortressSpawnerGameTest {
             pace();
             var result = FortressSpawners.search(f.nether, at(f.twoSite));
             test.assertFalse(result instanceof FortressSearch.Searching, "Settled again: " + result);
-            test.assertFalse(result.equals(new FortressSearch.Found(f.twoSite)), "A fortress without spawners is no target");
-            test.assertFalse(result.equals(new FortressSearch.Found(f.bareSite)) || result.equals(new FortressSearch.Found(f.zombieSite)),
-                    "Nor are the others without one");
+            // Neither the emptied fortress nor the others without a spawner: the search goes on out to the far one.
+            test.assertValueEqual(result, new FortressSearch.Found(f.farSite), "The caged fortress past the near rings");
+        }).thenWaitUntil(() -> {
+            FortressSpawners.tick(server);
+            pace();
+            test.assertValueEqual(FortressSpawners.search(f.nether, origin()), new FortressSearch.Found(f.farSite),
+                    "From the origin too, past the near rings");
+        }).thenExecute(() -> {
+            test.assertTrue(ring(f.nether, f.farSite.start()) > FortressIndex.NEAR_RINGS, "The far fixture lies past the near rings");
+            // Its spawner dug: no caged fortress is left anywhere, and the search says so once it has looked out to its bound.
+            f.nether.destroyBlock(f.c, false);
+            FortressSpawners.tick(server);
+            test.assertTrue(script.reports.contains(place(f.c)), "Recorded");
+        }).thenWaitUntil(() -> {
+            FortressSpawners.tick(server);
+            pace();
+            // The index says none only once every candidate out to its bound is read (FortressIndexTest): here, real chunks.
+            test.assertValueEqual(FortressSpawners.search(f.nether, origin()), FortressSearch.NONE, "None, out to the bound");
         }).thenExecute(() -> {
             FortressSpawners.unconfigure(server);
             for (var chunk : f.held) f.nether.getChunkSource().removeTicketWithRadius(FIXTURE, chunk, 0);
@@ -281,11 +306,22 @@ public final class FortressSpawnerGameTest {
 
     /** The chunk region ({@code rx}, {@code rz}) of the level's fortress placement starts its structure in. */
     private static ChunkPos candidate(ServerLevel level, int rx, int rz) {
-        var state = level.getChunkSource().getGeneratorState();
+        var placement = placement(level);
+        return placement.getPotentialStructureChunk(level.getChunkSource().getGeneratorState().getLevelSeed(),
+                rx * placement.spacing(), rz * placement.spacing());
+    }
+
+    /** Which ring of regions around {@link #origin}'s, region (0, 0), the fortress started in {@code start} is of. */
+    private static int ring(ServerLevel level, NetherFortresses.Start start) {
+        int spacing = placement(level).spacing();
+        return Math.max(Math.abs(Math.floorDiv(start.chunkX(), spacing)), Math.abs(Math.floorDiv(start.chunkZ(), spacing)));
+    }
+
+    private static RandomSpreadStructurePlacement placement(ServerLevel level) {
         var fortress = level.registryAccess().lookupOrThrow(Registries.STRUCTURE).getOrThrow(BuiltinStructures.FORTRESS);
-        var placement = state.getPlacementsForStructure(fortress).stream().filter(RandomSpreadStructurePlacement.class::isInstance)
-                .map(RandomSpreadStructurePlacement.class::cast).findFirst().orElseThrow();
-        return placement.getPotentialStructureChunk(state.getLevelSeed(), rx * placement.spacing(), rz * placement.spacing());
+        return level.getChunkSource().getGeneratorState().getPlacementsForStructure(fortress).stream()
+                .filter(RandomSpreadStructurePlacement.class::isInstance).map(RandomSpreadStructurePlacement.class::cast)
+                .findFirst().orElseThrow();
     }
 
     /**
