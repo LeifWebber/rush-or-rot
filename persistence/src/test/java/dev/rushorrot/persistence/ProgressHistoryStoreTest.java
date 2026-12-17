@@ -190,12 +190,17 @@ class ProgressHistoryStoreTest {
         } finally { for (var driver : removed) DriverManager.registerDriver(driver); }
     }
 
-    @Test void unknownWinnerHistoryStillValidatesItsOriginalTerminalCausalEvidence() throws Exception {
+    /** An unknown winner's history keeps its first-dragon evidence in its original, digested, and needs no live table. */
+    @Test void unknownWinnerHistoryKeepsItsFirstDragonEvidenceInItsOriginal() throws Exception {
         Path db=database(); UUID round=UUID.randomUUID();
         try (var store=new SqliteRoundStore(db, "test");var raw=DriverManager.getConnection("jdbc:sqlite:"+db);var sql=raw.createStatement()) {
             create(store,round,1,RulesConfig.defaults(),false);finish(store,round,1_000_000,false);
             assertFalse(store.roundHistory(round).orElseThrow().trustedWinner());
+            try (var rows=sql.executeQuery("SELECT first_dragon_evidence FROM history_originals")) { assertTrue(rows.next()); assertTrue(rows.getBoolean(1)); }
             sql.execute("UPDATE round_terminals SET first_dragon_id='00000000-0000-0000-0000-000000000000'");
+            assertThrows(SQLException.class,()->store.terminal(round));
+            assertFalse(store.roundHistory(round).orElseThrow().trustedWinner(),"The records never read the live terminal");
+            sql.execute("UPDATE history_originals SET first_dragon_evidence=0");
             assertThrows(SQLException.class,()->store.roundHistory(round));
         }
     }

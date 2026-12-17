@@ -54,7 +54,7 @@ public final class UnusableCompetitionData {
 
     /** Why a start could not use the competition data. */
     public enum Cause {
-        /** The database's tables are another build's ({@link SqliteRoundStore#SCHEMA_VERSION}). */
+        /** The database's tables are another build's ({@link SqliteRoundStore#RECORDS_VERSION}). */
         STORE_VERSION("store"),
         /** The database opens, but its snapshots are another build's format ({@code RoundSnapshotCodec.SCHEMA}). */
         SNAPSHOT_VERSION("snapshot"),
@@ -175,7 +175,7 @@ public final class UnusableCompetitionData {
     static Optional<Reason> probe(Path database, java.util.function.Consumer<Exception> unreadable) {
         try {
             var store = SqliteRoundStore.incompatibleSchema(database);
-            if (store.isPresent()) return Optional.of(new Reason(Cause.STORE_VERSION, store.getAsInt(), SqliteRoundStore.SCHEMA_VERSION));
+            if (store.isPresent()) return Optional.of(new Reason(Cause.STORE_VERSION, store.getAsInt(), SqliteRoundStore.RECORDS_VERSION));
             SqliteRoundStore.inspectLatest(database);
             return Optional.empty();
         } catch (Exception failure) {

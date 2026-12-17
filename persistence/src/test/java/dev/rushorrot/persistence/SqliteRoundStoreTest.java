@@ -278,16 +278,16 @@ class SqliteRoundStoreTest {
     @Test
     void rejectsNewerSchemasWithoutChangingTheirVersionOrJournalMode() throws Exception {
         try (var raw = raw(); var sql = raw.createStatement()) {
-            sql.execute("PRAGMA user_version=" + (SqliteRoundStore.SCHEMA_VERSION + 1));
+            sql.execute("PRAGMA user_version=" + (SqliteRoundStore.RECORDS_VERSION + 1));
             sql.execute("CREATE TABLE future_data(value TEXT)");
             sql.execute("INSERT INTO future_data VALUES ('preserved')");
         }
         var failure = assertThrows(IncompatibleStoreException.class, () -> new SqliteRoundStore(database, "test"));
         assertTrue(failure.newer());
-        assertEquals(SqliteRoundStore.SCHEMA_VERSION + 1, failure.storedVersion());
-        assertEquals(SqliteRoundStore.SCHEMA_VERSION, failure.supportedVersion());
+        assertEquals(SqliteRoundStore.RECORDS_VERSION + 1, failure.storedVersion());
+        assertEquals(SqliteRoundStore.RECORDS_VERSION, failure.supportedVersion());
         try (var raw = raw(); var sql = raw.createStatement()) {
-            try (var rows = sql.executeQuery("PRAGMA user_version")) { assertTrue(rows.next()); assertEquals(SqliteRoundStore.SCHEMA_VERSION + 1, rows.getInt(1)); }
+            try (var rows = sql.executeQuery("PRAGMA user_version")) { assertTrue(rows.next()); assertEquals(SqliteRoundStore.RECORDS_VERSION + 1, rows.getInt(1)); }
             try (var rows = sql.executeQuery("PRAGMA journal_mode")) { assertTrue(rows.next()); assertEquals("delete", rows.getString(1)); }
             try (var rows = sql.executeQuery("SELECT value FROM future_data")) { assertTrue(rows.next()); assertEquals("preserved", rows.getString(1)); }
         }
@@ -298,16 +298,16 @@ class SqliteRoundStoreTest {
         new SqliteRoundStore(database, "test").close();
         try (var raw = raw(); var sql = raw.createStatement(); var rows = sql.executeQuery("PRAGMA user_version")) {
             assertTrue(rows.next());
-            assertEquals(10, rows.getInt(1));
-            assertEquals(SqliteRoundStore.SCHEMA_VERSION, rows.getInt(1));
+            assertEquals(11, rows.getInt(1));
+            assertEquals(SqliteRoundStore.RECORDS_VERSION, rows.getInt(1));
         }
         // Reopening a current database creates nothing and changes nothing.
         try (var store = new SqliteRoundStore(database, "test")) { assertTrue(store.latest().isEmpty()); }
     }
 
     @Test
-    void rejectsEveryOlderSchemaWithoutChangingIt() throws Exception {
-        for (int version = 1; version < SqliteRoundStore.SCHEMA_VERSION; version++) {
+    void rejectsEverySchemaOlderThanTheMigratableOneWithoutChangingIt() throws Exception {
+        for (int version = 1; version < SqliteRoundStore.OLDEST_MIGRATABLE_VERSION; version++) {
             Path old = temporaryDirectory.toRealPath().resolve("schema-" + version + ".sqlite");
             try (var raw = DriverManager.getConnection("jdbc:sqlite:" + old); var sql = raw.createStatement()) {
                 sql.execute("CREATE TABLE old_data(value TEXT)");
@@ -317,7 +317,7 @@ class SqliteRoundStoreTest {
             var failure = assertThrows(IncompatibleStoreException.class, () -> new SqliteRoundStore(old, "test"));
             assertFalse(failure.newer());
             assertEquals(version, failure.storedVersion());
-            assertEquals(SqliteRoundStore.SCHEMA_VERSION, failure.supportedVersion());
+            assertEquals(SqliteRoundStore.RECORDS_VERSION, failure.supportedVersion());
             assertTrue(failure.getMessage().contains("schema " + version + "，"), failure.getMessage());
             try (var raw = DriverManager.getConnection("jdbc:sqlite:" + old); var sql = raw.createStatement()) {
                 try (var rows = sql.executeQuery("PRAGMA user_version")) { assertTrue(rows.next()); assertEquals(version, rows.getInt(1)); }
@@ -336,7 +336,7 @@ class SqliteRoundStoreTest {
      */
     @Test
     void rejectsAnOlderWalStoreWithAnUnmergedWalKeepingItsContent() throws Exception {
-        int version = SqliteRoundStore.SCHEMA_VERSION - 1;
+        int version = SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1;
         Path live = temporaryDirectory.toRealPath().resolve("live.sqlite"), old = temporaryDirectory.toRealPath().resolve("old.sqlite");
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + live); var sql = raw.createStatement()) {
             sql.execute("PRAGMA journal_mode=WAL");
@@ -371,7 +371,9 @@ class SqliteRoundStoreTest {
         Path blank = temporaryDirectory.toRealPath().resolve("blank.sqlite");
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + blank); var sql = raw.createStatement()) { sql.execute("CREATE TABLE t(v)"); }
         assertTrue(SqliteRoundStore.incompatibleSchema(blank).isEmpty(), "A blank database opens");
-        for (int version : new int[] {1, SqliteRoundStore.SCHEMA_VERSION - 1, SqliteRoundStore.SCHEMA_VERSION + 1}) {
+        try (var raw = raw(); var sql = raw.createStatement()) { sql.execute("PRAGMA user_version=" + SqliteRoundStore.OLDEST_MIGRATABLE_VERSION); }
+        assertTrue(SqliteRoundStore.incompatibleSchema(database).isEmpty(), "The migratable schema opens");
+        for (int version : new int[] {1, SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1, SqliteRoundStore.RECORDS_VERSION + 1}) {
             try (var raw = raw(); var sql = raw.createStatement()) { sql.execute("PRAGMA user_version=" + version); }
             assertEquals(java.util.OptionalInt.of(version), SqliteRoundStore.incompatibleSchema(database));
         }
@@ -384,7 +386,7 @@ class SqliteRoundStoreTest {
     /** A store killed before its first checkpoint keeps its schema only in the WAL; the probe must read it there. */
     @Test
     void theSchemaProbeReadsAVersionStillInTheWal() throws Exception {
-        int version = SqliteRoundStore.SCHEMA_VERSION - 1;
+        int version = SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1;
         Path live = temporaryDirectory.toRealPath().resolve("live.sqlite"), old = temporaryDirectory.toRealPath().resolve("old.sqlite");
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + live); var sql = raw.createStatement()) {
             sql.execute("PRAGMA journal_mode=WAL");
@@ -401,9 +403,9 @@ class SqliteRoundStoreTest {
     }
 
     @Test
-    void inspectionAcceptsOnlyTheCurrentSchema() throws Exception {
+    void inspectionRefusesSchemasItNeitherReadsNorMigrates() throws Exception {
         try (var store = new SqliteRoundStore(database, "test")) { store.commit(write(round, -1, 10)); }
-        for (int version : new int[] {SqliteRoundStore.SCHEMA_VERSION - 1, 1, SqliteRoundStore.SCHEMA_VERSION + 1}) {
+        for (int version : new int[] {SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1, 1, SqliteRoundStore.RECORDS_VERSION + 1}) {
             try (var raw = raw(); var sql = raw.createStatement()) { sql.execute("PRAGMA user_version=" + version); }
             assertThrows(SQLException.class, () -> SqliteRoundStore.inspectLatest(database));
             try (var raw = raw(); var sql = raw.createStatement(); var rows = sql.executeQuery("PRAGMA user_version")) {

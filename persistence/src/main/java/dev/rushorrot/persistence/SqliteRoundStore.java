@@ -6,6 +6,7 @@ import dev.rushorrot.core.round.DragonDeathArbiter;
 import dev.rushorrot.core.round.RoundPhase;
 import dev.rushorrot.core.round.RoundSnapshot;
 import dev.rushorrot.core.round.RoundSnapshotCodec;
+import dev.rushorrot.core.round.UnsupportedSnapshotSchemaException;
 import dev.rushorrot.core.record.*;
 import org.sqlite.SQLiteConfig;
 
@@ -24,14 +25,32 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.UUID;
 
-/** Durable, Minecraft-independent storage. Calls serialize on one connection and may block for IO. */
+/**
+ * Durable, Minecraft-independent storage. Calls serialize on one connection and may block for IO.
+ *
+ * <p>One SQLite file holds two groups of tables, versioned apart so that the round in play can be given up without
+ * touching a single record:
+ * <ul>
+ *   <li><b>Live</b>: store events, round snapshots, operations, evidence and first-dragon terminals, at
+ *       {@link #LIVE_VERSION} (kept in the one-row {@code live_schema} table). When they change shape, or the latest
+ *       snapshot is in a {@link RoundSnapshotCodec} format this build no longer reads, {@link #resetLive} rebuilds them
+ *       empty; only the round in play is lost.</li>
+ *   <li><b>Records</b>: histories and their originals and revisions, participants, progress, advancements, the report
+ *       ledger, finisher looks, crown ceremonies, seasons and the administrator ledger, at {@link #RECORDS_VERSION}
+ *       ({@code PRAGMA user_version}). Never discarded by this build: a change of their format raises the version and
+ *       comes with a migration, which the store runs as it opens the file for writing. They store nothing in the round
+ *       snapshot format and reference no live table.</li>
+ * </ul>
+ * Both groups stay in one file because settling a round writes both in one transaction, which SQLite only makes atomic
+ * within a file.
+ */
 public final class SqliteRoundStore implements AutoCloseable {
-    /**
-     * The one schema this build reads and writes. A fresh database is created at it in one step; any other version is
-     * refused, older ones included: until release, changing the format raises this number and an old database is reset,
-     * never converted.
-     */
-    public static final int SCHEMA_VERSION = 10;
+    /** The records version this build reads and writes. A fresh database is created at it in one step. */
+    public static final int RECORDS_VERSION = 11;
+    /** The oldest records version this build migrates to {@link #RECORDS_VERSION}; anything older is refused. */
+    public static final int OLDEST_MIGRATABLE_VERSION = RecordsMigration.FROM;
+    /** The live tables' version this build reads and writes; any other is refused until {@link #resetLive}. */
+    public static final int LIVE_VERSION = 1;
     public static final int DEFAULT_BUSY_TIMEOUT_MILLIS = 1_000;
 
     private final Path databasePath;
@@ -44,11 +63,18 @@ public final class SqliteRoundStore implements AutoCloseable {
         this(databasePath, DEFAULT_BUSY_TIMEOUT_MILLIS, modVersion);
     }
 
+    /**
+     * Opens the database for writing: a blank one gets this build's schema; records at {@link #OLDEST_MIGRATABLE_VERSION}
+     * are migrated first, in one transaction ({@link UnmigratableRecordsException} when they cannot be). Refused with
+     * {@link IncompatibleStoreException} for records of another version, and with {@link IncompatibleLiveDataException}
+     * for live tables of another version.
+     */
     public SqliteRoundStore(Path databasePath, int busyTimeoutMillis, String modVersion) throws IOException, SQLException {
-        this(databasePath, busyTimeoutMillis, false, modVersion);
+        this(databasePath, busyTimeoutMillis, false, modVersion, true);
     }
 
-    private SqliteRoundStore(Path databasePath, int busyTimeoutMillis, boolean readOnly, String modVersion) throws IOException, SQLException {
+    private SqliteRoundStore(Path databasePath, int busyTimeoutMillis, boolean readOnly, String modVersion, boolean requireLive)
+            throws IOException, SQLException {
         if (busyTimeoutMillis < 0) throw new IllegalArgumentException("Negative busy timeout");
         StoreValues.text(modVersion, "modVersion", 64);
         this.databasePath = SafeDatabasePath.prepare(Objects.requireNonNull(databasePath, "databasePath"));
@@ -64,7 +90,12 @@ public final class SqliteRoundStore implements AutoCloseable {
             var version = schemaVersion();
             requireSupported(version);
             if (readOnly) {
-                if (version != SCHEMA_VERSION) throw new SQLException("Checkpoint inspection requires schema " + SCHEMA_VERSION + ": " + version);
+                // A read-only connection never migrates; schema 10's live tables are live version 1's.
+                if (version != RECORDS_VERSION && version != OLDEST_MIGRATABLE_VERSION) {
+                    throw new SQLException("Checkpoint inspection requires records schema " + RECORDS_VERSION + " or "
+                            + OLDEST_MIGRATABLE_VERSION + ": " + version);
+                }
+                if (requireLive && version == RECORDS_VERSION) requireLiveVersion();
                 return;
             }
             try (var statement = connection.createStatement()) {
@@ -74,8 +105,16 @@ public final class SqliteRoundStore implements AutoCloseable {
                     }
                 }
                 statement.execute("PRAGMA synchronous=FULL");
-                statement.execute("PRAGMA foreign_keys=ON");
             }
+            // Foreign keys are still off, as rebuilding a table needs them, and cannot be switched inside a transaction.
+            if (version == OLDEST_MIGRATABLE_VERSION) transaction(() -> {
+                // Another connection may have migrated the records while this one waited for the write lock.
+                int lockedVersion = schemaVersion();
+                if (lockedVersion == OLDEST_MIGRATABLE_VERSION) migrateRecords();
+                else if (lockedVersion != RECORDS_VERSION) requireSupported(lockedVersion);
+                return null;
+            });
+            try (var statement = connection.createStatement()) { statement.execute("PRAGMA foreign_keys=ON"); }
             if (version == 0) transaction(() -> {
                 // Another connection may have created the schema while this one waited for the write lock.
                 int lockedVersion = schemaVersion();
@@ -83,6 +122,7 @@ public final class SqliteRoundStore implements AutoCloseable {
                 else requireSupported(lockedVersion);
                 return null;
             });
+            if (requireLive) requireLiveVersion();
         } catch (SQLException | RuntimeException | Error failure) {
             try { connection.close(); } catch (SQLException closeFailure) { failure.addSuppressed(closeFailure); }
             throw failure;
@@ -90,53 +130,196 @@ public final class SqliteRoundStore implements AutoCloseable {
     }
 
     /**
-     * Refuses a database this build cannot use: one from a newer build, or one from an older schema, which is never converted.
+     * Refuses a database this build cannot use: one from a newer build, or records older than any this build migrates.
      * Only {@code PRAGMA user_version} has been read; closing the connection may still checkpoint a leftover WAL into the main
      * file, which keeps the content and changes the files.
      */
     private static void requireSupported(int version) throws IncompatibleStoreException {
-        if (!opens(version)) throw new IncompatibleStoreException(version, SCHEMA_VERSION);
-    }
-
-    /** This build opens a blank database, which it creates its schema in, and one of its own schema; never any other. */
-    private static boolean opens(int version) { return version == 0 || version == SCHEMA_VERSION; }
-
-    /** Every table, index and trigger of {@link #SCHEMA_VERSION}, created with the version inside the caller's transaction. */
-    private void createSchema() throws SQLException {
-        createRoundTables();
-        records.createTables();
-        admins.createTables();
-        try (var statement = connection.createStatement()) { statement.execute("PRAGMA user_version=" + SCHEMA_VERSION); }
+        if (!opens(version)) throw new IncompatibleStoreException(version, RECORDS_VERSION);
     }
 
     /**
-     * The schema of an existing database this build refuses to open, or empty when it opens one (current or blank). The
-     * version is read through SQLite on a read-only connection, so a version still in an unmerged WAL counts and the WAL
-     * is never checkpointed; SQLite may still create or rebuild its {@code -wal}/{@code -shm} sidecars. A database that
+     * This build opens a blank database, which it creates its schema in, one of its own records version, and one it
+     * migrates; never any other.
+     */
+    private static boolean opens(int version) {
+        return version == 0 || version == RECORDS_VERSION || version == OLDEST_MIGRATABLE_VERSION;
+    }
+
+    /** Every table and index of {@link #RECORDS_VERSION} and {@link #LIVE_VERSION}, created with the versions inside the caller's transaction. */
+    private void createSchema() throws SQLException {
+        createLiveTables();
+        records.createTables();
+        admins.createTables();
+        try (var statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE live_schema (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL CHECK(version>=1))");
+            statement.execute("INSERT INTO live_schema VALUES (1, " + LIVE_VERSION + ")");
+            statement.execute("PRAGMA user_version=" + RECORDS_VERSION);
+        }
+    }
+
+    /**
+     * Records schema 10 to {@link #RECORDS_VERSION}, in the caller's transaction with foreign keys off: the conversion
+     * itself ({@link RecordsMigration}), the live version (schema 10's live tables are live version 1's), and before
+     * anything commits, every history verified as this build reads it and every foreign key checked.
+     */
+    private void migrateRecords() throws SQLException {
+        RecordsMigration.migrate(connection);
+        try (var statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE live_schema (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL CHECK(version>=1))");
+            statement.execute("INSERT INTO live_schema VALUES (1, 1)");
+            statement.execute("PRAGMA user_version=" + RECORDS_VERSION);
+        }
+        for (var history : records.allHistories()) verifyHistory(history);
+        requireForeignKeys();
+    }
+
+    /** The live tables' version, as {@code live_schema} keeps it. */
+    private int liveVersion() throws SQLException {
+        try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT version FROM live_schema WHERE id=1")) {
+            if (!rows.next()) throw new SQLException("The live tables' version is missing");
+            return rows.getInt(1);
+        }
+    }
+
+    private void requireLiveVersion() throws SQLException {
+        int live = liveVersion();
+        if (live != LIVE_VERSION) throw new IncompatibleLiveDataException(live, LIVE_VERSION);
+    }
+
+    /**
+     * The records version of an existing database this build refuses to open, or empty when it opens one: blank, of
+     * {@link #RECORDS_VERSION}, or of {@link #OLDEST_MIGRATABLE_VERSION}, which it migrates (a migration that finds a history
+     * it cannot convert still fails as the store opens: {@link #probe} tells that apart). Says nothing of the live tables.
+     * The version is read through SQLite on a read-only connection, so a version still in an unmerged WAL counts and the
+     * WAL is never checkpointed; SQLite may still create or rebuild its {@code -wal}/{@code -shm} sidecars. A database that
      * cannot be read at all throws instead: damage is never mistaken for a version mismatch.
      */
     public static OptionalInt incompatibleSchema(Path database) throws IOException, SQLException {
-        if (!java.nio.file.Files.isRegularFile(database, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("比赛数据库缺失：" + database);
-        }
-        var config = new SQLiteConfig();
-        config.setReadOnly(true);
-        config.setBusyTimeout(DEFAULT_BUSY_TIMEOUT_MILLIS);
-        try (var connection = new org.sqlite.JDBC().connect("jdbc:sqlite:" + SafeDatabasePath.prepare(database), config.toProperties());
-             var statement = connection.createStatement(); var rows = statement.executeQuery("PRAGMA user_version")) {
-            if (!rows.next()) throw new SQLException("SQLite schema version is missing");
-            int version = rows.getInt(1);
+        try (var connection = readOnly(database, "比赛数据库缺失：" + database)) {
+            int version = userVersion(connection);
             return opens(version) ? OptionalInt.empty() : OptionalInt.of(version);
         }
     }
 
-    /** Inspect a stopped server of this schema without writing to it or checkpointing its WAL. */
+    /**
+     * What this build makes of an existing database, read without writing it, migrating it or checkpointing its WAL: whether
+     * its records stay (as they are, or migrated) or the whole file has to be set aside, and whether the round in play
+     * resumes or the live tables need {@link #resetLive}. A database whose records stay passes SQLite's integrity checks
+     * first; one that cannot be read or fails them throws, as does a records migration that would fail for damage rather
+     * than for an old snapshot format.
+     */
+    public static StoreProbe probe(Path database) throws IOException, SQLException {
+        int version;
+        try (var connection = readOnly(database, "比赛数据库缺失：" + database)) { version = userVersion(connection); }
+        if (version > RECORDS_VERSION) return new StoreProbe(StoreProbe.Records.NEWER, version, false);
+        if (version != 0 && version < OLDEST_MIGRATABLE_VERSION) return new StoreProbe(StoreProbe.Records.OBSOLETE, version, false);
+        if (version == 0) return new StoreProbe(StoreProbe.Records.CURRENT, 0, true);
+        try (var store = new SqliteRoundStore(database, DEFAULT_BUSY_TIMEOUT_MILLIS, true, "probe", false)) {
+            store.checkIntegrity();
+            var records = StoreProbe.Records.CURRENT;
+            if (version == OLDEST_MIGRATABLE_VERSION) {
+                try { RecordsMigration.requireConvertible(store.connection); }
+                catch (UnmigratableRecordsException unmigratable) { return new StoreProbe(StoreProbe.Records.UNMIGRATABLE, version, false); }
+                records = StoreProbe.Records.MIGRATABLE;
+            } else if (store.liveVersion() != LIVE_VERSION) {
+                return new StoreProbe(records, version, false);
+            }
+            return new StoreProbe(records, version, store.latestDecodes());
+        }
+    }
+
+    /**
+     * Whether this build reads the latest round snapshot: false for one in a {@link RoundSnapshotCodec} format it no longer
+     * reads, true with no snapshot at all. Any other failure is damage.
+     */
+    private boolean latestDecodes() throws SQLException {
+        var latest = latestRow();
+        if (latest.isEmpty()) return true;
+        try { RoundSnapshotCodec.decode(latest.orElseThrow().payload()); return true; }
+        catch (UnsupportedSnapshotSchemaException old) { return false; }
+        catch (IllegalArgumentException invalid) { throw new SQLException("Stored round snapshot cannot be decoded", invalid); }
+    }
+
+    /**
+     * Gives up the round in play and keeps every record: in one transaction, drops every live table (whatever live version
+     * made them) and recreates this build's, empty, at {@link #LIVE_VERSION}, and deletes what rounds that never settled left
+     * in the records (participants, progress, advancements). Settled rounds, seasons and the whole administrator ledger
+     * stay. Records of {@link #OLDEST_MIGRATABLE_VERSION} are migrated first, as for any writing open; records this build
+     * cannot open are refused, unchanged. The database passes SQLite's integrity checks before this returns.
+     */
+    public static void resetLive(Path database) throws IOException, SQLException {
+        if (!java.nio.file.Files.isRegularFile(database, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("比赛数据库缺失：" + database);
+        }
+        try (var store = new SqliteRoundStore(database, DEFAULT_BUSY_TIMEOUT_MILLIS, false, "live-reset", false)) {
+            store.resetLiveTables();
+            store.checkIntegrity();
+        }
+    }
+
+    private synchronized void resetLiveTables() throws SQLException {
+        checkOpenPath();
+        // Live tables of another version may reference one another in any order: dropped with foreign keys off, then
+        // every key checked before the transaction commits.
+        try (var statement = connection.createStatement()) { statement.execute("PRAGMA foreign_keys=OFF"); }
+        try {
+            transaction(() -> {
+                if (schemaVersion() != RECORDS_VERSION) throw new SQLException("Live reset requires records schema " + RECORDS_VERSION);
+                var live = new ArrayList<String>();
+                try (var statement = connection.createStatement(); var rows = statement.executeQuery(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")) {
+                    while (rows.next()) if (!RECORD_TABLES.contains(rows.getString(1))) live.add(rows.getString(1));
+                }
+                try (var statement = connection.createStatement()) {
+                    for (String table : live) statement.execute("DROP TABLE \"" + table.replace("\"", "\"\"") + "\"");
+                }
+                createLiveTables();
+                records.deleteUnsettled();
+                try (var statement = connection.createStatement()) {
+                    statement.execute("CREATE TABLE live_schema (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL CHECK(version>=1))");
+                    statement.execute("INSERT INTO live_schema VALUES (1, " + LIVE_VERSION + ")");
+                }
+                requireForeignKeys();
+                return null;
+            });
+        } finally {
+            try (var statement = connection.createStatement()) { statement.execute("PRAGMA foreign_keys=ON"); }
+        }
+    }
+
+    /** Every table of the records group: what a live reset keeps. {@code live_schema} is the live group's own. */
+    private static final java.util.Set<String> RECORD_TABLES = java.util.Set.of("history_rounds", "participant_records",
+            "progress_events", "round_advancements", "advancement_sets", "book_deliveries", "round_finishers", "crown_ceremonies",
+            "seasons", "admin_audits", "history_originals", "history_revisions");
+
+    private static Connection readOnly(Path database, String missing) throws IOException, SQLException {
+        if (!java.nio.file.Files.isRegularFile(database, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw new IOException(missing);
+        var config = new SQLiteConfig();
+        config.setReadOnly(true);
+        config.setBusyTimeout(DEFAULT_BUSY_TIMEOUT_MILLIS);
+        return new org.sqlite.JDBC().connect("jdbc:sqlite:" + SafeDatabasePath.prepare(database), config.toProperties());
+    }
+
+    private static int userVersion(Connection connection) throws SQLException {
+        try (var statement = connection.createStatement(); var rows = statement.executeQuery("PRAGMA user_version")) {
+            if (!rows.next()) throw new SQLException("SQLite schema version is missing");
+            return rows.getInt(1);
+        }
+    }
+
+    /**
+     * Inspect a stopped server without writing to it, migrating it or checkpointing its WAL: its latest round snapshot,
+     * empty when it has none. Opens records of {@link #RECORDS_VERSION} whose live tables are at {@link #LIVE_VERSION}, and
+     * records of {@link #OLDEST_MIGRATABLE_VERSION}, whose live tables are live version 1's and which a writing open would
+     * migrate; refuses any other version. A snapshot this build cannot decode throws.
+     */
     public static Optional<RoundSnapshot> inspectLatest(Path database) throws IOException, SQLException {
         if (!java.nio.file.Files.isRegularFile(database, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("比赛数据库缺失，禁止创建空库代替恢复");
         }
         // A read-only store settles nothing, so the version it would record is never written.
-        try (var store = new SqliteRoundStore(database, DEFAULT_BUSY_TIMEOUT_MILLIS, true, "inspection")) {
+        try (var store = new SqliteRoundStore(database, DEFAULT_BUSY_TIMEOUT_MILLIS, true, "inspection", true)) {
             store.checkIntegrity();
             var latest = store.latest();
             if (latest.isEmpty()) return Optional.empty();
@@ -188,7 +371,7 @@ public final class SqliteRoundStore implements AutoCloseable {
             else if (before.result() != null) preserveTerminal(after, before);
         }
         insertSnapshot(write, digest);
-        records.index(write, after, null);
+        index(after, null);
         return CommitResult.APPLIED;
     }
 
@@ -273,11 +456,28 @@ public final class SqliteRoundStore implements AutoCloseable {
             }
             SqliteAdminIndex.Original original = admins.original(request.roundId());
             // A history settled without first-dragon evidence (a failed or aborted round) cannot be verified into one that has it.
-            if (request.action() == HistoryRevision.Action.VERIFY && terminalInternal(request.roundId()).isEmpty()) {
+            if (request.action() == HistoryRevision.Action.VERIFY && !original.firstDragonEvidence()) {
                 throw new IllegalArgumentException("Verification requires original first-dragon evidence");
             }
             admins.revise(request, audit, current.orElseThrow(), original); return CommitResult.APPLIED;
         });
+    }
+
+    /**
+     * The sequence of the round the server opens next: after the round in play when there is one, otherwise after every
+     * settled round and every season already started (so a round opened after a live reset continues the count and falls
+     * in the current season).
+     */
+    public synchronized long nextRoundSequence() throws SQLException {
+        checkOpenPath();
+        var latest = latest();
+        return latest.isPresent() ? storedSnapshot(latest.orElseThrow().payload()).sequence() + 1 : nextSequenceWithoutLive();
+    }
+
+    private long nextSequenceWithoutLive() throws SQLException {
+        long last = records.lastSettledSequence();
+        for (var season : records.seasons()) last = Math.max(last, season.firstSequence() - 1);
+        return last + 1;
     }
 
     // ---- Seasons ----------------------------------------------------------------------------------------------------
@@ -296,7 +496,8 @@ public final class SqliteRoundStore implements AutoCloseable {
     /**
      * Starts the next season at round {@code firstSequence}, with its audit ({@code NEW_SEASON}), in one transaction.
      * {@code firstSequence} must be {@link Season#firstRoundStartedDuring} the round in play, so a round never changes
-     * season once it has begun. Refused as well when the season would not start after the current one's first round,
+     * season once it has begun; with no round in play (none yet, or after a live reset) it must be
+     * {@link #nextRoundSequence}, the round the server opens next. Refused as well when the season would not start after the current one's first round,
      * or when a round from {@code firstSequence} on has already settled. Replaying the same operation is a duplicate.
      */
     public synchronized CommitResult startSeason(long firstSequence, AdminAudit audit) throws SQLException {
@@ -318,9 +519,9 @@ public final class SqliteRoundStore implements AutoCloseable {
                 throw new IllegalArgumentException("新赛季的首轮第 " + firstSequence + " 轮不在第 " + current.number()
                         + " 赛季的首轮第 " + current.firstSequence() + " 轮之后");
             }
-            var playing = latest().map(data -> RoundSnapshotCodec.decode(data.payload()))
-                    .orElseThrow(() -> new IllegalArgumentException("还没有任何轮次，不能开新赛季"));
-            long expected = Season.firstRoundStartedDuring(playing);
+            var playing = latest();
+            long expected = playing.isPresent()
+                    ? Season.firstRoundStartedDuring(storedSnapshot(playing.orElseThrow().payload())) : nextSequenceWithoutLive();
             if (firstSequence != expected) {
                 throw new IllegalArgumentException("新赛季应从第 " + expected + " 轮开始：已经开局的轮次不换赛季");
             }
@@ -404,10 +605,16 @@ public final class SqliteRoundStore implements AutoCloseable {
                 statement.setBytes(5, write.payload()); statement.setBytes(6, WriteDigest.payload(write.payload()));
                 statement.executeUpdate();
             }
-            records.index(write, settling, firstDragonId);
+            index(settling, firstDragonId);
             if (finisher != null) records.saveFinisher(write.roundId(), finisher);
             return CommitResult.APPLIED;
         });
+    }
+
+    /** Indexes a committed snapshot and, when it settles its round, keeps the history's original in the same transaction. */
+    private void index(RoundSnapshot snapshot, UUID firstDragonId) throws SQLException {
+        var settled = records.index(snapshot, firstDragonId);
+        if (settled.isPresent()) admins.captureOriginal(settled.orElseThrow());
     }
 
     public synchronized Optional<TerminalData> terminal(UUID roundId) throws SQLException {
@@ -658,19 +865,21 @@ public final class SqliteRoundStore implements AutoCloseable {
                 records.recordBreak(value, span(season)).serverRecord(), reader, career(season, reader)));
     }
 
+    /**
+     * A history read from the records alone, never from the live tables, which a live reset may have emptied: its revisions
+     * replayed from its original, and the original's trust as only first-dragon evidence gives it (the original keeps
+     * whether its round settled through {@link #commitTerminal}).
+     */
     private void verifyHistory(RoundHistory history) throws SQLException {
         var source = admins.verifyProjection(history);
-        var terminal = terminalInternal(history.roundId());
-        if (terminal.isEmpty()) {
+        if (!source.firstDragonEvidence()) {
             // Only first-dragon evidence establishes an original winner; a correction's trust was replayed above.
-            if (source.trusted()) throw new SQLException("Trusted history has no original terminal evidence");
+            if (source.trusted()) throw new SQLException("Trusted history has no original first-dragon evidence");
             return; // A failed or aborted round settles without dragon-death evidence.
         }
-        // The original is the terminal's SETTLING snapshot byte for byte, so its decoded result is the terminal's too and
-        // the terminal's payload needs no decoding of its own here.
-        if (!java.util.Arrays.equals(source.payload(), terminal.orElseThrow().snapshot().payload())
-                || source.trusted() != (source.snapshot().result().winner() != null)) {
-            throw new SQLException("History original does not match its terminal evidence");
+        // With the evidence, the original's winner is established exactly when the dragon's death named one.
+        if (source.trusted() != (source.record().result().winner() != null)) {
+            throw new SQLException("History original does not match its first-dragon evidence");
         }
     }
 
@@ -690,6 +899,10 @@ public final class SqliteRoundStore implements AutoCloseable {
                 throw new SQLException("SQLite quick_check failed; preserve the database for offline repair");
             }
         }
+        requireForeignKeys();
+    }
+
+    private void requireForeignKeys() throws SQLException {
         try (var statement = connection.createStatement(); var rows = statement.executeQuery("PRAGMA foreign_key_check")) {
             if (rows.next()) throw new SQLException("SQLite foreign key check failed; preserve the database for offline repair");
         }
@@ -740,6 +953,13 @@ public final class SqliteRoundStore implements AutoCloseable {
 
     public synchronized Optional<SnapshotData> latest() throws SQLException {
         checkOpenPath();
+        var stored = latestRow();
+        if (stored.isPresent()) verifyTerminalCurrent(stored.orElseThrow());
+        return stored;
+    }
+
+    /** The latest round's snapshot, its digest and owning events checked, before any of it is decoded. */
+    private Optional<SnapshotData> latestRow() throws SQLException {
         try (var statement = connection.prepareStatement("""
                 SELECT snapshots.round_id, snapshots.version, snapshots.payload,
                     committed.payload_digest,
@@ -755,9 +975,7 @@ public final class SqliteRoundStore implements AutoCloseable {
             if (rows.getString("creation_event_id") == null) {
                 throw new SQLException("Round snapshot has no owning creation event");
             }
-            var stored = snapshot(rows);
-            verifyTerminalCurrent(stored);
-            return Optional.of(stored);
+            return Optional.of(snapshot(rows));
         }
     }
 
@@ -820,8 +1038,11 @@ public final class SqliteRoundStore implements AutoCloseable {
     @Override
     public synchronized void close() throws SQLException { connection.close(); }
 
-    /** The event log, round snapshots, operations, evidence and first-dragon terminals. */
-    private void createRoundTables() throws SQLException {
+    /**
+     * The live tables of {@link #LIVE_VERSION}: the event log, round snapshots, operations, evidence and first-dragon
+     * terminals. No record table references them. Changing them raises {@link #LIVE_VERSION}.
+     */
+    private void createLiveTables() throws SQLException {
         try (var statement = connection.createStatement()) {
             statement.execute("""
                     CREATE TABLE store_events (
@@ -1098,12 +1319,16 @@ public final class SqliteRoundStore implements AutoCloseable {
         }
     }
 
+    /**
+     * An audited administrator snapshot's owning event, when it is still there: a live reset drops the event log and keeps
+     * the audit, which then has nothing left to match.
+     */
     private void verifyAdminOwnerEvent(UUID eventId, byte[] digest) throws SQLException {
         try (var statement = connection.prepareStatement("SELECT write_digest FROM store_events WHERE event_id=?")) {
             statement.setString(1, eventId.toString());
             try (var rows = statement.executeQuery()) {
-                if (!rows.next()
-                        || !java.security.MessageDigest.isEqual(digest, rows.getBytes("write_digest"))) {
+                if (!rows.next()) return;
+                if (!java.security.MessageDigest.isEqual(digest, rows.getBytes("write_digest"))) {
                     throw new SQLException("Administrator audit has no matching owning mutation");
                 }
             }

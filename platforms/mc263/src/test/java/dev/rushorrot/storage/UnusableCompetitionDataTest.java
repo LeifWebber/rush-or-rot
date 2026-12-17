@@ -45,9 +45,9 @@ class UnusableCompetitionDataTest {
     }
 
     @Test void anOlderStoreMovesAsideWithEverythingNamingItsRounds() throws Exception {
-        database(SqliteRoundStore.SCHEMA_VERSION - 1, true);
+        database(SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1, true);
         var discarded = UnusableCompetitionData.discardIfIncompatible(world, CLOCK).orElseThrow();
-        String name = "rush_or_rot/discarded/20261213-080910-store" + (SqliteRoundStore.SCHEMA_VERSION - 1);
+        String name = "rush_or_rot/discarded/20261213-080910-store" + (SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1);
         assertEquals(name, discarded.directory());
         assertFalse(discarded.newer());
         Path target = world.resolve(name);
@@ -62,7 +62,7 @@ class UnusableCompetitionDataTest {
         assertFalse(Files.exists(target.resolve(UnusableCompetitionData.MARKER)), "A finished move leaves no marker");
         try (var left = Files.list(world.resolve("players/data"))) { assertEquals(0, left.count(), "Vanilla gets its directory back, empty"); }
         // The moved store is the old one, whole: the WAL it carried is still readable there.
-        assertEquals(java.util.OptionalInt.of(SqliteRoundStore.SCHEMA_VERSION - 1),
+        assertEquals(java.util.OptionalInt.of(SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1),
                 SqliteRoundStore.incompatibleSchema(target.resolve(RoundStoragePaths.DATABASE)));
         try (var raw = DriverManager.getConnection("jdbc:sqlite:" + target.resolve(RoundStoragePaths.DATABASE));
              var rows = raw.createStatement().executeQuery("SELECT COUNT(*) FROM old_data")) {
@@ -70,7 +70,7 @@ class UnusableCompetitionDataTest {
         }
         assertTrue(discarded.notice().contains("战绩和历史已清空") && discarded.notice().contains("不兼容"), discarded.notice());
         plain(discarded.notice());
-        assertTrue(discarded.logLine().contains(name) && discarded.logLine().contains("schema " + (SqliteRoundStore.SCHEMA_VERSION - 1)),
+        assertTrue(discarded.logLine().contains(name) && discarded.logLine().contains("schema " + (SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1)),
                 discarded.logLine());
         // The competition now starts over on a fresh store; the next start finds nothing to discard.
         new SqliteRoundStore(world.resolve(RoundStoragePaths.DATABASE), "test").close();
@@ -78,7 +78,7 @@ class UnusableCompetitionDataTest {
     }
 
     @Test void aNewerStoreMovesAsideTooAndSaysItCanGoBack() throws Exception {
-        database(SqliteRoundStore.SCHEMA_VERSION + 1, false);
+        database(SqliteRoundStore.RECORDS_VERSION + 1, false);
         var discarded = UnusableCompetitionData.discardIfIncompatible(world, CLOCK).orElseThrow();
         assertTrue(discarded.newer());
         assertTrue(discarded.notice().contains("换回新版本"), discarded.notice());
@@ -165,11 +165,11 @@ class UnusableCompetitionDataTest {
     }
 
     @Test void aMoveCutShortIsFinishedByTheNextStart() throws Exception {
-        database(SqliteRoundStore.SCHEMA_VERSION - 1, false);
+        database(SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1, false);
         // As a start that died after moving the profiles: the marker stands, the rest is still in place.
         Path target = world.resolve(UnusableCompetitionData.DISCARDED).resolve("20261212-000000-store9");
         Files.createDirectories(target.resolve("rush_or_rot"));
-        Files.writeString(target.resolve(UnusableCompetitionData.MARKER), "STORE_VERSION\n9\n" + SqliteRoundStore.SCHEMA_VERSION + "\n");
+        Files.writeString(target.resolve(UnusableCompetitionData.MARKER), "STORE_VERSION\n9\n" + SqliteRoundStore.RECORDS_VERSION + "\n");
         Files.move(world.resolve("rush_or_rot/profiles"), target.resolve("rush_or_rot/profiles"));
         var discarded = UnusableCompetitionData.discardIfIncompatible(world, CLOCK).orElseThrow();
         assertEquals("rush_or_rot/discarded/20261212-000000-store9", discarded.directory());
@@ -180,10 +180,10 @@ class UnusableCompetitionDataTest {
     }
 
     @Test void aPathRecreatedAfterAFailedMoveGoesBesideTheMovedOneAndNeverBlocks() throws Exception {
-        database(SqliteRoundStore.SCHEMA_VERSION - 1, false);
+        database(SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1, false);
         Path target = world.resolve(UnusableCompetitionData.DISCARDED).resolve("20261212-000000-store9");
         Files.createDirectories(target.resolve("rush_or_rot"));
-        Files.writeString(target.resolve(UnusableCompetitionData.MARKER), "STORE_VERSION\n9\n" + SqliteRoundStore.SCHEMA_VERSION + "\n");
+        Files.writeString(target.resolve(UnusableCompetitionData.MARKER), "STORE_VERSION\n9\n" + SqliteRoundStore.RECORDS_VERSION + "\n");
         Files.move(world.resolve("rush_or_rot/profiles"), target.resolve("rush_or_rot/profiles"));
         // The failed start went on: the session failed on the old store, but the profiles directory came back, empty.
         Files.createDirectories(world.resolve("rush_or_rot/profiles"));
@@ -197,11 +197,11 @@ class UnusableCompetitionDataTest {
     }
 
     @Test void aFinishThatFailedAfterTheDatabaseMovedLeavesTheNewCompetitionAlone() throws Exception {
-        database(SqliteRoundStore.SCHEMA_VERSION - 1, false);
+        database(SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1, false);
         var first = UnusableCompetitionData.discardIfIncompatible(world, CLOCK).orElseThrow();
         Path target = world.resolve(first.directory());
         // As if deleting the marker had failed: the competition started over and wrote its own state.
-        Files.writeString(target.resolve(UnusableCompetitionData.MARKER), "STORE_VERSION\n9\n" + SqliteRoundStore.SCHEMA_VERSION + "\n");
+        Files.writeString(target.resolve(UnusableCompetitionData.MARKER), "STORE_VERSION\n9\n" + SqliteRoundStore.RECORDS_VERSION + "\n");
         new SqliteRoundStore(world.resolve(RoundStoragePaths.DATABASE), "test").close();
         touch("rush_or_rot/profiles/q/transition.bin");
         UnusableCompetitionData.discardIfIncompatible(world, CLOCK).orElseThrow();
@@ -213,7 +213,7 @@ class UnusableCompetitionDataTest {
     }
 
     @Test void aMarkerThatCannotBeReadStillHasItsMoveFinished() throws Exception {
-        database(SqliteRoundStore.SCHEMA_VERSION - 1, false);
+        database(SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1, false);
         Path target = world.resolve(UnusableCompetitionData.DISCARDED).resolve("20261212-000000-store9");
         Files.createDirectories(target);
         Files.writeString(target.resolve(UnusableCompetitionData.MARKER), "9\n");
@@ -225,7 +225,7 @@ class UnusableCompetitionDataTest {
 
     @Test void adviceForAStoreThatCouldNotBeMovedNamesNoStorageRepair() {
         String advice = StorageFailure.advice(new java.util.concurrent.CompletionException(
-                new IncompatibleStoreException(SqliteRoundStore.SCHEMA_VERSION - 1, SqliteRoundStore.SCHEMA_VERSION)));
+                new IncompatibleStoreException(SqliteRoundStore.OLDEST_MIGRATABLE_VERSION - 1, SqliteRoundStore.RECORDS_VERSION)));
         assertTrue(advice.contains("版本不兼容") && advice.contains("rush_or_rot/discarded"), advice);
         assertFalse(advice.contains("recheck-storage") || advice.contains("retry-world") || advice.contains("保留原始文件"), advice);
     }

@@ -1,5 +1,6 @@
 package dev.rushorrot.persistence;
 
+import dev.rushorrot.core.config.Difficulty;
 import dev.rushorrot.core.record.FinisherLook;
 import dev.rushorrot.core.record.ParticipantRecord;
 import dev.rushorrot.core.round.PlayerSkin;
@@ -99,21 +100,57 @@ final class RecordEncoding {
                 .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
                 .decode(java.nio.ByteBuffer.wrap(in.readNBytes(length))).toString();
     }
-    static byte[] historyDigest(byte[] snapshot, boolean trusted) {
-        return WriteDigest.payload(encode(out -> { out.writeUTF("HR_HISTORY_1"); out.writeBoolean(trusted); out.write(snapshot); }));
+    /**
+     * A settled round as the records keep it ({@link RoundRecord}). Its own format, apart from the round snapshot's, so a
+     * change of the snapshot format never touches the records; changing this one is a records migration.
+     */
+    static byte[] roundRecord(RoundRecord value) {
+        return encode(out -> {
+            out.writeUTF("HR_ROUND_RECORD_1"); uuid(out, value.roundId()); out.writeLong(value.sequence()); out.writeLong(value.seed());
+            out.writeUTF(value.difficulty().name()); out.writeUTF(value.result().kind().name());
+            out.writeBoolean(value.result().winner() != null); if (value.result().winner() != null) uuid(out, value.result().winner());
+            out.writeUTF(value.result().reason()); out.writeLong(value.challengeNanos()); out.writeBoolean(value.timingUncertain());
+        });
     }
-    static byte[] historyDigest(byte[] snapshot, boolean trusted, long edition) {
-        if (edition == 1) return historyDigest(snapshot, trusted);
+    static RoundRecord roundRecord(byte[] payload) {
+        return decode(payload, in -> {
+            if (!in.readUTF().equals("HR_ROUND_RECORD_1")) throw new IOException("Invalid round record format");
+            UUID round = uuid(in); long sequence = in.readLong(), seed = in.readLong();
+            var difficulty = Difficulty.valueOf(in.readUTF()); var kind = RoundResult.Kind.valueOf(in.readUTF());
+            UUID winner = in.readBoolean() ? uuid(in) : null;
+            var result = new RoundResult(kind, winner, in.readUTF());
+            return new RoundRecord(round, sequence, seed, difficulty, result, in.readLong(), in.readBoolean());
+        });
+    }
+    /*
+     * The digests of a history projection. They take the stored payload as opaque bytes: records schema 11 digests round
+     * records ({@link #roundRecord}), schema 10 digested round snapshots, and its migration checks the old chain with the
+     * very same functions before it writes the new one.
+     */
+    static byte[] historyDigest(byte[] payload, boolean trusted) {
+        return WriteDigest.payload(encode(out -> { out.writeUTF("HR_HISTORY_1"); out.writeBoolean(trusted); out.write(payload); }));
+    }
+    static byte[] historyDigest(byte[] payload, boolean trusted, long edition) {
+        if (edition == 1) return historyDigest(payload, trusted);
         return WriteDigest.payload(encode(out -> {
-            out.writeUTF("HR_HISTORY_2"); out.writeLong(edition); out.writeBoolean(trusted); out.write(snapshot);
+            out.writeUTF("HR_HISTORY_2"); out.writeLong(edition); out.writeBoolean(trusted); out.write(payload);
         }));
     }
     /** A voided projection digests apart from the one it set aside; one that is not voided digests by its edition alone. */
-    static byte[] historyDigest(byte[] snapshot, boolean trusted, long edition, boolean voided) {
-        if (!voided) return historyDigest(snapshot, trusted, edition);
+    static byte[] historyDigest(byte[] payload, boolean trusted, long edition, boolean voided) {
+        if (!voided) return historyDigest(payload, trusted, edition);
         if (edition < 2) throw new IllegalArgumentException("Only a revision voids a history");
         return WriteDigest.payload(encode(out -> {
-            out.writeUTF("HR_HISTORY_VOID_1"); out.writeLong(edition); out.writeBoolean(trusted); out.write(snapshot);
+            out.writeUTF("HR_HISTORY_VOID_1"); out.writeLong(edition); out.writeBoolean(trusted); out.write(payload);
+        }));
+    }
+    /**
+     * A history's immutable original: its round record, the trust in its winner and whether the round settled through
+     * first-dragon evidence. The revision chain still starts from {@link #historyDigest(byte[], boolean)} of the same bytes.
+     */
+    static byte[] originalDigest(byte[] payload, boolean trusted, boolean firstDragonEvidence) {
+        return WriteDigest.payload(encode(out -> {
+            out.writeUTF("HR_HISTORY_ORIGINAL_1"); out.writeBoolean(trusted); out.writeBoolean(firstDragonEvidence); out.write(payload);
         }));
     }
     /** A request to start a season at {@code firstSequence}, the owning write of its audit. */
