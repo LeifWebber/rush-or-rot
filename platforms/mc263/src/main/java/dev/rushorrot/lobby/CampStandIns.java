@@ -111,7 +111,7 @@ public final class CampStandIns extends PacketBooth<CampStandIns.StandInStand, C
     private static final byte USING_MAIN_HAND = 1;
     /** Every booth whose figure stays clickable: a stand-in keeps clear of these. */
     private static final List<LobbyFunction> BOOTH_POINTS = List.of(LobbyFunction.DISPLAY_SLOT, LobbyFunction.PODIUM,
-            LobbyFunction.ARCHIVE_SLOT, LobbyFunction.AUTHOR_SLOT, LobbyFunction.COAUTHOR_SLOT);
+            LobbyFunction.ARCHIVE_SLOT, LobbyFunction.AUTHOR_SLOT, LobbyFunction.COAUTHOR_SLOT, LobbyFunction.MOD_AUTHOR_SLOT);
     private static final List<LobbyFunction> BOOTH_MODELS = List.of(LobbyFunction.ROLE_ZOMBIE, LobbyFunction.ROLE_SKELETON,
             LobbyFunction.ROLE_CREEPER);
 

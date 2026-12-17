@@ -84,7 +84,12 @@ public enum LobbyFunction {
      */
     AUTHOR_SLOT("author_slot", "作者展位", Set.of(POINT), 0, 8, false, Fallback.NONE, null),
     /** Like {@link #AUTHOR_SLOT}, for the co-authors. */
-    COAUTHOR_SLOT("coauthor_slot", "共同作者展位", Set.of(POINT), 0, 32, false, Fallback.NONE, null);
+    COAUTHOR_SLOT("coauthor_slot", "共同作者展位", Set.of(POINT), 0, 32, false, Fallback.NONE, null),
+    /**
+     * Optional: where the mod's own author ({@link CreditStands#MOD_AUTHOR}) stands, facing the point's yaw, whatever
+     * the pack credits. Every stand shows them.
+     */
+    MOD_AUTHOR_SLOT("mod_author_slot", "模组作者展位", Set.of(POINT), 0, 4, false, Fallback.NONE, null);
 
     private static final Map<String, LobbyFunction> BY_ID = new HashMap<>();
     static { for (var f : values()) BY_ID.put(f.id, f); }

@@ -23,6 +23,15 @@ class CreditStandsTest {
         assertEquals(List.of(), CreditStands.filled(LobbyFunction.AUTHOR_SLOT, List.of(low, high), PackCredits.EMPTY), "nobody, no stand taken");
     }
 
+    @Test void theModAuthorStandsOnEveryModAuthorStandWhateverThePackCredits() {
+        Point low = new Point(0, 64, 0, 0), high = new Point(5, 66, 5, 0);
+        assertEquals(List.of(high, low), CreditStands.filled(LobbyFunction.MOD_AUTHOR_SLOT, List.of(low, high), PackCredits.EMPTY));
+        assertEquals(CreditStands.MOD_AUTHOR, CreditStands.at(LobbyFunction.MOD_AUTHOR_SLOT, List.of(low, high), low, CREDITS));
+        assertEquals("3Leaves", CreditStands.MOD_AUTHOR.account());
+        assertNull(CreditStands.MOD_AUTHOR.id(), "never a stored UUID: the account is looked up");
+        assertNull(CreditStands.MOD_AUTHOR.skin(), "never a stored skin: the one it has now is looked up");
+    }
+
     @Test void warningsWhenCreditsAndStandsDoNotMatch() {
         assertEquals(List.of("有 5 位共同作者，只放了 3 个共同作者展位，后 2 位不会上展位"), messages(CreditStands.warnings(CREDITS, 1, 3)));
         assertEquals(List.of("放了作者展位，但署名里没有作者，展位会空着", "放了共同作者展位，但署名里没有共同作者，展位会空着"),

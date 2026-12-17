@@ -1,18 +1,27 @@
 package dev.rushorrot.core.lobby.plan;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
 /**
- * The stands of a pack's authors ({@link LobbyFunction#AUTHOR_SLOT}) and co-authors ({@link LobbyFunction#COAUTHOR_SLOT})
- * (design 作者展位 3.1, 4): who stands where, and what the workshop warns about when credits and stands do not match.
+ * The credit stands (design 作者展位 3.1, 4): the pack's authors ({@link LobbyFunction#AUTHOR_SLOT}) and co-authors
+ * ({@link LobbyFunction#COAUTHOR_SLOT}), and the mod's own author ({@link LobbyFunction#MOD_AUTHOR_SLOT}): who stands
+ * where, and what the workshop warns about when credits and stands do not match.
  */
 public final class CreditStands {
     private CreditStands() {}
 
     /** The credit stand functions. */
-    public static final List<LobbyFunction> FUNCTIONS = List.of(LobbyFunction.AUTHOR_SLOT, LobbyFunction.COAUTHOR_SLOT);
+    public static final List<LobbyFunction> FUNCTIONS = List.of(LobbyFunction.AUTHOR_SLOT, LobbyFunction.COAUTHOR_SLOT,
+            LobbyFunction.MOD_AUTHOR_SLOT);
+
+    /**
+     * The mod's author, on every {@link LobbyFunction#MOD_AUTHOR_SLOT} whatever the pack credits. Known by account
+     * alone, never by a stored UUID or skin: the camp looks the account up for the skin it has now.
+     */
+    public static final Credit MOD_AUTHOR = new Credit("3Leaves", "3Leaves", null, null);
 
     /**
      * {@code stands} of one function in the order the credits fill them: the archive's order without ranks
@@ -20,11 +29,15 @@ public final class CreditStands {
      */
     public static List<Point> order(List<Point> stands) { return ArchiveStands.order(stands, Map.of()); }
 
-    /** Who {@code function}'s stands credit: the authors or the co-authors. */
-    public static List<Credit> group(LobbyFunction function, PackCredits credits) {
+    /**
+     * Who {@code function}'s stands credit, filled in order: the authors, the co-authors, or the mod's author once for
+     * each of {@code stands} stands.
+     */
+    public static List<Credit> group(LobbyFunction function, PackCredits credits, int stands) {
         return switch (function) {
             case AUTHOR_SLOT -> credits.authors();
             case COAUTHOR_SLOT -> credits.coauthors();
+            case MOD_AUTHOR_SLOT -> Collections.nCopies(stands, MOD_AUTHOR);
             default -> throw new IllegalArgumentException("不是署名展位：" + function);
         };
     }
@@ -34,6 +47,7 @@ public final class CreditStands {
         return switch (function) {
             case AUTHOR_SLOT -> "作者";
             case COAUTHOR_SLOT -> "共同作者";
+            case MOD_AUTHOR_SLOT -> "模组作者";
             default -> throw new IllegalArgumentException("不是署名展位：" + function);
         };
     }
@@ -41,7 +55,7 @@ public final class CreditStands {
     /** Who stands on {@code stand}, one of {@code stands} of {@code function}; null when it stays empty or is not among them. */
     public static Credit at(LobbyFunction function, List<Point> stands, Point stand, PackCredits credits) {
         int place = order(stands).indexOf(stand);
-        var group = group(function, credits);
+        var group = group(function, credits, stands.size());
         return place >= 0 && place < group.size() ? group.get(place) : null;
     }
 
@@ -51,14 +65,15 @@ public final class CreditStands {
      */
     public static List<Point> filled(LobbyFunction function, List<Point> stands, PackCredits credits) {
         var ordered = order(stands);
-        return List.copyOf(ordered.subList(0, Math.min(ordered.size(), group(function, credits).size())));
+        return List.copyOf(ordered.subList(0, Math.min(ordered.size(), group(function, credits, stands.size()).size())));
     }
 
     /**
      * Warnings ({@link ProblemKind#CREDITS}) about {@code credits} against the stands a pack has of each function ({@code authorStands},
      * {@code coauthorStands}): more people than stands leaves the last ones off, stands without anybody stay empty,
-     * and in a pack with any credit stand, people of a group without stands of their own are on none. A pack without
-     * any credit stand is not warned at all: it shows its credits on the credits sign only.
+     * and in a pack with any of the pack's credit stands, people of a group without stands of their own are on none. A
+     * pack without any is not warned at all: it shows its credits on the credits sign only. The mod's author's stands
+     * always have somebody on them, so they are never warned about.
      */
     public static List<Problem> warnings(PackCredits credits, int authorStands, int coauthorStands) {
         var out = new ArrayList<Problem>();

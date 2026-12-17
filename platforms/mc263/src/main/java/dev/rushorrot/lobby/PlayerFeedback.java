@@ -189,6 +189,7 @@ public final class PlayerFeedback {
             case ARCHIVE_SLOT -> Notices.key("档案区") + " · 默认是最快通关榜，右键模型查看他的生涯";
             case AUTHOR_SLOT -> Notices.key("作者展位") + " · 本地图的作者，右键模型看大厅介绍";
             case COAUTHOR_SLOT -> Notices.key("共同作者展位") + " · 本地图的共同作者，右键模型看大厅介绍";
+            case MOD_AUTHOR_SLOT -> Notices.key("模组作者展位") + " · 怪猎速通的作者，右键模型看模组介绍";
             case ARCHIVE_PREV, ARCHIVE_NEXT -> "右键翻到上一轮或下一轮 · 档案区大家一起看";
             case ARCHIVE_INDEX -> "右键打开历届轮次，选一轮让档案区换成那一轮";
             default -> null;

@@ -55,12 +55,15 @@ import xyz.nucleoid.fantasy.RuntimeLevelConfig;
 /**
  * The camp's credit stands (design 作者展位 3) on the production lobby, through a pack installed on the spot: the
  * built-in camp with two author stands (one raised, so it is filled first) and three co-author stands, crediting three
- * authors and two co-authors. The first author is peer A, who is in camp; the first co-author has a UUID whose latest
- * skin the stand-in lookup knows, newer than the one the pack recorded.
+ * authors and two co-authors, and a mod author stand. The first author is peer A, who is in camp; the first co-author
+ * has a UUID whose latest skin the stand-in lookup knows, newer than the one the pack recorded; the mod's author is
+ * known to the stand-in lookup by account alone.
  *
  * <p>Checked, in order: the authors and co-authors on their stands in order, the third author left off and the third
  * co-author stand empty; the plaques (the name in its role's colour, the role, and 当前在线 under A's name); what
- * they hold; the looked-up skin and the default one; the introduction a right click opens, and a left click swallowed;
+ * they hold; the looked-up skin and the default one; the mod's author on their stand with the skin their account was
+ * looked up to have, their plaque, book and the mod's introduction; the introduction a right click opens, and a left
+ * click swallowed;
  * A coming close: the greeting (the enchanting table's sound, a gust of runes, a wave of the book), every statue of A
  * turning head and body to A rather than B, the runes running to A, the statue crouching while A sneaks and waving
  * when A swings; A walking off: the statue turns to B, no longer copies A, and runes swirl into the books, more for an
@@ -73,6 +76,10 @@ public final class CreditBoothGameTest {
     private static final String DESCRIPTION = "一座只为测试作者展位而建的营地。";
     private static final PlayerSkin RECORDED = new PlayerSkin("recorded-skin", null);
     private static final PlayerSkin FRESH = new PlayerSkin("fresh-skin", "fresh-signature");
+    private static final PlayerSkin MOD_AUTHOR_SKIN = new PlayerSkin("mod-author-skin", "mod-author-signature");
+    private static final UUID MOD_AUTHOR_ID = UUID.nameUUIDFromBytes("credit-test:3Leaves".getBytes(StandardCharsets.UTF_8));
+    /** The mod author's statue: the stands are filled authors, co-authors, then the mod's author. */
+    private static final int MOD_AUTHOR = 4;
 
     @GameTest(maxTicks = 40000)
     public void creditStandsShowThePacksAuthors(GameTestHelper test) {
@@ -84,8 +91,9 @@ public final class CreditBoothGameTest {
         f.a.login(sequence); f.b.login(sequence);
         sequence.thenExecute(() -> {
                     test.assertTrue(f.booths().occupants().isEmpty(), "The built-in camp has no credit stands");
-                    // Never Mojang: only the first co-author's UUID has a newer skin.
-                    ProfileLookup.override(new ProfileLookup.Resolver(null,
+                    // Never Mojang: only the first co-author's UUID has a newer skin, and only the mod's author's account is known.
+                    ProfileLookup.override(new ProfileLookup.Resolver(
+                            account -> account.equals("3Leaves") ? Optional.of(new ProfileLookup.Found(MOD_AUTHOR_ID, MOD_AUTHOR_SKIN)) : Optional.empty(),
                             id -> id.equals(f.coauthorId) ? Optional.of(new ProfileLookup.Found(id, FRESH)) : Optional.empty()));
                 })
                 .thenExecute(f::openScratch)
@@ -103,13 +111,19 @@ public final class CreditBoothGameTest {
                 .thenWaitUntil(() -> f.await(LobbyAdmin.progress(f.server).isEmpty()
                         && LobbyWorld.open(f.server).installation().orElseThrow().seq() != f.before, "Switched to the credits pack"))
                 .thenExecute(() -> { f.teleport(f.a, f.away()); f.teleport(f.b, f.front()); })
-                .thenWaitUntil(() -> f.await(f.booths().occupants().size() == 4 && f.caughtUp(), "Both peers see the four filled stands"))
+                .thenWaitUntil(() -> f.await(f.booths().occupants().size() == 5 && f.caughtUp(), "Both peers see the five filled stands"))
                 .thenWaitUntil(() -> f.await(f.skin(f.b, 2).map(FRESH.value()::equals).orElse(false), "The looked-up skin replaces the recorded one"))
                 .thenWaitUntil(() -> f.await(f.lines(f.b, 0).size() == 3, "Close by, the plaques show the role and that A is online"))
                 .thenExecute(f::checkStands)
                 .thenExecute(f::checkPlaques)
                 .thenExecute(f::checkHeld)
                 .thenExecute(f::checkSkins)
+                // ---- The mod's author ----
+                .thenWaitUntil(() -> f.await(f.skin(f.b, MOD_AUTHOR).map(MOD_AUTHOR_SKIN.value()::equals).orElse(false),
+                        "The mod's author wears the skin their account was looked up to have"))
+                .thenExecute(() -> f.teleport(f.b, f.statueFeet(MOD_AUTHOR).add(0, 0, 2)))
+                .thenWaitUntil(() -> f.await(f.lines(f.b, MOD_AUTHOR).size() == 2, "Close by, the mod author's plaque shows the role"))
+                .thenExecute(f::checkModAuthor)
                 // ---- The introduction ----
                 .thenExecute(f::clickStatue)
                 .thenExecute(f::leftClickStatue)
@@ -172,7 +186,7 @@ public final class CreditBoothGameTest {
                     test.assertTrue(f.booths().view(f.b.player).isEmpty(), "B is shown no credit statue");
                     f.b.disconnect();
                     try { Files.deleteIfExists(f.pack); } catch (IOException ignored) {}
-                    System.out.println("CREDIT_BOOTHS_PASS: order, plaques, held books, skins, introduction, greeting, turning, mirroring, runes, replay, presence, rollback");
+                    System.out.println("CREDIT_BOOTHS_PASS: order, plaques, held books, skins, mod author, introduction, greeting, turning, mirroring, runes, replay, presence, rollback");
                 })
                 .thenSucceed();
     }
@@ -189,8 +203,8 @@ public final class CreditBoothGameTest {
         PackContents base;
         Path pack;
         int before;
-        /** The author stands, the raised one first, and the co-author stands as placed. */
-        final List<Point> authorStands = new ArrayList<>(), coauthorStands = new ArrayList<>();
+        /** The author stands, the raised one first, the co-author stands as placed, and the one mod author stand. */
+        final List<Point> authorStands = new ArrayList<>(), coauthorStands = new ArrayList<>(), modAuthorStands = new ArrayList<>();
 
         Fixture(GameTestHelper test) {
             this.test = test; server = test.getLevel().getServer();
@@ -229,7 +243,10 @@ public final class CreditBoothGameTest {
             scratchChunks = new ChunkWarmup(scratch.asLevel(), base.manifest().bounds());
         }
 
-        /** The built-in camp plus two author stands (the first raised on a stone block) and three co-author stands, all facing south. */
+        /**
+         * The built-in camp plus two author stands (the first raised on a stone block), three co-author stands and a
+         * mod author stand, all facing south.
+         */
         void writePack() {
             var level = scratch.asLevel();
             var bounds = base.manifest().bounds();
@@ -247,16 +264,18 @@ public final class CreditBoothGameTest {
             };
             var away = new Point(central.x() + 12, central.y(), central.z(), 0);
             var taken = new ArrayList<Cell>();
-            for (int i = 0; i < 5; i++) taken.add(FallbackSites.find(plan, away, taken, ground).orElseThrow(() -> new AssertionError("No room for the stands")));
+            for (int i = 0; i < 6; i++) taken.add(FallbackSites.find(plan, away, taken, ground).orElseThrow(() -> new AssertionError("No room for the stands")));
             var raised = taken.getFirst();
             level.setBlock(new BlockPos(raised.x(), raised.y(), raised.z()), Blocks.STONE.defaultBlockState(), 3);
             authorStands.add(new Point(raised.x() + .5, raised.y() + 1, raised.z() + .5, 0));
             authorStands.add(new Point(taken.get(1).x() + .5, taken.get(1).y(), taken.get(1).z() + .5, 0));
             for (int i = 2; i < 5; i++) coauthorStands.add(new Point(taken.get(i).x() + .5, taken.get(i).y(), taken.get(i).z() + .5, 0));
+            modAuthorStands.add(new Point(taken.get(5).x() + .5, taken.get(5).y(), taken.get(5).z() + .5, 0));
             var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
             points.putAll(plan.points());
             points.put(LobbyFunction.AUTHOR_SLOT, List.copyOf(authorStands));
             points.put(LobbyFunction.COAUTHOR_SLOT, List.copyOf(coauthorStands));
+            points.put(LobbyFunction.MOD_AUTHOR_SLOT, List.copyOf(modAuthorStands));
             var changed = new LobbyPlan(bounds, plan.triggers(), plan.models(), points, plan.zones(), plan.altarLights(), plan.texts(), plan.seats());
             var m = base.manifest();
             var manifest = new PackManifest(m.format(), "credit-test", PACK_NAME, credits(), 1, m.created(), m.modVersion(),
@@ -284,10 +303,11 @@ public final class CreditBoothGameTest {
         /** Twelve blocks north of A's statue: in camp, but out of its reach. */
         Vec3 away() { return statueFeet(0).add(0, 0, -12); }
 
-        /** The filled stands in the booths' order: the authors' first, then the co-authors'. */
+        /** The filled stands in the booths' order: the authors' first, then the co-authors', then the mod author's. */
         List<Point> filled() {
             var out = new ArrayList<>(CreditStands.filled(LobbyFunction.AUTHOR_SLOT, authorStands, credits()));
             out.addAll(CreditStands.filled(LobbyFunction.COAUTHOR_SLOT, coauthorStands, credits()));
+            out.addAll(modAuthorStands);
             return out;
         }
 
@@ -355,16 +375,16 @@ public final class CreditBoothGameTest {
 
         void checkStands() {
             var occupants = booths().occupants();
-            test.assertValueEqual(occupants.stream().map(o -> o.credit().name()).toList(), List.of("小叶", "Ghost", "阿明", "Bob"),
-                    "Authors then co-authors in order; the third author has no stand");
+            test.assertValueEqual(occupants.stream().map(o -> o.credit().name()).toList(), List.of("小叶", "Ghost", "阿明", "Bob", "3Leaves"),
+                    "Authors, co-authors in order, then the mod's author; the third author has no stand");
             test.assertValueEqual(occupants.getFirst().point(), authorStands.getFirst(), "The raised author stand is filled first");
             test.assertValueEqual(occupants.stream().map(CreditBooths.Occupant::point).toList(), filled(), "Each on its stand in fill order");
             var empty = coauthorStands.stream().filter(p -> !filled().contains(p)).toList();
             test.assertValueEqual(empty.size(), 1, "One co-author stand is left over");
             test.assertTrue(occupants.getFirst().online() && occupants.stream().skip(1).noneMatch(CreditBooths.Occupant::online), "Only A is online");
             for (var peer : List.of(a, b)) {
-                test.assertValueEqual(booths().view(peer.player).size(), 4, "Four statues for " + peer.profile.name());
-                for (int i = 0; i < 4; i++) {
+                test.assertValueEqual(booths().view(peer.player).size(), 5, "Five statues for " + peer.profile.name());
+                for (int i = 0; i < 5; i++) {
                     var spawn = spawn(peer, i);
                     test.assertValueEqual(spawn.getType(), EntityTypes.MANNEQUIN, "A statue is a mannequin");
                     test.assertTrue(new Vec3(spawn.getX(), spawn.getY(), spawn.getZ()).distanceToSqr(statueFeet(i)) < 1e-6, "Statue " + i + " on its stand");
@@ -416,6 +436,36 @@ public final class CreditBoothGameTest {
             test.assertTrue(ghost.partialProfile().properties().get("textures").isEmpty(), "No skin of its own");
             test.assertValueEqual(profile(b, 2).orElseThrow().partialProfile().id(), coauthorId, "The co-author's own UUID");
             test.assertValueEqual(profile(b, 0).orElseThrow().partialProfile().id(), a.profile.id(), "A's own UUID");
+        }
+
+        /**
+         * The mod's author, looked at by B from just in front: the plaque in gold, a written book titled with the mod's
+         * name, known by the UUID the lookup found though not online; a right click opens the mod's introduction.
+         */
+        void checkModAuthor() {
+            test.assertValueEqual(lines(b, MOD_AUTHOR), List.of("3Leaves", "怪猎速通模组作者"), "The mod author's plaque");
+            test.assertValueEqual(colour(plaqueText(b, MOD_AUTHOR), "3Leaves"), Optional.of(TextColor.fromLegacyFormat(ChatFormatting.GOLD)),
+                    "The mod author's name is gold");
+            var held = worn(b, MOD_AUTHOR);
+            test.assertValueEqual(held.keySet(), Set.of(EquipmentSlot.MAINHAND), "The mod's author holds one thing");
+            var book = held.get(EquipmentSlot.MAINHAND);
+            test.assertTrue(book.is(Items.WRITTEN_BOOK), "The mod's author holds a written book");
+            var content = book.get(DataComponents.WRITTEN_BOOK_CONTENT);
+            test.assertValueEqual(content.title().raw(), "怪猎速通", "Titled with the mod's name");
+            test.assertValueEqual(content.author(), "3Leaves", "Signed by the mod's author");
+            test.assertTrue(!booths().occupants().get(MOD_AUTHOR).online(), "Not online");
+            int id = statue(b, MOD_AUTHOR);
+            int shown = b.client.packets(ClientboundShowDialogPacket.class).size();
+            b.player.connection.handleInteract(new ServerboundInteractPacket(id, InteractionHand.MAIN_HAND, new Vec3(0, 1, 0), false));
+            var dialogs = b.client.packets(ClientboundShowDialogPacket.class);
+            test.assertValueEqual(dialogs.size(), shown + 1, "One dialog opens");
+            if (!(dialogs.getLast().dialog().value() instanceof NoticeDialog notice)) throw new AssertionError("A notice: " + dialogs.getLast());
+            test.assertValueEqual(notice.common().title().getString(), "怪猎速通", "Titled with the mod's name");
+            var text = notice.common().body().stream().filter(body -> body instanceof PlainMessage).map(body -> ((PlainMessage) body).contents().getString())
+                    .reduce("", String::concat);
+            for (var line : List.of("版本 v", "模组作者：3Leaves"))
+                test.assertTrue(text.contains(line), "The mod's introduction says " + line + ": " + text);
+            test.assertTrue(!text.contains(PACK_NAME), "Nothing of the lobby: " + text);
         }
 
         /** B right-clicks A's statue from just in front of it: the introduction opens. */
@@ -531,7 +581,7 @@ public final class CreditBoothGameTest {
         void checkRestatement() {
             var packets = booths().restatement(b.player);
             var ids = new ArrayList<Integer>();
-            for (int i = 0; i < 4; i++) { ids.add(statue(b, i)); ids.add(plaqueOf(b, i)); }
+            for (int i = 0; i < 5; i++) { ids.add(statue(b, i)); ids.add(plaqueOf(b, i)); }
             for (int id : ids) {
                 test.assertValueEqual(packets.stream().filter(p -> p instanceof ClientboundAddEntityPacket s && s.getId() == id).count(), 1L,
                         "Entity " + id + " is restated once");

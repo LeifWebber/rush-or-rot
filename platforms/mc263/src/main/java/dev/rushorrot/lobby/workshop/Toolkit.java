@@ -385,9 +385,10 @@ public final class Toolkit {
     /**
      * Who stands on the credit stand {@code stand} by the draft's credits as they are now (design 作者展位 4), placed
      * among the loaded stands of its function as the lobby will place them ({@link CreditStands#order}); null
-     * outside a draft.
+     * outside a draft. A mod author stand always has the mod's author on it.
      */
     static String creditText(ServerPlayer player, ArmorStand stand, LobbyFunction function) {
+        if (function == LobbyFunction.MOD_AUTHOR_SLOT) return "这里站着模组作者 " + CreditStands.MOD_AUTHOR.name() + "，与署名无关";
         var draft = Workshop.get(player.level().getServer()).flatMap(w -> w.buildingIn(player)).orElse(null);
         if (draft == null) return null;
         var points = new ArrayList<Point>();

@@ -12,7 +12,7 @@ class LobbyFunctionTest {
         // A pack missing one of these does not install; every required function added since declares a stand-in.
         assertEquals(withoutStandIn, EnumSet.copyOf(Arrays.stream(values())
                 .filter(f -> f.required() && f.fallback() == Fallback.NONE).toList()));
-        assertEquals(30, values().length);
+        assertEquals(31, values().length);
     }
     @Test void idsAreUniqueAndRoundTrip() {
         var ids = new HashSet<String>();
@@ -52,7 +52,7 @@ class LobbyFunctionTest {
         assertEquals(Set.of(Binding.POINT), ARCHIVE_SLOT.bindings());
         assertEquals(Set.of(Binding.TEXT), ARCHIVE_TITLE.bindings());
         assertEquals(Integer.MAX_VALUE, RULES.max());
-        for (var stand : List.of(AUTHOR_SLOT, COAUTHOR_SLOT)) {
+        for (var stand : List.of(AUTHOR_SLOT, COAUTHOR_SLOT, MOD_AUTHOR_SLOT)) {
             assertFalse(stand.required(), stand.id());
             assertEquals(0, stand.min(), stand.id());
             assertEquals(Set.of(Binding.POINT), stand.bindings());
@@ -60,5 +60,6 @@ class LobbyFunctionTest {
         }
         assertEquals(8, AUTHOR_SLOT.max());
         assertEquals(32, COAUTHOR_SLOT.max());
+        assertEquals(4, MOD_AUTHOR_SLOT.max());
     }
 }
