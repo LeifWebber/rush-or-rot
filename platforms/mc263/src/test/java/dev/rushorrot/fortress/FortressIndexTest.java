@@ -212,6 +212,30 @@ class FortressIndexTest {
         assertEquals(FortressSearch.NONE, settle(centre(0, 3), centre(0, 5), 100));
     }
 
+    @Test void aReadPendingTooLongIsCancelledCountedAsFailedAndAskedAgainAfterThePause() {
+        var own = start(0, 0);
+        double x = centre(0, 3), z = centre(0, 5);
+        nether.held.add(own);
+        index.search(x, 64, z);
+        index.tick();
+        assertEquals(List.of(own), nether.reads.stream().filter(own::equals).toList(), "Its read starts on the first tick");
+        for (int i = 1; i < FortressIndex.READ_TIMEOUT_TICKS; i++) index.tick();
+        assertTrue(nether.cancelled.isEmpty(), "Not given up before the timeout");
+        index.tick();
+        assertEquals(List.of(own), nether.cancelled, "Given up once, at the timeout");
+        assertEquals(java.util.Optional.empty(), index.outcome(own), "A failure, not an outcome");
+        assertEquals(0, index.reading());
+        nether.held.clear();
+        // The pause: searched every tick, the candidate is not asked for again yet.
+        for (int i = 0; i < FortressIndex.RETRY_TICKS; i++) { index.search(x, 64, z); index.tick(); }
+        assertEquals(1, nether.reads.stream().filter(own::equals).count(), "Not read again within the pause");
+        assertEquals(1, nether.cancelled.size());
+        for (int i = 0; i < FortressIndex.RECHECK_TICKS + 2; i++) { index.search(x, 64, z); index.tick(); }
+        assertEquals(2, nether.reads.stream().filter(own::equals).count(), "Read again once the pause is over");
+        assertEquals(FortressSearch.NONE, settle(x, z, 100));
+        assertEquals(java.util.Optional.of(FortressIndex.NOT_FORTRESS), index.outcome(own));
+    }
+
     @Test void closingGivesUpTheReadsInFlight() {
         nether.held.add(start(0, 0));
         index.search(centre(0, 3), 64, centre(0, 5));

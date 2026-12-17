@@ -258,6 +258,15 @@ public final class Notices {
      * server opened (a chest menu, the witch's trades) covers the bar, so the line waits there without ageing and
      * shows its full seconds once the player is back in the world; nothing is moved to chat.
      */
+    /**
+     * Whether a {@link #hint}, {@link #hintNext} or {@link #hintLast} line is on {@code hints} now: a one-shot line of
+     * another source and the same tier waits for them to fade rather than share their three seconds unseen.
+     */
+    public static boolean speaking(LobbyHints hints, long nowMillis) {
+        return hints.offered("notice", nowMillis).isPresent() || hints.offered("notice~next", nowMillis).isPresent()
+                || hints.offered("notice~~", nowMillis).isPresent();
+    }
+
     public static void hint(ServerPlayer player, String markup) {
         if (!online(player)) return;
         var router = LobbyInteractions.get(player.level().getServer()).orElse(null);

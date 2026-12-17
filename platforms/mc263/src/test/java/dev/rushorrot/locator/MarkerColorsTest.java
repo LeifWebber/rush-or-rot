@@ -72,32 +72,43 @@ class MarkerColorsTest {
         assertEquals(0xFF, Math.max(rose >> 16 & 0xFF, Math.max(rose >> 8 & 0xFF, rose & 0xFF)), "Brightness kept");
     }
 
-    @Test void aPurplishColourIsPushedToTheNearerEdgeOfTwoFiftyToThreeThirtyDegrees() {
-        int purple = MarkerColors.END_BAND.avoid(MarkerColors.END_PURPLE); // 275°: nearer the blue edge
-        assertTrue(MarkerColors.hue(purple) <= 250.01f && MarkerColors.hue(purple) > 240, Float.toString(MarkerColors.hue(purple)));
-        int magenta = MarkerColors.END_BAND.avoid(0xFF40D0); // 311°: nearer the rose edge
-        assertTrue(MarkerColors.hue(magenta) >= 329.99f && MarkerColors.hue(magenta) < 340, Float.toString(MarkerColors.hue(magenta)));
+    @Test void aPurplishColourLeavesForTheBlueSideSinceTheRoseSideIsKeptOnThroughRed() {
+        int purple = MarkerColors.avoid(MarkerColors.END_PURPLE); // 275°: 25° from 250°, 160° round to 75°
+        assertTrue(MarkerColors.hue(purple) <= 250.01f && MarkerColors.hue(purple) > 245, Float.toString(MarkerColors.hue(purple)));
+        // 311°: nearer the End band's own rose edge (330°), but past it the fortress band goes on: 61° to 250° is nearest.
+        int magenta = MarkerColors.avoid(0xFF40D0);
+        assertTrue(MarkerColors.hue(magenta) <= 250.01f && MarkerColors.hue(magenta) > 245, Float.toString(MarkerColors.hue(magenta)));
+        assertEquals(0xFF, Math.max(magenta >> 16 & 0xFF, Math.max(magenta >> 8 & 0xFF, magenta & 0xFF)), "Brightness kept");
     }
 
-    @Test void aGoldishColourIsPushedToTheNearerEdgeOfFiveToSeventyFiveDegrees() {
-        int gold = MarkerColors.GOLD_BAND.avoid(MarkerColors.GOLD);
-        assertFalse(MarkerColors.GOLD_BAND.contains(MarkerColors.hue(gold)), Integer.toHexString(gold));
-        int orange = MarkerColors.GOLD_BAND.avoid(0xFF8000); // 30°: nearer the red edge
-        assertTrue(MarkerColors.hue(orange) <= 5.01f && MarkerColors.hue(orange) > 0, Float.toString(MarkerColors.hue(orange)));
-        assertEquals(0xFF, orange >> 16 & 0xFF, "Brightness kept");
-        int yellow = MarkerColors.GOLD_BAND.avoid(0xFFFF00); // 60°: nearer the green edge
+    @Test void aGoldishColourLeavesForTheGreenSideSinceTheRedSideIsKeptForTheFortresses() {
+        int gold = MarkerColors.avoid(MarkerColors.GOLD); // 40°
+        assertFalse(MarkerColors.reserved(MarkerColors.hue(gold)), Integer.toHexString(gold));
+        assertTrue(MarkerColors.hue(gold) >= 74.99f && MarkerColors.hue(gold) < 80, Float.toString(MarkerColors.hue(gold)));
+        // 30°: nearer gold's own red edge (5°), but the fortress band lies past it: 45° to 75° is nearest.
+        int orange = MarkerColors.avoid(0xFF8000);
+        assertTrue(MarkerColors.hue(orange) >= 74.99f && MarkerColors.hue(orange) < 80, Float.toString(MarkerColors.hue(orange)));
+        assertEquals(0xFF, Math.max(orange >> 16 & 0xFF, Math.max(orange >> 8 & 0xFF, orange & 0xFF)), "Brightness kept");
+        int yellow = MarkerColors.avoid(0xFFFF00); // 60°: nearer the green edge
         assertTrue(MarkerColors.hue(yellow) >= 74.99f && MarkerColors.hue(yellow) < 80, Float.toString(MarkerColors.hue(yellow)));
     }
 
-    @Test void coloursOutsideTheBandOrOnItsEdgeAndGreysStayAsTheyAre() {
-        for (int rgb : new int[] {0x0000FF, 0x00FF00, 0xFF0000, 0xAA00FF, 0x808080, 0xFFFFFF, 0x000000}) {
-            assertEquals(rgb, MarkerColors.GOLD_BAND.avoid(rgb), Integer.toHexString(rgb));
+    @Test void coloursClearOfEveryBandOrOnTheOuterEdgesAndGreysStayAsTheyAre() {
+        for (int rgb : new int[] {0x0000FF, 0x00FF00, 0x00FFFF, 0x808080, 0xFFFFFF, 0x000000}) {
+            assertEquals(rgb, MarkerColors.avoid(rgb), Integer.toHexString(rgb));
         }
-        // Exactly 5° and 75°: on the band's edges, which are outside.
-        assertEquals(5f, MarkerColors.hue(0xCC1100), 1e-3);
-        assertEquals(0xCC1100, MarkerColors.GOLD_BAND.avoid(0xCC1100));
+        // Exactly 75° and 250°: the outer edges of the hues kept, which are outside.
         assertEquals(75f, MarkerColors.hue(0x99CC00), 1e-3);
-        assertEquals(0x99CC00, MarkerColors.GOLD_BAND.avoid(0x99CC00));
+        assertEquals(0x99CC00, MarkerColors.avoid(0x99CC00));
+        assertEquals(250f, MarkerColors.hue(0x2200CC), 1e-3);
+        assertEquals(0x2200CC, MarkerColors.avoid(0x2200CC));
+        // An edge between two bands is inside the next: 5°, gold's red edge, is the fortresses', and pure red too.
+        assertEquals(5f, MarkerColors.hue(0xCC1100), 1e-3);
+        for (int rgb : new int[] {0xCC1100, 0xFF0000, 0xAA00FF}) {
+            int moved = MarkerColors.avoid(rgb);
+            assertNotEquals(rgb, moved, Integer.toHexString(rgb));
+            assertFalse(MarkerColors.reserved(MarkerColors.hue(moved)), Integer.toHexString(rgb) + " -> " + Integer.toHexString(moved));
+        }
     }
 
     @Test void theVanillaColourIsTheClientsDefaultFromTheUuid() {

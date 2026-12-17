@@ -7,16 +7,15 @@ import org.junit.jupiter.api.Test;
 class LobbyHintsTest {
     @Test void aBearingYieldsToEverySayingLineAndComesBackAfter() {
         var hints = new LobbyHints();
-        hints.offer("ready", LobbyHints.Priority.READY, "准备", 10_000);
         hints.offer("bearing", LobbyHints.Priority.BEARING, "下界要塞", 10_000);
-        assertEquals(Optional.of("下界要塞"), hints.current(0), "Above the camp's ready line");
-        for (var above : java.util.List.of(LobbyHints.Priority.ITEM, LobbyHints.Priority.PROGRESS, LobbyHints.Priority.NOTICE)) {
+        assertEquals(Optional.of("下界要塞"), hints.current(0));
+        for (var above : LobbyHints.Priority.values()) {
+            if (above == LobbyHints.Priority.BEARING) continue;
             hints.flash("line", above, "说点什么", 100);
             assertEquals(Optional.of("说点什么"), hints.current(50), "Below " + above);
             assertEquals(Optional.of("下界要塞"), hints.current(100), "Back once " + above + " has faded");
         }
-        assertTrue(LobbyHints.Priority.READY.compareTo(LobbyHints.Priority.BEARING) < 0
-                && LobbyHints.Priority.BEARING.compareTo(LobbyHints.Priority.ITEM) < 0, "Between READY and ITEM");
+        assertEquals(0, LobbyHints.Priority.BEARING.ordinal(), "The lowest of all");
     }
 
     @Test void ongoingLinesGoOutAtOnceThenOnlyOnRefreshTicks() {

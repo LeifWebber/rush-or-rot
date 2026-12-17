@@ -145,9 +145,16 @@ public final class TotemFortressGuideGameTest {
             script.step(server, clients);
             test.assertTrue(pointsAt(alice, r), "The item gone: the revealed fortress");
             test.assertTrue(script.cue(a).isEmpty(), "Not spent yet as far as the round knows");
+            // A line of Notices' own is on the bar as the round takes the spending in (the totem's save, say): the
+            // one-shot line waits behind it rather than share its seconds unseen.
+            script.hints(a).offer("notice", LobbyHints.Priority.NOTICE, "图腾救了你一命", Script.now() + NOTICE_LEASE_MILLIS);
             script.put(alice, ParticipantRole.HUMAN_ACTIVE, 0);
             script.step(server, clients);
-            test.assertValueEqual(script.cue(a), Optional.of(TotemFortressText.SPENT), "Spent: said once the round has it");
+            test.assertTrue(script.cue(a).isEmpty(), "Not shown while the notice line is still up");
+        }).thenWaitUntil(() -> test.assertValueEqual(script.cue(alice.player()), Optional.of(TotemFortressText.SPENT),
+                "Spent: said once the round has it and the notice line has faded")).thenExecute(() -> {
+            var a = alice.player();
+            test.assertTrue(script.hints(a).offered("notice", Script.now()).isEmpty(), "Only after the notice line expired");
             test.assertTrue(script.line(a).isEmpty(), "No line without a totem");
 
             // Otto, in the overworld with two totems and none in hand, comes into the nether.
@@ -177,6 +184,9 @@ public final class TotemFortressGuideGameTest {
             test.assertTrue(saw(otto, "UNTRACK"), "And the bowtie with it");
         }).thenSucceed();
     }
+
+    /** A {@code Notices} line short enough to fade within the test, long enough to stand through the step that follows. */
+    private static final long NOTICE_LEASE_MILLIS = 100;
 
     private static ItemStack totem() { return RevivalTotems.offered(List.of("测试用")); }
 

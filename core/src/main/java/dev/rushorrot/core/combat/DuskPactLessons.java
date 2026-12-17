@@ -29,7 +29,8 @@ public final class DuskPactLessons {
     /**
      * The line that falls due when the countdown runs from {@code previous} to {@code current} seconds left, or -1.
      * Line i is due when the countdown crossed its threshold T (from above T to T or below) and is still above
-     * T - {@link #GAP}; so a jump past the whole window, or into the middle of it from far away, tells nothing.
+     * T - {@link #GAP}; so a jump past the whole window tells nothing, and one that lands inside a line's window tells
+     * that line alone, never the lines it skipped.
      * The windows do not overlap, so at most one line is due.
      */
     public static int due(long previous, long current) {

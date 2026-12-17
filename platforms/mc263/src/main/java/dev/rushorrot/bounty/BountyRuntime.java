@@ -100,7 +100,8 @@ public final class BountyRuntime {
      * the life becomes the top bounty (a fate totem's gain, {@code TotemHerald}), which the notice would otherwise push
      * off the action bar. True when the caller is to say it: the board last saw this life below the top and the notice
      * is no repeat within its interval; its sound then plays here. Either way the board's next look takes the new top
-     * bounty silently. False, telling nothing, when the board has not seen this life yet: it tells the notice itself.
+     * bounty silently. False when the board has not seen this life yet: nothing is told then, here or by the board,
+     * which takes a life it first sees as its baseline.
      */
     public static boolean takeLeaderNotice(ServerPlayer player, int life) {
         var binding = BINDINGS.get(player.level().getServer());

@@ -174,6 +174,40 @@ public final class FortressSpawnerGameTest {
             script.saving = false;
             FortressSpawners.tick(server);
             test.assertTrue(script.reports.contains(place(waiting)), "Taken on a later tick");
+            // Taken, but its event dropped before it committed (a refused write, a recovery): offered again every
+            // tick until the committed round holds it, then no more.
+            var dropped = f.a.below(4);
+            spawner(level, dropped, EntityTypes.BLAZE);
+            script.dropping = true;
+            level.setBlockAndUpdate(dropped, Blocks.NETHER_BRICKS.defaultBlockState());
+            for (int i = 0; i < 3; i++) FortressSpawners.tick(server);
+            test.assertValueEqual(script.offered(place(dropped)), 3L, "Offered again every tick while the round does not hold it");
+            test.assertFalse(script.reports.contains(place(dropped)), "Not committed yet");
+            script.dropping = false;
+            // The tick that commits it, then the one that sees it committed.
+            FortressSpawners.tick(server);
+            FortressSpawners.tick(server);
+            test.assertTrue(script.reports.contains(place(dropped)), "Committed");
+            long settled = script.offered(place(dropped));
+            for (int i = 0; i < 3; i++) FortressSpawners.tick(server);
+            test.assertValueEqual(script.offered(place(dropped)), settled, "No longer offered once the committed round holds it");
+            test.assertValueEqual(script.reports.stream().filter(place(dropped)::equals).count(), 1L, "Recorded once");
+
+            // World generation's worker threads reach the same hook: a change off the server thread is no removal.
+            var stray = f.a.below(5);
+            spawner(level, stray, EntityTypes.BLAZE);
+            var worker = new Thread(() -> FortressSpawners.blockChanged(level, stray, Blocks.SPAWNER.defaultBlockState(),
+                    Blocks.AIR.defaultBlockState()), "fixture-worldgen");
+            worker.start();
+            try { worker.join(); }
+            catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new IllegalStateException(error); }
+            FortressSpawners.tick(server);
+            FortressSpawners.tick(server);
+            test.assertValueEqual(script.offered(place(stray)), 0L, "A change off the server thread is not reported");
+            // The very same call on the server thread is.
+            FortressSpawners.blockChanged(level, stray, Blocks.SPAWNER.defaultBlockState(), Blocks.AIR.defaultBlockState());
+            FortressSpawners.tick(server);
+            test.assertTrue(script.reports.contains(place(stray)), "On the server thread the same call is reported");
 
             // A monster's creeper blast beside the last spawner: the ground goes, the spawner stays.
             var centre = Vec3.atCenterOf(f.beside);
@@ -285,12 +319,19 @@ public final class FortressSpawnerGameTest {
         catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new IllegalStateException(error); }
     }
 
-    /** The round, as far as its broken spawners go: each report commits at once unless the round is saving. */
+    /**
+     * The round, as far as its broken spawners go: each report commits at once unless the round is saving (refused) or
+     * dropping (taken, never committed).
+     */
     private static final class Script implements FortressSpawners.Access {
         final UUID roundId;
         NetherFortresses fortresses = NetherFortresses.EMPTY;
         boolean saving;
+        /** The round takes each report but commits none of them, as when its queued event is dropped after all. */
+        boolean dropping;
         final List<StructurePlace> reports = new ArrayList<>();
+        /** Every report the round took, committed or not. */
+        final List<StructurePlace> taken = new ArrayList<>();
 
         Script(UUID roundId) { this.roundId = roundId; }
 
@@ -299,11 +340,15 @@ public final class FortressSpawnerGameTest {
                     new LinkedHashMap<>(), false, false, null, new RoundCommons(Map.of(), 0, EndPortals.EMPTY, fortresses), false, List.of());
         }
 
+        long offered(StructurePlace place) { return taken.stream().filter(place::equals).count(); }
+
         @Override public Optional<UUID> netherRound(ServerLevel level) { return FortressSpawners.roundNether(level).filter(roundId::equals); }
         @Override public Optional<RoundSnapshot> snapshot() { return Optional.of(round()); }
         @Override public boolean report(UUID round, StructurePlace place) {
             if (!round.equals(roundId)) return true;
             if (saving) return false;
+            taken.add(place);
+            if (dropping) return true;
             var next = FortressReveal.recordBrokenSpawner(round(), place);
             if (next != fortresses) reports.add(place);
             fortresses = next;

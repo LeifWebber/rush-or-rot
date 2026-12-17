@@ -52,9 +52,10 @@ import net.minecraft.world.phys.Vec3;
  * nether, and spares a fortress's spawners from what a monster player sets off.
  *
  * <p><b>Removals.</b> Every block change of a loaded level ends in {@code ServerLevel.updatePOIOnBlockStateChange}
- * ({@link #blockChanged}); a spawner replaced by anything else in a round's nether is reported to the round
- * ({@link Access#report}) on the next tick, and again every tick while the round takes no event; a round's end or a stop
- * drops what is still unreported. This holds from the moment the round's worlds exist, whether anyone searches or not.
+ * ({@link #blockChanged}), and so does world generation's on its worker threads, which is left out; a spawner replaced
+ * by anything else in a round's nether is reported to the round ({@link Access#report}) on the next tick, and again
+ * every tick until the round's committed record holds it (an event queued can still be dropped by a refused write or a
+ * recovery); a round's end or a stop drops what is still unreported. This holds from the moment the round's worlds exist, whether anyone searches or not.
  * Until a removal commits it is remembered here, so a search sees it at once.
  *
  * <p><b>Reading the nether.</b> The index reads a candidate's structure start ({@link LevelReader}): from the chunk itself
@@ -85,8 +86,8 @@ public final class FortressSpawners {
     }
 
     /**
-     * The round {@code level} is the nether of, from the moment its worlds exist, ready or not: what the round runtime
-     * answers {@link Access#netherRound} with. Never the camp, a workshop, or another dimension of the round.
+     * The round {@code level} is the nether of, from the moment its worlds exist until they begin to close: what the round
+     * runtime answers {@link Access#netherRound} with. Never the camp, a workshop, or another dimension of the round.
      */
     public static Optional<UUID> roundNether(ServerLevel level) {
         return dev.rushorrot.world.RoundWorldBundle.roundOf(level)
@@ -149,10 +150,15 @@ public final class FortressSpawners {
     /**
      * {@code ServerLevel.updatePOIOnBlockStateChange}: the block at {@code pos} of {@code level} just went from
      * {@code before} to {@code after}. A spawner replaced by anything else in a round's nether is kept and reported.
-     * Called for every block change of every loaded level, so the spawner test comes first.
+     * Called for every block change of every loaded level and every block world generation writes, so the spawner test
+     * comes first.
      */
     public static void blockChanged(ServerLevel level, BlockPos pos, BlockState before, BlockState after) {
         if (!before.is(Blocks.SPAWNER) || after.is(Blocks.SPAWNER)) return;
+        // World generation comes here too, on its worker threads (WorldGenRegion.setBlock), when a later structure or
+        // feature overwrites a spawner. Nothing here is synchronised, and such a spawner never stood in the world: a
+        // fortress's planned place left without one is found when its chunk loads (FortressIndex's loaded check).
+        if (!level.getServer().isSameThread()) return;
         var spawners = INSTANCES.get(level.getServer());
         if (spawners == null) return;
         spawners.access.netherRound(level).ifPresent(round -> spawners.lose(round, place(pos)));
@@ -296,18 +302,31 @@ public final class FortressSpawners {
     }
 
     private void update() {
-        // In order; once the round takes nothing, the rest waits with it.
+        // In order; once the round takes nothing, the rest waits with it. A removal the round has queued stays until
+        // the committed round holds it, so one whose event is dropped after all is offered again.
+        var live = access.snapshot().orElse(null);
         var reports = unreported.iterator();
         while (reports.hasNext()) {
             var report = reports.next();
             if (!access.report(report.round, report.place)) break;
-            reports.remove();
+            if (!awaited(live, report)) reports.remove();
         }
         if (index == null) return;
-        // Another round under way, or this round's worlds closing: its chunks are let go before the worlds are.
+        // Another round under way, the round over, or this round's worlds no longer ready (closing): the reads stop and
+        // their chunks are let go.
         if (!access.netherRound(indexed).map(r -> r.equals(round)).orElse(false)
-                || !access.snapshot().map(r -> r.roundId().equals(round)).orElse(false)) { closeIndex(); return; }
+                || live == null || !live.roundId().equals(round) || !dev.rushorrot.core.round.FortressReveal.worldStands(live)) {
+            closeIndex();
+            return;
+        }
         index.tick();
+    }
+
+    /** Whether {@code report}, taken by the round, is still to be seen in the committed {@code live} round. */
+    private static boolean awaited(RoundSnapshot live, Report report) {
+        if (live == null || !live.roundId().equals(report.round) || !dev.rushorrot.core.round.FortressReveal.worldStands(live)) return false;
+        var kept = live.commons().netherFortresses();
+        return !kept.spawnerBroken(report.place) && kept.brokenSpawners().size() < NetherFortresses.MAX_BROKEN_SPAWNERS;
     }
 
     private void closeIndex() {

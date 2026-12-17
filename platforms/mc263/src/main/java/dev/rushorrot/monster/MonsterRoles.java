@@ -1211,7 +1211,9 @@ public final class MonsterRoles {
     }
     /**
      * The creeper player's blast from {@code creeper}, its native body, owned by {@code owner}: it hurts only the targets
-     * the owner may, and leaves a fortress's spawners in the round's nether standing (下界要塞的怪物拆笼保护).
+     * the owner may, and leaves a fortress's spawners in the round's nether standing (下界要塞的怪物拆笼保护). The blast
+     * is a monster's by definition, so it says so here rather than lean on the marks {@code creeper} happens to carry,
+     * which is how {@code FortressSpawners.spareFromMonsters} tells every other blast.
      */
     public static void nativeCreeperBlast(Creeper creeper, UUID owner, Vec3 position, float strength) {
         var level = (ServerLevel) creeper.level();

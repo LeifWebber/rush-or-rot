@@ -27,25 +27,6 @@ public final class MarkerColors {
         }
 
         private boolean inside(float hue) { return hue > low + 1e-3f && hue < high - 1e-3f; }
-
-        /**
-         * {@code rgb} with its hue moved out of this band: a hue strictly inside goes to the nearer edge, keeping
-         * saturation and brightness; any other colour, and a grey (no hue), is returned as it is.
-         */
-        int avoid(int rgb) {
-            rgb &= 0xFFFFFF;
-            float[] hsv = hsv(rgb);
-            float hue = hsv[0];
-            if (Float.isNaN(hue) || !contains(hue)) return rgb;
-            if (!inside(hue)) hue += 360f; // Past 0° in a band that wraps.
-            boolean nearLow = hue - low <= high - hue;
-            // Eight-bit channels round the hue a little; step outward until the result itself is clear of the band.
-            for (float extra = 0; ; extra += .5f) {
-                int moved = rgb(nearLow ? low - extra : high + extra, hsv[1], hsv[2]);
-                float movedHue = hue(moved);
-                if (Float.isNaN(movedHue) || !contains(movedHue) || extra >= 30) return moved;
-            }
-        }
     }
 
     /** The floor totems' colour: vanilla's gold, the colour of their name and glow. No player's marker comes near it. */

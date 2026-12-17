@@ -48,6 +48,8 @@ public final class TotemHeraldGameTest {
         var s = new Script(server);
         var alice = client(test, "Alice"); var bob = client(test, "Bob"); var charlie = client(test, "Charlie");
         var mona = client(test, "Mona"); var outsider = client(test, "Nobody"); var dana = client(test, "Dana");
+        var victor = client(test, "Victor"); var erin = client(test, "Erin"); var finn = client(test, "Finn");
+        var gina = client(test, "Gina");
         var all = List.of(alice, bob, charlie, mona, outsider);
         for (var c : List.of(alice, bob, charlie)) s.put(c.id(), c.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0);
         s.put(mona.id(), mona.name(), ParticipantRole.MONSTER_DEPLOYED, 1, 0, 1);
@@ -185,6 +187,37 @@ public final class TotemHeraldGameTest {
                     List.of("抢夺 I · 幸运 I · 成为头号悬赏 " + Bounty.starText(3)), "One line with both, and no other");
             test.assertValueEqual(dana.packets(ClientboundSoundPacket.class).stream()
                     .filter(p -> p.getSound().value() == SoundEvents.APPLY_EFFECT_BAD_OMEN).count(), 1L, "The top bounty's sound once");
+        }).thenExecute(() -> {
+            // A rise the totems alone made is the herald's to tell; a rise the score made is still the board's. Victor,
+            // far ahead, holds the top bounty throughout, so none of these rises is the top bounty's notice.
+            s.put(victor.id(), victor.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0);
+            s.score(victor.id(), 60);
+            s.put(erin.id(), erin.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0);
+            s.put(finn.id(), finn.name(), ParticipantRole.HUMAN_ACTIVE, 1, 0, 0);
+            s.put(gina.id(), gina.name(), ParticipantRole.HUMAN_ACTIVE, 1, 1, 0);
+            BountyRuntime.tick(server, s.snapshot());
+            test.assertTrue(Bounty.standing(s.rules, s.players, victor.id()).leader(), "Victor holds the top bounty");
+            test.assertValueEqual(Bounty.stars(s.rules, s.players.get(gina.id())), 3, "Gina's one totem alone makes three stars");
+            for (var c : List.of(erin, finn, gina)) c.clearPackets();
+
+            // Erin, scoreless, takes her first totem: 0 + 17 lifts her from one star to three, the totems alone.
+            var token = UUID.randomUUID();
+            s.register(token, bob.id(), 1, Optional.of(erin.id()));
+            s.spawn(level, at, token).playerTouch(erin.player());
+            test.assertValueEqual(Bounty.stars(s.rules, s.players.get(erin.id())), 3, "Her totem lifts her to three stars");
+            // Finn scores 17 (three stars by itself) and gains a totem in the same moment: 17 + 17 = 34, four stars.
+            s.score(finn.id(), 17);
+            s.charge(finn.id(), 1);
+            // Gina, already holding one, scores 13: 13 + 17 = 30, four stars, the score's doing.
+            s.score(gina.id(), 13);
+            BountyRuntime.tick(server, s.snapshot());
+            BountyRuntime.tick(server, s.snapshot());
+            test.assertValueEqual(bars(erin), List.of("抢夺 I · 幸运 I · 悬赏升至 " + Bounty.starText(3)),
+                    "Only the herald's line tells a rise the totem alone made");
+            test.assertValueEqual(bars(finn), List.of("击杀了人类 · 悬赏升至 " + Bounty.starText(4)),
+                    "A rise the score made alongside a totem is told by the board");
+            test.assertValueEqual(bars(gina), List.of("击杀了人类 · 悬赏升至 " + Bounty.starText(4)),
+                    "A rise the score made while holding a totem is told by the board");
         }).thenSucceed();
     }
 
@@ -203,6 +236,10 @@ public final class TotemHeraldGameTest {
 
     private static List<String> lines(TestClient c) { return chat(c).stream().map(Component::getString).toList(); }
 
+    private static List<String> bars(TestClient c) {
+        return c.packets(ClientboundSetActionBarTextPacket.class).stream().map(p -> p.text().getString()).toList();
+    }
+
     private static String lastBar(TestClient c) {
         var bars = c.packets(ClientboundSetActionBarTextPacket.class);
         return bars.isEmpty() ? "" : bars.getLast().text().getString();
@@ -215,6 +252,8 @@ public final class TotemHeraldGameTest {
         final RulesConfig rules = RulesConfig.defaults();
         final Map<UUID, Participant> players = new LinkedHashMap<>();
         final Map<UUID, LooseTotem> registry = new LinkedHashMap<>();
+        /** The human kill points each scored life has, kept across {@link #put}; absent is an empty record. */
+        final Map<UUID, Integer> points = new HashMap<>();
         final long challenge = 10L * 60 * 1_000_000_000L;
         long version;
         boolean defer;
@@ -229,7 +268,15 @@ public final class TotemHeraldGameTest {
             players.put(id, TestParticipants.inRole(role, r -> Participant.of(id, name, d -> {
                 d.role = r; d.online = online; d.joinedAtChallengeNanos = 0; d.lifeSequence = life; d.revivalCharges = charges;
                 d.monsterDeploymentSequence = sortie;
+                if (points.containsKey(id)) d.threat = new HumanThreat(life, 0, points.get(id), Set.of());
             })));
+        }
+
+        /** {@code id}'s life scored {@code killPoints} in human kill points, every other field kept. */
+        void score(UUID id, int killPoints) {
+            points.put(id, killPoints);
+            var p = players.get(id);
+            put(id, p.name(), p.role(), p.lifeSequence(), p.revivalCharges(), p.monsterDeploymentSequence());
         }
 
         void charge(UUID id, int delta) {
@@ -242,6 +289,7 @@ public final class TotemHeraldGameTest {
             players.put(id, TestParticipants.inRole(p.role(), r -> Participant.of(id, p.name(), d -> {
                 d.role = r; d.online = online; d.joinedAtChallengeNanos = 0; d.lifeSequence = p.lifeSequence();
                 d.revivalCharges = p.revivalCharges(); d.monsterDeploymentSequence = p.monsterDeploymentSequence();
+                d.threat = p.threat();
             })));
         }
 

@@ -158,6 +158,22 @@ class TotemSaveSessionTest {
         }
     }
 
+    @Test void theCommitListenerReadsTheTransitionsTotemReleasesAndOnlyWhileItRuns() throws Exception {
+        try (var session = open(seed(2))) {
+            var monster = new CombatOrigin(round, UUID.randomUUID(), new CombatActor(hunter, ParticipantRole.MONSTER_DEPLOYED, 1, 1),
+                    AttackKind.MELEE, Optional.empty(), List.of());
+            var releases = new ArrayList<Map<UUID, TotemDrop.Release>>();
+            session.onCommitted((before, after) -> {
+                if (session.committedEventType().startsWith("TOTEM_SAVE")) releases.add(Map.copyOf(session.committedTotemReleases()));
+            });
+            assertTrue(session.totemSaves().capture(round, human, 1, Optional.of(monster), Optional.empty()));
+            pump(() -> !session.mutationPending() && session.totemSaves().pending(human) == 0);
+            assertEquals(List.of(Map.<UUID, TotemDrop.Release>of(human, new TotemDrop.Release.ToMonster(hunter))), releases,
+                    "The listener sees where the engine sent the forced totem");
+            assertTrue(session.committedTotemReleases().isEmpty(), "Cleared once the listener returns");
+        }
+    }
+
     @Test void aHumanThatForcesTheTotemRegistersItsDropOnceTheSaveCommits() throws Exception {
         try (var session = open(seed(2, true))) {
             var hit = new CombatOrigin(round, UUID.randomUUID(), new CombatActor(rival, ParticipantRole.HUMAN_ACTIVE, 1, 0),

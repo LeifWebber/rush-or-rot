@@ -34,7 +34,7 @@ import net.minecraft.world.phys.Vec3;
  * nether, the round or the human role, the locator bar off), so the action bar never says more than the bowtie shows.
  * The standing line is a {@link LobbyHints.Priority#BEARING} offer renewed every tick; the one-shot lines are
  * {@link LobbyHints.Priority#NOTICE}s of their own source, waiting while a screen covers the bar like
- * {@code Notices.hint}. Whether the receiver stands in a piece of the fortress aimed at is looked up once a second
+ * {@code Notices.hint}, and behind {@code Notices}' own lines given the same moment. Whether the receiver stands in a piece of the fortress aimed at is looked up once a second
  * ({@link #STANDING_INTERVAL}, the pace of the fortress discovery check), as it reads the structure references.
  */
 public final class TotemFortressGuide {
@@ -181,18 +181,28 @@ public final class TotemFortressGuide {
             if (arbiter == null) continue;
             if (step.cue().isPresent()) {
                 arbiter.offerWhenUncovered(CUE, LobbyHints.Priority.NOTICE, text(step.cue().get()), CUE_MILLIS,
-                        () -> player.containerMenu != player.inventoryMenu);
+                        () -> covered(player, arbiter));
             } else if (Boolean.FALSE.equals(was) && inNether) {
                 // Coming in from another dimension; a first sight (a login in the nether) is no entry.
                 int shown = tick + ENTRY_DELAY_TICKS;
                 TotemFortressCourse.entered(holding(player), participantCharges(player)).ifPresent(c -> arbiter.offerWhenUncovered(CUE,
                         LobbyHints.Priority.NOTICE, text(c), CUE_MILLIS,
-                        () -> server.getTickCount() < shown || player.containerMenu != player.inventoryMenu));
+                        () -> server.getTickCount() < shown || covered(player, arbiter)));
             }
             var line = line(player, step);
             if (line == null) arbiter.clear(LINE);
             else arbiter.offer(LINE, LobbyHints.Priority.BEARING, line, now + LINE_MILLIS);
         }
+    }
+
+    /**
+     * Whether a one-shot line would go unseen now: a screen over the action bar, or one of {@code Notices}' own lines
+     * still showing (the totem's save, a bounty's rise on entering the nether), which sorts before this source and would
+     * otherwise spend the same three seconds on top of it.
+     */
+    private static boolean covered(ServerPlayer player, LobbyHints arbiter) {
+        return player.containerMenu != player.inventoryMenu
+                || dev.rushorrot.notice.Notices.speaking(arbiter, System.nanoTime() / 1_000_000);
     }
 
     /** This life's totem balance in the live round. */

@@ -1363,7 +1363,9 @@ public final class RoundSession implements AutoCloseable {
         if (engine == null || !engine.committed().roundId().equals(roundId)) return true;
         var now = projected();
         if (!dev.rushorrot.core.round.FortressReveal.mayDiscover(now, playerId, lifeSequence)
-                || now.commons().netherFortresses().fortresses().containsKey(start)) return true;
+                || now.commons().netherFortresses().fortresses().containsKey(start)
+                // A full record takes no more; asking again would only commit nothing each time.
+                || now.commons().netherFortresses().fortresses().size() >= dev.rushorrot.core.round.NetherFortresses.MAX_FORTRESSES) return true;
         if (stopping || state != State.OPEN || competitionLocked()) return false;
         return enqueueOnce(key, e -> e.committed().roundId().equals(roundId)
                 ? e.proposeFortressDiscovery(UUID.randomUUID(), roundId, playerId, lifeSequence, start, anchor)
