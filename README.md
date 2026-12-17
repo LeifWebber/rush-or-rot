@@ -1,3 +1,5 @@
+![怪猎速通（Rush or Rot）——僵尸手持追迹罗盘，追赶在夕阳下奔跑的玩家](docs/assets/rush-or-rot-banner-zh-v2.webp)
+
 # Rush or Rot：怪猎速通
 
 Rush or Rot（怪猎速通）是面向原版客户端的多人速通挑战模组。主要特性如下：  
