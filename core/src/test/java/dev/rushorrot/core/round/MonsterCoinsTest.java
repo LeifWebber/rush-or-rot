@@ -475,6 +475,19 @@ class MonsterCoinsTest {
             assertTrue(shelf.indexOf(box) < shelf.indexOf(ShopOffer.SWIFTNESS), box + " comes before the fixed bottles");
     }
 
+    @Test void tippedArrowsKeepOnePriceUpToTheirLimit() {
+        for (var entry : Map.of(ShopOffer.SLOWNESS_ARROWS, 8, ShopOffer.POISON_ARROWS, 10).entrySet()) {
+            var offer = entry.getKey();
+            var wallet = MonsterWallet.EMPTY.credit(100).chooseRole();
+            for (int bought = 0; bought < 2; bought++) {
+                assertEquals(entry.getValue(), wallet.nextPrice(RULES, offer), offer + " bundle " + (bought + 1));
+                wallet = wallet.buy(RULES, MonsterRole.SKELETON, offer, entry.getValue());
+            }
+            assertTrue(wallet.soldOut(RULES, offer), offer + " is sold twice");
+            assertEquals(100 - 2 * entry.getValue(), wallet.coins());
+        }
+    }
+
     @Test void longerBlessingsBreadCoalAndArrowsKeepOnePrice() {
         var wallet = MonsterWallet.EMPTY.creditEmeralds(330);
         for (var entry : Map.of(ShopOffer.LONGER_BLESSING, 20, ShopOffer.BREAD, 20, ShopOffer.COAL, 20, ShopOffer.ARROWS, 20).entrySet()) {

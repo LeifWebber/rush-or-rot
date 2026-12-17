@@ -136,13 +136,14 @@ public enum ShopOffer {
     public boolean unlocked(Deeds deeds) { return unlockedBy.isEmpty() || unlockedBy.stream().anyMatch(deeds::has); }
     /**
      * Every purchase costs the base price: the doubling ladder skips it. Vault keys each open a single random piece, so
-     * the camp's gear cap, not a rising price, bounds them; a potion of harming or healing is a staple bought by the bottle.
-     * Bread, coal, arrows, fire charges, ender pearls and beds are staples of the revived life, and each longer blessing
-     * adds the same time as the last.
+     * the camp's gear cap, not a rising price, bounds them; a potion of harming or healing is a staple bought by the bottle,
+     * and the skeleton's tipped arrows by the bundle. Bread, coal, arrows, fire charges, ender pearls and beds are staples
+     * of the revived life, and each longer blessing adds the same time as the last.
      */
     public boolean flatPrice() {
         return switch (this) {
-            case INSTANT_HEALTH, BREAD, COAL, ARROWS, LONGER_BLESSING, FIRE_CHARGE, ENDER_PEARL, BED -> true;
+            case INSTANT_HEALTH, SLOWNESS_ARROWS, POISON_ARROWS, BREAD, COAL, ARROWS, LONGER_BLESSING, FIRE_CHARGE, ENDER_PEARL,
+                 BED -> true;
             default -> key();
         };
     }
