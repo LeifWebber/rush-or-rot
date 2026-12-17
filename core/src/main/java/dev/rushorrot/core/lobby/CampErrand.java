@@ -33,11 +33,8 @@ public enum CampErrand {
      * @param totem     the player holds a revival totem
      * @param departing a sortie this camp monster started is looking for its landing or being committed
      * @param assembly  what the assembly offers the player
-     * @param countdown the start countdown is running
-     * @param found     the player has come near this camp's assembly since the server started
      */
-    public record Situation(ParticipantRole role, boolean totem, boolean departing, Assembly assembly,
-                            boolean countdown, boolean found) {
+    public record Situation(ParticipantRole role, boolean totem, boolean departing, Assembly assembly) {
         public Situation { Objects.requireNonNull(assembly); }
     }
 
@@ -57,12 +54,8 @@ public enum CampErrand {
             if (s.departing()) return Optional.empty();
             return Optional.of(s.totem() ? ALTAR : HUNT);
         }
-        return switch (s.assembly()) {
-            case CLOSED -> Optional.empty();
-            // A countdown is everybody's call; otherwise only whoever has not found the assembly yet is shown it.
-            case PREPARE -> s.countdown() || !s.found() ? Optional.of(ASSEMBLY) : Optional.empty();
-            case JOIN -> s.found() ? Optional.empty() : Optional.of(ASSEMBLY);
-        };
+        // Whoever may still prepare or join is called there all along, however well it knows the camp.
+        return s.assembly() == Assembly.CLOSED ? Optional.empty() : Optional.of(ASSEMBLY);
     }
 
     /**

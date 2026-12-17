@@ -6,8 +6,6 @@ import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.LobbyPlan;
 import dev.rushorrot.core.lobby.plan.Point;
 import dev.rushorrot.core.round.Participant;
-import dev.rushorrot.core.round.RoundPhase;
-import dev.rushorrot.core.round.RoundSnapshot;
 import dev.rushorrot.locator.ErrandWaypoints;
 import dev.rushorrot.locator.MarkerColors;
 import dev.rushorrot.notice.ClientEffects;
@@ -40,7 +38,7 @@ import net.minecraft.world.phys.Vec3;
  * facility take over once it has arrived.
  *
  * <p>Run by {@link PlayerFeedback#tick} for every player, after the round's intents and before the action bar is
- * rendered. Memory only: who has found the assembly and who has just landed are forgotten on a restart.
+ * rendered. Memory only: who has just landed is forgotten on a restart.
  */
 public final class CampErrands {
     /** Height of the column over the place, in blocks. */
@@ -74,8 +72,6 @@ public final class CampErrands {
     }
 
     private static final Map<MinecraftServer, CampErrands> INSTANCES = new IdentityHashMap<>();
-    /** Who has come near the assembly, by the camp plan generation it was then. */
-    private final Map<UUID, Integer> found = new HashMap<>();
     /** Each player's last landing in camp. */
     private final Map<UUID, Landing> landings = new HashMap<>();
     /** When each player last heard its place, in server ticks. */
@@ -109,14 +105,11 @@ public final class CampErrands {
         return errands == null ? Optional.empty() : Optional.ofNullable(errands.current.get(player.getUUID()));
     }
 
-    /** Forgets who has found the assembly, as a restart would; a test seam. */
-    public static void forgetFound(MinecraftServer server) { var errands = INSTANCES.get(server); if (errands != null) errands.found.clear(); }
-
     /**
-     * One tick of {@code player}'s way. {@code p}: its participant in {@code round}, or null; {@code suspended}: the match
+     * One tick of {@code player}'s way. {@code p}: its participant in the round, or null; {@code suspended}: the match
      * is paused or awaits recovery, when nobody is pointed anywhere.
      */
-    static void update(ServerPlayer player, Participant p, RoundSnapshot round, boolean suspended, LobbyHints hints, long now) {
+    static void update(ServerPlayer player, Participant p, boolean suspended, LobbyHints hints, long now) {
         var server = player.level().getServer();
         var errands = of(server);
         var lobby = LobbyWorld.open(server);
@@ -129,11 +122,9 @@ public final class CampErrands {
 
         var circle = HumanEntry.circle(lobby, player.position());
         boolean atAssembly = lobby.presence(player, LobbyFunction.ASSEMBLY, true).isPresent();
-        if (atAssembly || circle.filter(at -> at.distanceToSqr(player.position()) <= HumanEntry.GUIDE_RANGE_SQR).isPresent())
-            errands.found.put(id, lobby.planGeneration());
 
         var assembly = HumanEntry.offer(player);
-        var errand = suspended || Observation.observing(player) ? Optional.<CampErrand>empty() : errands.decide(player, p, round, assembly, lobby);
+        var errand = suspended || Observation.observing(player) ? Optional.<CampErrand>empty() : decide(player, p, assembly);
         // Where the way leads, unless the player is there already.
         Optional<Vec3> target = errand.flatMap(e -> switch (e) {
             case ASSEMBLY -> atAssembly ? Optional.empty() : circle;
@@ -152,11 +143,9 @@ public final class CampErrands {
         heardOnLanding(player, landing, target.get(), look, errands);
     }
 
-    private Optional<CampErrand> decide(ServerPlayer player, Participant p, RoundSnapshot round, CampErrand.Assembly assembly, LobbyWorld lobby) {
+    private static Optional<CampErrand> decide(ServerPlayer player, Participant p, CampErrand.Assembly assembly) {
         boolean departing = LobbyRuntime.huntTarget(player).isPresent() || LobbyRuntime.submitting(player);
-        boolean found = Integer.valueOf(lobby.planGeneration()).equals(this.found.get(player.getUUID()));
-        return CampErrand.of(new CampErrand.Situation(p == null ? null : p.role(), p != null && p.revivalEntitled(),
-                departing, assembly, round.phase() == RoundPhase.COUNTDOWN, found));
+        return CampErrand.of(new CampErrand.Situation(p == null ? null : p.role(), p != null && p.revivalEntitled(), departing, assembly));
     }
 
     /** Nowhere to go: the marker comes off the bar and the line off the action bar. */
