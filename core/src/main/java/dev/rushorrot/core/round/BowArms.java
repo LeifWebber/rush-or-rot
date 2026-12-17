@@ -24,7 +24,7 @@ public record BowArms(int assault, int steady, int heavy) {
     private static final double[] ASSAULT_DRAW_CUT = {0, 0.20, 0.40, 0.55, 0.70};
     private static final double[] ASSAULT_REST_CUT = {0, 0.30, 0.55, 0.80, 1.00};
     private static final double[] ASSAULT_SPREAD = {0, 1, 2, 3, 4};
-    // Steady: arrow speed added, the share of the difficulty's spread it cuts, ticks off the draw and the rest each,
+    // Steady: arrow speed added, the share of the bow's native spread it cuts, ticks off the draw and the rest each,
     // and damage multiplier added.
     private static final double[] STEADY_VELOCITY = {0, 0.4, 0.8, 1.2, 1.6};
     private static final double[] STEADY_SPREAD_CUT = {0, 0.25, 0.50, 0.75, 1.00};
@@ -59,12 +59,11 @@ public record BowArms(int assault, int steady, int heavy) {
      * The bow of a sortie with these upgrades.
      *
      * @param ruleDrawTicks the rules' full draw ({@code skeleton.bowChargeTicks})
-     * @param nativeRestTicks the form's native rest between shots on the current difficulty
-     * @param difficultyId the native difficulty's id: peaceful 0, easy 1, normal 2, hard 3
+     * @param nativeRestTicks the form's native rest between shots on hard
      * @param quarryStars the quarry's current stars ({@link HuntPressure#quarryStars}), which scale the gains in pace
      *                    and in damage
      */
-    public BowProfile profile(int ruleDrawTicks, int nativeRestTicks, int difficultyId, int quarryStars) {
+    public BowProfile profile(int ruleDrawTicks, int nativeRestTicks, int quarryStars) {
         if (ruleDrawTicks < 0 || nativeRestTicks < 0) throw new IllegalArgumentException("Negative draw or rest");
         double share = HuntPressure.armsShare(quarryStars);
         long steadyTicks = Math.round(STEADY_TICKS[steady - 1] * share);
@@ -72,7 +71,7 @@ public record BowArms(int assault, int steady, int heavy) {
         long rest = Math.round(nativeRestTicks * (1 - ASSAULT_REST_CUT[assault - 1] * share)) - steadyTicks;
         return new BowProfile((int) Math.max(Math.min(ruleDrawTicks, MIN_FULL_DRAW_TICKS), draw), (int) Math.max(0, rest),
                 BowProfile.BASE_VELOCITY + STEADY_VELOCITY[steady - 1],
-                BowProfile.difficultySpread(difficultyId) * (1 - STEADY_SPREAD_CUT[steady - 1]),
+                BowProfile.NATIVE_SPREAD * (1 - STEADY_SPREAD_CUT[steady - 1]),
                 ASSAULT_SPREAD[assault - 1],
                 1 + STEADY_DAMAGE[steady - 1] * share,
                 HEAVY_OVERDRAW[heavy - 1],
@@ -90,7 +89,7 @@ public record BowArms(int assault, int steady, int heavy) {
     public static double assaultSpread(int level) { return ASSAULT_SPREAD[index(level)]; }
     /** The arrow speed the steady upgrade at {@code level} adds to a full draw. */
     public static double steadyVelocity(int level) { return STEADY_VELOCITY[index(level)]; }
-    /** The share of the difficulty's spread the steady upgrade at {@code level} cuts. */
+    /** The share of the bow's native spread the steady upgrade at {@code level} cuts. */
     public static double steadySpreadCut(int level) { return STEADY_SPREAD_CUT[index(level)]; }
     /** The ticks the steady upgrade at {@code level} takes off the full draw, and again off the rest. */
     public static double steadyTicks(int level) { return STEADY_TICKS[index(level)]; }

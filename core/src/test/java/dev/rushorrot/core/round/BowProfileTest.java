@@ -8,25 +8,18 @@ import org.junit.jupiter.api.Test;
 class BowProfileTest {
     @Test
     void baseBowShootsLikeANativeSkeleton() {
-        var bow = BowProfile.base(20, 40, 2);
+        var bow = BowProfile.base(20, 40);
         assertEquals(20, bow.fullDrawTicks());
         assertEquals(40, bow.restTicks());
         assertEquals(1.6, bow.velocity());
         assertEquals(1.6f, (float) bow.velocity());
-        assertEquals(6, bow.spread());
-    }
-
-    @Test
-    void spreadNarrowsWithDifficulty() {
-        assertEquals(14, BowProfile.base(20, 20, 0).spread());
-        assertEquals(10, BowProfile.base(20, 20, 1).spread());
-        assertEquals(6, BowProfile.base(20, 20, 2).spread());
-        assertEquals(2, BowProfile.base(20, 20, 3).spread());
+        assertEquals(2, bow.spread(), "a native skeleton's spread on hard, whatever the world's difficulty");
+        assertEquals(BowProfile.NATIVE_SPREAD, bow.quiverSpread());
     }
 
     @Test
     void releaseLoosesOnlyOnceFullyDrawn() {
-        var bow = BowProfile.base(20, 20, 3);
+        var bow = BowProfile.base(20, 20);
         assertFalse(bow.fullyDrawn(0));
         assertFalse(bow.fullyDrawn(19));
         assertTrue(bow.fullyDrawn(20));
@@ -36,7 +29,7 @@ class BowProfileTest {
     @Test
     void aSneakingClickAsksForAReserveArrowHoweverFarTheBowGot() {
         // Every direction at the top against five stars, sneaking with the held breath: fully drawn within two ticks.
-        var bow = new BowArms(5, 5, 5).profile(20, 0, 2, 5);
+        var bow = new BowArms(5, 5, 5).profile(20, 0, 5);
         double twoTicks = bow.charge(2, 2 * (bow.chargeRate(true) - 1));
         assertTrue(bow.fullyDrawn(twoTicks), "Two sneaking ticks already draw it fully: " + twoTicks);
         assertTrue(bow.asksReserve(2, twoTicks), "A click is a click, fully drawn or not");
@@ -47,7 +40,7 @@ class BowProfileTest {
 
     @Test
     void powerFollowsThePlayersBowCurve() {
-        var bow = BowProfile.base(20, 20, 3);
+        var bow = BowProfile.base(20, 20);
         assertFalse(bow.looses(2), "Two ticks are too weak to loose an arrow");
         assertTrue(bow.looses(3), "Three ticks loose a weak arrow");
         assertEquals(0.07, bow.power(2), 1e-9);
@@ -61,8 +54,8 @@ class BowProfileTest {
 
     @Test
     void aShorterDrawScalesTheCurve() {
-        var quick = BowProfile.base(10, 20, 3);
-        var normal = BowProfile.base(20, 20, 3);
+        var quick = BowProfile.base(10, 20);
+        var normal = BowProfile.base(20, 20);
         assertEquals(normal.power(10), quick.power(5), 1e-9);
         assertEquals(normal.power(4), quick.power(2), 1e-9);
         assertEquals(1, quick.power(10));
@@ -105,13 +98,11 @@ class BowProfileTest {
                 "the quiver and the held breath come together");
         assertEquals(1, new BowProfile(20, 20, 1.6, 2, 0, 1, 0, 0.5, Set.of()).overdrawDamageShare(),
                 "A bow that cannot overdraw is the same bow whatever share it is given");
-        assertThrows(IllegalArgumentException.class, () -> BowProfile.base(20, 20, 4));
-        assertThrows(IllegalArgumentException.class, () -> BowProfile.base(20, 20, -1));
     }
 
     @Test
     void theBaseBowHasNoOverdrawNoSkillAndPlainDamage() {
-        var bow = BowProfile.base(20, 20, 3);
+        var bow = BowProfile.base(20, 20);
         assertEquals(0, bow.overdrawSeconds());
         assertEquals(1, bow.damageMultiplier());
         assertEquals(0, bow.addedSpread());
@@ -132,7 +123,7 @@ class BowProfileTest {
     void overdrawInterpolatesBetweenItsPoints() {
         var bow = bow(20, 9);
         double[][] points = {
-                // seconds, velocity added, difficulty spread kept, damage multiplier
+                // seconds, velocity added, native spread kept, damage multiplier
                 {0, 0, 1, 1.0}, {1, 0.6, 0.75, 1.3}, {3, 1.4, 0.50, 1.7}, {6, 2.4, 0.25, 2.2}, {9, 3.4, 0, 3.0},
                 {0.5, 0.3, 0.875, 1.15}, {2, 1.0, 0.625, 1.5}, {4.5, 1.9, 0.375, 1.95}, {7.5, 2.9, 0.125, 2.6}};
         for (var point : points) {
@@ -216,7 +207,7 @@ class BowProfileTest {
         assertEquals(new BowProfile.Shot(1, 1.6, 2, 1, 1, false, 0, false), bow.quiverShot());
         assertEquals(6, bow.shot(6).spread(), "An ordinary shot keeps the assault spread");
         // Even on an overdrawing bow: a reserve arrow is a full draw, scaled back to native damage like one.
-        var heavy = new BowArms(5, 5, 5).profile(20, 20, 3, 5);
+        var heavy = new BowArms(5, 5, 5).profile(20, 20, 5);
         var quiver = heavy.quiverShot();
         var full = heavy.shot(heavy.fullDrawTicks());
         assertEquals(new BowProfile.Shot(1, full.velocity(), heavy.quiverSpread(), full.damageMultiplier(), full.baseDamageScale(),
@@ -234,7 +225,7 @@ class BowProfileTest {
 
     @Test
     void chargeIsTheTicksHeldPlusTheBreathsBonusUpToTheBowsLimit() {
-        var plain = BowProfile.base(20, 20, 3);
+        var plain = BowProfile.base(20, 20);
         for (int held = 0; held <= 20; held++) assertEquals(held, plain.charge(held, 0), "Without a bonus the charge is the ticks held");
         assertEquals(20, plain.charge(35, 0), "A bow without overdraw holds no more than a full draw");
         var heavy = new BowProfile(4, 0, 3.2, 0, 4, 1.33, 9, 1, Set.of(BowSkill.BREATH));
@@ -252,7 +243,7 @@ class BowProfileTest {
 
     @Test
     void fractionalChargeFollowsTheSameCurve() {
-        var bow = BowProfile.base(20, 20, 3);
+        var bow = BowProfile.base(20, 20);
         assertEquals(bow.power(10), bow.power(10.0));
         assertTrue(bow.power(10.5) > bow.power(10));
         assertFalse(bow.fullyDrawn(19.9));
@@ -261,17 +252,17 @@ class BowProfileTest {
 
     @Test
     void baseDamageIsScaledToTheNativeSpeedTimesTheDamageMultiplier() {
-        var base = BowProfile.base(20, 20, 3);
+        var base = BowProfile.base(20, 20);
         for (double charge : new double[] {3, 10, 20, 40}) assertEquals(1, base.shot(charge).baseDamageScale(), 1e-9, "A bow as born keeps native damage");
-        for (int tier = 1; tier <= 5; tier++) assertEquals(1, BowArms.NONE.profile(20, 20, 3, tier).shot(20).baseDamageScale(), 1e-9);
+        for (int tier = 1; tier <= 5; tier++) assertEquals(1, BowArms.NONE.profile(20, 20, tier).shot(20).baseDamageScale(), 1e-9);
         assertEquals(base.power(10), base.shot(10).power(), "The shot carries the release's power");
 
-        var steady = new BowArms(1, 5, 1).profile(20, 20, 3, 5);
+        var steady = new BowArms(1, 5, 1).profile(20, 20, 5);
         int full = steady.fullDrawTicks();
         assertEquals(1.33 * 1.6 / 3.2, steady.shot(full).baseDamageScale(), 1e-9, "Steady five: ×1.33 at a native speed");
         assertEquals(1.33 * 1.6 / 3.2, steady.shot(full / 2.0).baseDamageScale(), 1e-9, "A weak draw scales speed and native damage alike");
 
-        var heavy = new BowArms(1, 5, 5).profile(20, 20, 3, 5);
+        var heavy = new BowArms(1, 5, 5).profile(20, 20, 5);
         double overdrawn = heavy.fullDrawTicks() + 3 * 20;
         assertEquals((1.33 + 0.7) * 1.6 / (3.2 + 1.4), heavy.shot(overdrawn).baseDamageScale(), 1e-9, "Three seconds of overdraw add 0.7");
         assertEquals(heavy.shot(overdrawn).damageMultiplier() * BowProfile.BASE_VELOCITY / heavy.shot(overdrawn).velocity(),

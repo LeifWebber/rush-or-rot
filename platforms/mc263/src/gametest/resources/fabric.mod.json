@@ -78,6 +78,8 @@
       "dev.rushorrot.monster.MonsterCreeperGameTest",
       "dev.rushorrot.death.DeathNarrationGameTest",
       "dev.rushorrot.monster.MonsterMiningGameTest",
+      "dev.rushorrot.monster.MonsterDifficultyGameTest",
+      "dev.rushorrot.monster.MonsterDifficultyReachGameTest",
       "dev.rushorrot.monster.MonsterDiggingGameTest",
       "dev.rushorrot.gametest.HuntBurrowGameTest",
       "dev.rushorrot.gametest.HuntBreachGameTest",

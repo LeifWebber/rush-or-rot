@@ -65,7 +65,13 @@
     "MonsterInfestedMixin",
     "MonsterGustMixin",
     "MonsterSleepStatusMixin",
-    "MonsterRestMixin"
+    "MonsterRestMixin",
+    "MonsterDifficultyLevelMixin",
+    "MonsterDifficultyTickMixin",
+    "MonsterDifficultyHurtMixin",
+    "MonsterDifficultySkeletonMixin",
+    "MonsterDifficultyStrikeMixin",
+    "MonsterDifficultySkullMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -11,7 +11,7 @@ class MonsterBowDisplayTest {
     @Test
     void aBowWithoutUpgradesPointsToTheWitchWhereSheSellsThem() {
         for (int stars = 1; stars <= 5; stars++) {
-            var profile = BowArms.NONE.profile(20, 20, 3, stars);
+            var profile = BowArms.NONE.profile(20, 20, stars);
             assertEquals(List.of(MonsterBowDisplay.UPGRADE_HINT), MonsterBowDisplay.armsLines(BowArms.NONE, profile, stars, true));
             assertEquals(List.of(), MonsterBowDisplay.armsLines(BowArms.NONE, profile, stars, false), "Nothing to point to where no upgrade is sold");
         }
@@ -25,7 +25,7 @@ class MonsterBowDisplayTest {
                 "冲锋 **1** 级 · 沉稳 **5** 级 · 重弓 **1** 级",
                 "本次追 **★5**：伤害、拉弓和间隔的提升 **100%**",
                 "拉满 **0.8** 秒 · 射后间隔 **0.8** 秒 · 箭速 **3.2** · 散布 **0** · 伤害 **×1.33**"),
-                MonsterBowDisplay.armsLines(arms, arms.profile(20, 20, 3, 5), 5, true));
+                MonsterBowDisplay.armsLines(arms, arms.profile(20, 20, 5), 5, true));
     }
 
     @Test
@@ -36,24 +36,24 @@ class MonsterBowDisplayTest {
                 "本次追 **★3**：伤害、拉弓和间隔的提升 **70%**",
                 "拉满 **0.5** 秒 · 射后间隔 **0.3** 秒 · 箭速 **1.6** · 散布 **6** · 伤害 **×1**",
                 "最长蓄力 **4** 秒 · 蓄满伤害 **×1.49**"),
-                MonsterBowDisplay.armsLines(arms, arms.profile(20, 20, 3, 3), 3, false), "The full draw counts as its first second");
+                MonsterBowDisplay.armsLines(arms, arms.profile(20, 20, 3), 3, false), "The full draw counts as its first second");
         var top = new BowArms(1, 1, 5);
-        assertEquals("最长蓄力 **10** 秒 · 蓄满伤害 **×3**", MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 5), 5, true).getLast());
-        var oneStar = MonsterBowDisplay.armsLines(top, top.profile(20, 20, 3, 1), 1, true);
+        assertEquals("最长蓄力 **10** 秒 · 蓄满伤害 **×3**", MonsterBowDisplay.armsLines(top, top.profile(20, 20, 5), 5, true).getLast());
+        var oneStar = MonsterBowDisplay.armsLines(top, top.profile(20, 20, 1), 1, true);
         assertEquals("最长蓄力 **10** 秒 · 蓄满伤害 **×2**", oneStar.getLast(), "Fewer stars charge as long and hit less hard");
         assertEquals("本次追 **★1**：伤害、拉弓和间隔的提升 **50%**", oneStar.get(1));
         var both = new BowArms(1, 5, 5);
-        assertEquals("最长蓄力 **10** 秒 · 蓄满伤害 **×3.33**", MonsterBowDisplay.armsLines(both, both.profile(20, 20, 3, 5), 5, true).getLast(),
+        assertEquals("最长蓄力 **10** 秒 · 蓄满伤害 **×3.33**", MonsterBowDisplay.armsLines(both, both.profile(20, 20, 5), 5, true).getLast(),
                 "The steady upgrade's damage and the overdraw's add up");
     }
 
     @Test
     void aBowWithoutSkillsHasNoSkillLines() {
         var arms = new BowArms(4, 4, 4);
-        var profile = arms.profile(20, 20, 3, 5);
+        var profile = arms.profile(20, 20, 5);
         assertEquals(List.of(), MonsterBowDisplay.skillLines(profile));
         assertEquals(MonsterBowDisplay.armsLines(arms, profile, 5, true), MonsterBowDisplay.lore(arms, profile, 5, true));
-        var plain = BowArms.NONE.profile(20, 20, 3, 1);
+        var plain = BowArms.NONE.profile(20, 20, 1);
         assertEquals(List.of(MonsterBowDisplay.UPGRADE_HINT), MonsterBowDisplay.lore(BowArms.NONE, plain, 1, true));
         assertEquals(List.of(), MonsterBowDisplay.lore(BowArms.NONE, plain, 1, false));
     }
@@ -61,7 +61,7 @@ class MonsterBowDisplayTest {
     @Test
     void theReserveArrowsExplainThemselvesFirst() {
         var arms = new BowArms(5, 1, 1);
-        var profile = arms.profile(20, 20, 3, 5);
+        var profile = arms.profile(20, 20, 5);
         assertEquals("备箭：潜行时单击右键射出，存量见快捷栏第 9 格", MonsterBowDisplay.RESERVE_HOW_TO);
         assertEquals(List.of(MonsterBowDisplay.RESERVE_HOW_TO), MonsterBowDisplay.skillLines(profile));
         var lore = MonsterBowDisplay.lore(arms, profile, 5, true);
@@ -80,8 +80,8 @@ class MonsterBowDisplayTest {
     @Test
     void theHeldBreathTellsHowMuchFasterItCharges() {
         var arms = new BowArms(1, 1, 5);
-        assertEquals(List.of("屏息：潜行时蓄力速度 ×2"), MonsterBowDisplay.skillLines(arms.profile(20, 20, 3, 5)));
-        assertEquals(List.of("屏息：潜行时蓄力速度 ×2"), MonsterBowDisplay.skillLines(arms.profile(20, 20, 3, 1)),
+        assertEquals(List.of("屏息：潜行时蓄力速度 ×2"), MonsterBowDisplay.skillLines(arms.profile(20, 20, 5)));
+        assertEquals(List.of("屏息：潜行时蓄力速度 ×2"), MonsterBowDisplay.skillLines(arms.profile(20, 20, 1)),
                 "The rate is the same whatever the quarry's stars");
     }
 
@@ -89,15 +89,15 @@ class MonsterBowDisplayTest {
     void gatheringFollowsTheSneakingSkills() {
         var arms = new BowArms(5, 5, 1);
         assertEquals(List.of(MonsterBowDisplay.RESERVE_HOW_TO, "采集：射中人类额外获得怪物币"),
-                MonsterBowDisplay.skillLines(arms.profile(20, 20, 3, 5)));
+                MonsterBowDisplay.skillLines(arms.profile(20, 20, 5)));
         var steady = new BowArms(1, 5, 1);
-        assertEquals(List.of("采集：射中人类额外获得怪物币"), MonsterBowDisplay.skillLines(steady.profile(20, 20, 3, 5)));
+        assertEquals(List.of("采集：射中人类额外获得怪物币"), MonsterBowDisplay.skillLines(steady.profile(20, 20, 5)));
     }
 
     @Test
     void aBowWithEveryDirectionAtTheTopListsAllThreeSkills() {
         var all = new BowArms(5, 5, 5);
         assertEquals(List.of(MonsterBowDisplay.RESERVE_HOW_TO, "屏息：潜行时蓄力速度 ×2", "采集：射中人类额外获得怪物币"),
-                MonsterBowDisplay.skillLines(all.profile(20, 20, 3, 5)));
+                MonsterBowDisplay.skillLines(all.profile(20, 20, 5)));
     }
 }

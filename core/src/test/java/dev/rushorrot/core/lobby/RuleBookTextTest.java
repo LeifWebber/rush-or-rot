@@ -83,7 +83,8 @@ class RuleBookTextTest {
         assertTrue(dig.contains("门、装着东西的方块、矿石和黑曜石这类太硬的方块挖不动"), dig);
         assertTrue(dig.contains("苦力怕挖不动，但爆炸能炸开方块"), dig);
         assertTrue(page(hardcore, "破壁出击").contains("墙后、屋顶上，或者藏进旁边的石头里，挖开一格就到人类身边"));
-        assertTrue(page(hardcore, "角色").contains("困难难度下能敲开木门") && !page(hardcore, "角色").contains("空手敲开"),
+        assertTrue(page(hardcore, "角色").contains("能敲开木门（约 12 秒）") && !page(hardcore, "角色").contains("空手敲开")
+                        && !page(hardcore, "角色").contains("难度"),
                 page(hardcore, "角色"));
         var rules = RulesConfig.defaults().with("monster.digMillis", 3_000.0);
         assertTrue(page(pages(rules), "挖掘").contains("最长 3 秒"));

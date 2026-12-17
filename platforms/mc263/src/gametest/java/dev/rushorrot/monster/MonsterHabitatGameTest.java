@@ -17,7 +17,6 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
@@ -103,13 +102,17 @@ public final class MonsterHabitatGameTest {
                 float before = human.getHealth();
                 test.assertTrue(MonsterRoles.attack(husk, human), "The husk's native melee lands");
                 test.assertTrue(human.getHealth() < before, "It hurts");
-                // Husk.doHurtTarget: 140 ticks of hunger per whole point of regional difficulty.
+                // Husk.doHurtTarget: 140 ticks of hunger per whole point of regional difficulty, the one hard gives
+                // there whatever the world's (MonsterDifficulty); only peaceful gives none.
                 var level = husk.level();
-                int ticks = 140 * (int) level.getCurrentDifficultyAt(husk.blockPosition()).getEffectiveDifficulty();
+                int ticks;
+                try (var hard = MonsterDifficulty.pin()) {
+                    ticks = 140 * (int) level.getCurrentDifficultyAt(husk.blockPosition()).getEffectiveDifficulty();
+                }
                 var hunger = human.getEffect(MobEffects.HUNGER);
                 if (ticks > 0) test.assertTrue(hunger != null && hunger.getDuration() <= ticks && hunger.getDuration() > ticks - 5,
-                        "Hunger for the native duration: " + ticks + ", got " + hunger);
-                else test.assertTrue(hunger == null, "No regional difficulty, no hunger (difficulty " + level.getDifficulty() + ")");
+                        "Hunger for the native duration on hard: " + ticks + ", got " + hunger);
+                else test.assertTrue(hunger == null, "No regional difficulty on peaceful, no hunger");
             } finally { MonsterRoleGameTest.remove(husk); MonsterRoleGameTest.remove(human); }
             test.succeed();
         });
@@ -325,9 +328,8 @@ public final class MonsterHabitatGameTest {
                 test.assertValueEqual(arrows.size(), 1, "One arrow");
                 check.accept(p, arrows.getFirst());
                 var model = (MonsterSkeletonAccessor) MonsterRoles.nativeModel(p);
-                boolean hard = p.level().getDifficulty() == Difficulty.HARD;
-                rest = hard ? model.ror$getHardAttackInterval() : model.ror$getAttackInterval();
-                if (hardRest != null) test.assertValueEqual(rest, hard ? hardRest : 70, "Bogged and parched rest 50/70 ticks natively");
+                rest = model.ror$getHardAttackInterval();
+                if (hardRest != null) test.assertValueEqual(rest, hardRest, "Bogged and parched rest 50 ticks, as natively on hard");
             } catch (RuntimeException | AssertionError error) { cleanup.run(); throw error; }
             test.runAfterDelay(rest - 3, () -> {
                 try { test.assertTrue(!MonsterRoles.useControl(p, InteractionHand.MAIN_HAND), "The bow rests the native interval"); }

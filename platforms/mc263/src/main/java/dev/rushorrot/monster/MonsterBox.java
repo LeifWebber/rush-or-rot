@@ -287,7 +287,7 @@ public final class MonsterBox {
         var mob = type.create(level, reason);
         if (mob == null) return null;
         MonsterCompanions.placeAnyway(player, mob, landing);
-        mob.finalizeSpawn(level, level.getCurrentDifficultyAt(mob.blockPosition()), reason, data);
+        MonsterDifficulty.finalizeSpawn(mob, level, reason, data);
         return mob;
     }
 
@@ -295,7 +295,7 @@ public final class MonsterBox {
         var rider = type.create(level, EntitySpawnReason.JOCKEY);
         if (rider == null) return null;
         rider.snapTo(mount.getX(), mount.getY(), mount.getZ(), mount.getYRot(), 0);
-        rider.finalizeSpawn(level, level.getCurrentDifficultyAt(mount.blockPosition()), EntitySpawnReason.JOCKEY, data);
+        MonsterDifficulty.finalizeSpawn(rider, level, EntitySpawnReason.JOCKEY, data);
         rider.startRiding(mount, false, false);
         return rider;
     }

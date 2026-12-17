@@ -7,10 +7,10 @@ import org.junit.jupiter.api.Test;
 
 /** The skeleton's bow upgrades as numbers (docs/plan/骷髅专武.md 第 4、6、7 节). */
 class BowArmsTest {
-    private static final int HARD = 3, FULL = 5;
+    private static final int FULL = 5;
 
     private static BowProfile at(int assault, int steady, int heavy, int tier) {
-        return new BowArms(assault, steady, heavy).profile(20, 40, HARD, tier);
+        return new BowArms(assault, steady, heavy).profile(20, 40, tier);
     }
 
     @Test void everyCellOfTheTablesAtTheirFullGain() {
@@ -42,7 +42,7 @@ class BowArmsTest {
             assertEquals(2, bow.quiverSpread(), 1e-9, "the quiver leaves the assault spread out");
             assertEquals(1.6, bow.velocity(), 1e-9);
         }
-        assertEquals(14, new BowArms(2, 1, 1).profile(20, 20, HARD, FULL).restTicks(), "70% of a skeleton's 20 on hard");
+        assertEquals(14, new BowArms(2, 1, 1).profile(20, 20, FULL).restTicks(), "70% of a skeleton's 20 on hard");
     }
 
     @Test void steadyIsFasterSteadierAndHarder() {
@@ -55,7 +55,6 @@ class BowArmsTest {
             assertEquals(20 - (level - 1), bow.fullDrawTicks());
             assertEquals(40 - (level - 1), bow.restTicks());
         }
-        assertEquals(14 * 0.25, new BowArms(1, 4, 1).profile(20, 40, 0, FULL).spread(), 1e-9, "on peaceful too");
     }
 
     @Test void heavyOnlyLengthensTheOverdraw() {
@@ -72,14 +71,14 @@ class BowArmsTest {
         var both = at(5, 5, 1, FULL);
         assertEquals(BowArms.MIN_FULL_DRAW_TICKS, both.fullDrawTicks(), "6 − 4 = 2 stops at the 4-tick floor");
         assertEquals(0, both.restTicks(), "0 − 4 stops at no rest");
-        assertEquals(4, both.spread(), 1e-9, "steady takes away the difficulty's spread, never the assault's");
+        assertEquals(4, both.spread(), 1e-9, "steady takes away the bow's native spread, never the assault's");
         var mixed = at(3, 3, 1, FULL);
         assertEquals(12 - 2, mixed.fullDrawTicks());
         assertEquals(18 - 2, mixed.restTicks());
         assertEquals(2 * 0.5 + 2, mixed.spread(), 1e-9);
-        assertEquals(3, new BowArms(5, 1, 1).profile(3, 40, HARD, FULL).fullDrawTicks(),
+        assertEquals(3, new BowArms(5, 1, 1).profile(3, 40, FULL).fullDrawTicks(),
                 "a rules draw shorter than the floor is its own floor");
-        assertEquals(0, new BowArms(5, 5, 1).profile(0, 40, HARD, FULL).fullDrawTicks());
+        assertEquals(0, new BowArms(5, 5, 1).profile(0, 40, FULL).fullDrawTicks());
     }
 
     @Test void fewerStarsBringTheirShareOfThePaceAndTheDamage() {
@@ -132,9 +131,9 @@ class BowArmsTest {
     }
 
     @Test void noUpgradesIsTheBaseBowAtEveryTier() {
-        for (int tier = 1; tier <= 5; tier++) for (int difficulty = 0; difficulty <= 3; difficulty++)
+        for (int tier = 1; tier <= 5; tier++)
             for (int draw : new int[] {0, 3, 20, 37}) for (int rest : new int[] {0, 20, 40, 50, 70})
-                assertEquals(BowProfile.base(draw, rest, difficulty), BowArms.NONE.profile(draw, rest, difficulty, tier));
+                assertEquals(BowProfile.base(draw, rest), BowArms.NONE.profile(draw, rest, tier));
         assertFalse(BowArms.NONE.upgraded());
         assertTrue(new BowArms(1, 2, 1).upgraded());
     }
@@ -145,7 +144,7 @@ class BowArmsTest {
         assertEquals(Set.of(), new BowArms(4, 4, 4).skills());
         assertEquals(Set.of(BowSkill.QUIVER), new BowArms(5, 4, 1).skills());
         assertEquals(Set.of(BowSkill.GATHER), new BowArms(1, 5, 1).skills());
-        var all = new BowArms(5, 5, 5).profile(20, 20, HARD, FULL);
+        var all = new BowArms(5, 5, 5).profile(20, 20, FULL);
         assertEquals(Set.of(BowSkill.values()), all.skills());
         assertEquals(2, all.chargeRate(true), "the held breath beside the quiver");
         for (var skill : BowSkill.values()) assertEquals(skill, skill.arm().skill());

@@ -17,7 +17,12 @@ import net.minecraft.world.level.gamerules.GameRules;
  * <p>The definitions are {@code data/rush_or_rot_gametest/test_environment/*.json}.
  */
 public final class TestEnvironments {
-    /** Hard difficulty with mob griefing on, where every monster hand works: a zombie knocks doors only on Hard. */
+    /**
+     * Hard difficulty with mob griefing on, where every monster hand works: digging and knocking need mob griefing held
+     * across ticks. The monster side plays as on hard on any difficulty (MonsterDifficulty); hard keeps the wild around
+     * these tests as strong as the monsters, and the tests that switch the difficulty within one callback have one
+     * known value to restore.
+     */
     public static final String HARD_MOB_GRIEFING = "rush_or_rot_gametest:hard_mob_griefing";
     /** Mob griefing off, for a blast that runs its real fuse over server ticks and must leave the shared ground whole. */
     public static final String NO_MOB_GRIEFING = "rush_or_rot_gametest:no_mob_griefing";

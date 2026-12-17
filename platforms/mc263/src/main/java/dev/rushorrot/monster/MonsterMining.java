@@ -17,7 +17,6 @@ import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket.Action;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.BreakDoorGoal;
@@ -278,9 +277,7 @@ public final class MonsterMining {
         var state = player.level().getBlockState(pos);
         if (!(state.getBlock() instanceof DoorBlock)) state = player.level().getBlockState(pos.above());
         if (!DoorBlock.isWoodenDoor(state)) return "铁门敲不开";
-        if (!(MonsterRoles.nativeModel(player) instanceof Zombie)) return "只有僵尸能敲开木门";
-        if (player.level().getDifficulty() != Difficulty.HARD) return "困难难度下僵尸才能敲开木门";
-        return null;
+        return MonsterRoles.nativeModel(player) instanceof Zombie ? null : "只有僵尸能敲开木门";
     }
 
     /** A creature between the eyes and the block means the swing was an attack, not a failed dig. */
@@ -338,8 +335,7 @@ public final class MonsterMining {
 
     private static Aim doorAim(ServerPlayer player, BlockPos upper) {
         var level = player.level();
-        if (!(MonsterRoles.nativeModel(player) instanceof Zombie) || level.getDifficulty() != Difficulty.HARD
-                || !upper.closerToCenterThan(player.position(), 2)) return null;
+        if (!(MonsterRoles.nativeModel(player) instanceof Zombie) || !upper.closerToCenterThan(player.position(), 2)) return null;
         var top = level.getBlockState(upper);
         var bottom = level.getBlockState(upper.below());
         if (!DoorBlock.isWoodenDoor(top) || !bottom.is(top.getBlock())
@@ -486,7 +482,9 @@ public final class MonsterMining {
 
     private static final class DoorGoal extends BreakDoorGoal {
         DoorGoal(Zombie model, BlockPos upper) {
-            super(model, difficulty -> difficulty == Difficulty.HARD);
+            // A native zombie breaks doors on hard alone (Zombie.DOOR_BREAKING_PREDICATE); a zombie player is as on hard
+            // on any difficulty (MonsterDifficulty).
+            super(model, difficulty -> true);
             doorPos = upper; hasDoor = true;
         }
         BlockPos door() { return doorPos; }

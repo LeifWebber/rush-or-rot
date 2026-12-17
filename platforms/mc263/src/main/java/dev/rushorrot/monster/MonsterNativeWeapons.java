@@ -94,7 +94,7 @@ public final class MonsterNativeWeapons {
         trident.pickup = AbstractArrow.Pickup.DISALLOWED;
         copySource(model, trident);
         var aim = player.getLookAngle();
-        try (var ignored = MonsterCombatRuntime.action(model)) {
+        try (var ignored = MonsterCombatRuntime.action(model); var hard = MonsterDifficulty.pin()) {
             Projectile.spawnProjectileUsingShoot(trident, player.level(), projectileWeapon,
                     aim.x, aim.y, aim.z, 1.6F, ((Drowned) model).rangedAttackUncertainty(player.level()));
         }
@@ -120,7 +120,7 @@ public final class MonsterNativeWeapons {
         state.weapon = model.getItemInHand(state.hand);
         int remaining = state.weapon.getUseDuration(model) - (int) Math.min(Integer.MAX_VALUE, tick - state.started);
         try (var batch = CombatRuntime.damage(player.level(), state.weapon.getDamageSource(model));
-             var ignored = MonsterCombatRuntime.action(model)) {
+             var ignored = MonsterCombatRuntime.action(model); var hard = MonsterDifficulty.pin()) {
             state.weapon.get(DataComponents.KINETIC_WEAPON).damageEntities(state.weapon, remaining, model,
                     state.hand == InteractionHand.MAIN_HAND ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND);
         }
