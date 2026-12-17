@@ -13,11 +13,9 @@ public final class TotemFortressText {
     /** The fortress the bowtie pointed at lost its last blaze spawner; the bowtie moves on. */
     public static final String CAGES_GONE = "目标要塞的烈焰人刷怪笼已全部被摧毁";
     /** The last totem in hand was spent, and the bowtie went back to a revealed fortress. */
-    public static final String SPENT = TotemText.NAME + "已用尽 · 定位栏改指已公布的下界要塞";
-    /** Entering the nether with a totem, none of it in hand. */
-    public static final String TAKE_UP = "拿起" + TotemText.NAME + " · 定位仍有烈焰人刷怪笼的下界要塞";
-    /** Entering the nether with a totem in hand: what the bowtie now stands for; the coordinates follow. */
-    public static final String HELD = "深红蝴蝶结指向最近仍有烈焰人刷怪笼的下界要塞";
+    public static final String SPENT = "图腾之力已消散，定位栏改指已公布的下界要塞";
+    /** Entering the nether with a totem, none of it in hand. Entering with one in hand says nothing: the bearing shows. */
+    public static final String TAKE_UP = "拿起" + TotemText.NAME + "，将引导你找到要塞";
 
     private TotemFortressText() {}
 

@@ -84,7 +84,7 @@ public final class TotemHeraldGameTest {
             // Her first totem lifts a fresh life from one star to three.
             int rose = Bounty.stars(s.rules, s.players.get(alice.id()));
             test.assertValueEqual(rose, 3, "One totem lifts a fresh life to three stars");
-            test.assertValueEqual(lastBar(alice), "抢夺 I · 幸运 I · 悬赏升至 " + Bounty.starText(3), "Alice hears what it gives");
+            test.assertValueEqual(lastBar(alice), "命运图腾开始护佑你 · 悬赏升至 " + Bounty.starText(3), "Alice hears the totem blesses her, and the rise");
             test.assertTrue(lastBar(charlie).isEmpty(), "Charlie, who missed it, hears nothing of his own");
 
             // Alice takes an unclaimed drop of Bob's as well: found, and the second level without a rise.
@@ -93,7 +93,7 @@ public final class TotemHeraldGameTest {
             s.spawn(level, at, second).playerTouch(alice.player());
             told.add("✦ 人类 " + alice.name() + " 捡到了 " + bob.name() + " 留下的命运图腾！");
             test.assertValueEqual(lines(charlie), told, "A totem found is told too");
-            test.assertValueEqual(lastBar(alice), "抢夺 II · 幸运 II", "Two totems, no rise: nothing of the bounty");
+            test.assertValueEqual(lastBar(alice), "命运图腾开始护佑你", "Two totems, no rise: nothing of the bounty");
 
             // Mona, out hunting, takes Charlie's drop that Alice's kill made: found, not seized.
             var third = UUID.randomUUID();
@@ -184,7 +184,7 @@ public final class TotemHeraldGameTest {
             BountyRuntime.tick(server, s.snapshot());
             BountyRuntime.tick(server, s.snapshot());
             test.assertValueEqual(dana.packets(ClientboundSetActionBarTextPacket.class).stream().map(p -> p.text().getString()).toList(),
-                    List.of("抢夺 I · 幸运 I · 成为头号悬赏 " + Bounty.starText(3)), "One line with both, and no other");
+                    List.of("命运图腾开始护佑你 · 成为头号悬赏 " + Bounty.starText(3)), "One line with both, and no other");
             test.assertValueEqual(dana.packets(ClientboundSoundPacket.class).stream()
                     .filter(p -> p.getSound().value() == SoundEvents.APPLY_EFFECT_BAD_OMEN).count(), 1L, "The top bounty's sound once");
         }).thenExecute(() -> {
@@ -212,7 +212,7 @@ public final class TotemHeraldGameTest {
             s.score(gina.id(), 13);
             BountyRuntime.tick(server, s.snapshot());
             BountyRuntime.tick(server, s.snapshot());
-            test.assertValueEqual(bars(erin), List.of("抢夺 I · 幸运 I · 悬赏升至 " + Bounty.starText(3)),
+            test.assertValueEqual(bars(erin), List.of("命运图腾开始护佑你 · 悬赏升至 " + Bounty.starText(3)),
                     "Only the herald's line tells a rise the totem alone made");
             test.assertValueEqual(bars(finn), List.of("击杀了人类 · 悬赏升至 " + Bounty.starText(4)),
                     "A rise the score made alongside a totem is told by the board");

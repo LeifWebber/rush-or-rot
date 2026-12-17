@@ -165,8 +165,6 @@ public final class RevivalSupplies {
         if (!stack.isEmpty()) leftovers.add(stack);
     }
 
-    /** Whether {@code life}'s supplies hold anything bought at all. */
-    public static boolean any(Participant life) { return !life.merchant().supplyOf(life.lifeSequence()).isEmpty(); }
 
     public static int count(Participant life, ShopOffer offer) { return life.merchant().count(life.lifeSequence(), offer); }
 }

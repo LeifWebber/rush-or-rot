@@ -275,23 +275,18 @@ class TotemClaimsTest {
                 TotemClaims.line(new Claim(victim, false, victim, Kind.RECLAIMED), "Bob", "Bob"));
     }
 
-    @Test void theGainHintTellsTheLevelsAndARise() {
-        assertEquals("抢夺 **I** · 幸运 **I**", TotemClaims.gainHint(1, 3, 3));
-        assertEquals("抢夺 **II** · 幸运 **II**", TotemClaims.gainHint(2, 4, 4));
-        assertEquals("抢夺 **III** · 幸运 **III**", TotemClaims.gainHint(3, 4, 4));
-        assertEquals("抢夺 **III** · 幸运 **III**", TotemClaims.gainHint(7, 5, 5), "Capped at three");
-        assertEquals("抢夺 **I** · 幸运 **I** · 悬赏升至 **★★★☆☆**", TotemClaims.gainHint(1, 1, 3));
-        assertThrows(IllegalArgumentException.class, () -> TotemClaims.gainHint(0, 1, 1));
+    @Test void theGainHintTellsTheBlessingAndARise() {
+        assertEquals("命运图腾开始护佑你", TotemClaims.gainHint(3, 3, false));
+        assertEquals("命运图腾开始护佑你 · 悬赏升至 **★★★☆☆**", TotemClaims.gainHint(1, 3, false));
     }
 
     @Test void theGainHintSaysTheTopBountyWhenTheSameGainMadeIt() {
-        assertEquals("抢夺 **I** · 幸运 **I** · 成为**头号悬赏** **★★★☆☆**", TotemClaims.gainHint(1, 1, 3, true),
+        assertEquals("命运图腾开始护佑你 · 成为**头号悬赏** **★★★☆☆**", TotemClaims.gainHint(1, 3, true),
                 "The rise and the top bounty in one line");
-        assertEquals("抢夺 **II** · 幸运 **II** · 成为**头号悬赏** **★★★★☆**", TotemClaims.gainHint(2, 4, 4, true),
+        assertEquals("命运图腾开始护佑你 · 成为**头号悬赏** **★★★★☆**", TotemClaims.gainHint(4, 4, true),
                 "Top without a rise still names the stars");
-        assertEquals(TotemClaims.gainHint(1, 1, 3), TotemClaims.gainHint(1, 1, 3, false), "Without it, the line as before");
         // The longest it gets stays within the action bar's thirty characters.
-        assertTrue(TotemClaims.gainHint(3, 4, 5, true).replace("**", "").length() <= 30);
+        assertTrue(TotemClaims.gainHint(4, 5, true).replace("**", "").length() <= 30);
     }
 
     /** Bob's totem from his life {@code life}, dropped by Alice's kill. */

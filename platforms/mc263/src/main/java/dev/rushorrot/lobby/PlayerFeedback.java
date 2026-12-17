@@ -20,6 +20,8 @@ import net.minecraft.server.level.ServerPlayer;
  * ({@link HeldItemHints} adds only the usage line above the name).
  */
 public final class PlayerFeedback {
+    /** The stage bar during a rescue; its seconds follow. */
+    static final String RESCUE = "救场 · 没有人类的话本轮将结束";
     private static final java.util.Map<MinecraftServer, net.minecraft.server.level.ServerBossEvent> BARS = new java.util.IdentityHashMap<>();
     /** Profile checks normally finish within a tick or two; only a freeze that lasts is worth a hint. */
     private static final long FROZEN_HINT_DELAY_MILLIS = 2000;
@@ -59,7 +61,7 @@ public final class PlayerFeedback {
         else if (recovery) text = "比赛已暂停 · 等待管理员处理";
         else if (paused) text = "比赛已暂停 · 管理员暂停了比赛，计时已冻结";
         else if (rescue) text = (round.awaitingReconnect() ? "人类全部离线 · 等待重连或救场"
-                : rescueText(round))
+                : RESCUE)
                 + " · " + Notices.key((round.remainingPhaseMillis() + 999) / 1000) + " 秒";
         else if (displaying && round.result().kind() == RoundResult.Kind.FAILED) text = "挑战失败，等待下一局";
         else text = displaying ? RoundResultText.stageLabel(round.result(), celebrating ? "通关庆祝" : "挑战成功") : "";
@@ -75,20 +77,6 @@ public final class PlayerFeedback {
             StatusBars.hide(player, pauseSlot ? StatusBars.Slot.STAGE : StatusBars.Slot.PAUSE);
             StatusBars.show(player, slot, stageBar);
         }
-    }
-
-    /**
-     * What a rescue asks of its players, by what keeps it open (RoundEngine.lastHumanGone): a held totem first, then the
-     * witch's stock, then a totem on the ground only a monster already out there can fetch.
-     */
-    private static String rescueText(RoundSnapshot round) {
-        var players = round.participants().values();
-        if (players.stream().anyMatch(p -> p.role().isMonster() && p.revivalEntitled())) return "救场 · 祭坛复生或集结区加入";
-        if (dev.rushorrot.core.round.TotemTrade.rescueInStock(round.rules(), round.witchTotemStock(), players)) {
-            return "救场 · 找女巫换图腾到祭坛复生，或集结区加入";
-        }
-        return dev.rushorrot.core.round.LooseTotem.rescueInReach(round.looseTotems(), players)
-                ? "救场 · 出击中的怪物捡起地上的命运图腾复生，或集结区加入" : "救场 · 祭坛复生或集结区加入";
     }
 
     public static void tick(MinecraftServer server, RoundSnapshot r, RoundSession session) {
@@ -187,7 +175,7 @@ public final class PlayerFeedback {
                 var take = seat == null ? "站上祭坛" : seat instanceof dev.rushorrot.core.lobby.plan.Seat.Bed ? "躺上这张床" : "坐上去";
                 var seconds = Notices.key(RevivalAltar.DWELL_TICKS / 20);
                 yield altarReady ? take + " " + seconds + " 秒，重返人间 · 消耗 " + Notices.key(1) + " 个命运图腾"
-                        : "阵亡后有命运图腾，就能" + take + " " + seconds + " 秒复生";
+                        : "祭坛只会引导有命运图腾之人";
             }
             case ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER -> "右键展位选择角色，再右键目标模型追猎";
             case PAGE_PREV, PAGE_NEXT -> "右键翻页 · 只对你自己生效";

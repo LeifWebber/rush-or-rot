@@ -121,9 +121,9 @@ public final class AltarSeatGameTest {
                         .anyMatch(p -> p.particle().getType() == ParticleTypes.END_ROD
                                 && Math.abs(p.x() - f.bed().anchor().x()) < 1e-6 && Math.abs(p.z() - f.bed().anchor().z()) < 1e-6),
                         "The totem holder sees the beam over the bed"))
-                // A bed and a cushion make the altar neither something to stand on nor to lie in: the totem says "stay".
-                .thenWaitUntil(() -> f.await(f.totemUsage(f.a).equals("在祭坛待满 " + RevivalAltar.DWELL_TICKS / 20 + " 秒，重返人间"),
-                        "A's totem tells to stay at the altar, neither standing nor lying"))
+                // The totem's one line names the altar whatever it is made of; the hint repeats it.
+                .thenWaitUntil(() -> f.await(f.totemUsage(f.a).equals("去营地的祭坛，图腾将引导你重返人间"),
+                        "A's totem points to the altar, worded the same for a bed"))
                 // A monster without a totem may neither lie nor sit at the altar.
                 .thenExecute(() -> f.c.walkTo(f.bedSpot.south().east()))
                 .thenWaitUntil(() -> f.await(f.c.arrived(), "C beside the bed"))
@@ -149,7 +149,7 @@ public final class AltarSeatGameTest {
                     f.a.interact(f.cushion);
                     test.assertTrue(f.a.player.getVehicle() == f.cushion, "A sits on the altar's cushion");
                 })
-                .thenWaitUntil(() -> f.await(RevivalAltar.channeling(f.a.player) && f.hint(f.a).equals("复生仪式进行中 · 潜行起身取消"),
+                .thenWaitUntil(() -> f.await(RevivalAltar.channeling(f.a.player) && f.hint(f.a).equals("引导中 · 潜行起身取消"),
                         "Sitting at the altar starts the rite, which tells how to cancel from a seat"))
                 .thenExecute(() -> f.a.sneak(true))
                 .thenWaitUntil(() -> f.await(!f.a.player.isPassenger(), "A gets up"))
@@ -166,7 +166,7 @@ public final class AltarSeatGameTest {
                     f.a.useBed(f.bedSpot);
                     test.assertTrue(f.a.player.isSleeping(), "A monster with a totem lies down in the bed of rebirth at noon");
                 })
-                .thenWaitUntil(() -> f.await(RevivalAltar.channeling(f.a.player) && f.hint(f.a).equals("复生仪式进行中 · 点击“离开床”取消"),
+                .thenWaitUntil(() -> f.await(RevivalAltar.channeling(f.a.player) && f.hint(f.a).equals("引导中 · 点击“离开床”取消"),
                         "Lying at the altar starts the rite, which tells how to cancel from a bed"))
                 .thenExecute(() -> {
                     f.a.player.connection.handlePlayerCommand(new ServerboundPlayerCommandPacket(f.a.player, ServerboundPlayerCommandPacket.Action.STOP_SLEEPING));

@@ -11,6 +11,7 @@ import dev.rushorrot.notice.Notices;
 import dev.rushorrot.revival.TotemProjection.Identity;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -62,7 +63,6 @@ import net.minecraft.world.phys.Vec3;
  * their holder (2.7). Runs in the default headless storage; {@code -ProrRevivalTotems=true} runs it alone.
  */
 public final class RevivalTotemGameTest {
-    private static final String HUMAN_HELD = "拿在手上 · 抵挡一次致命伤，消耗一枚";
     /**
      * The tick budget covers the wait for the arena to simulate entities: its chunks may still be loading when it is
      * claimed, and a test server ticks as fast as it can while idle, so 200 ticks can pass in about two seconds. The same
@@ -86,14 +86,10 @@ public final class RevivalTotemGameTest {
             var held = first(f.player);
             test.assertValueEqual(held.getHoverName().getString(), "命运图腾", "The same gold-named item as in camp");
             test.assertFalse(held.has(DataComponents.DEATH_PROTECTION), "Never a native death guard");
-            test.assertValueEqual(lore(held, 0), "随身携带 · 抢夺与幸运，每枚一级，最高 III", "A human reads what carrying it does first");
-            test.assertValueEqual(lore(held, 1), "身上有图腾时，悬赏威胁值上升", "Then what it does to the bounty");
-            test.assertValueEqual(lore(held, 2), HUMAN_HELD, "Then how to use it in hand");
-            test.assertValueEqual(lore(held, 3), "下界手持 · 定位仍有烈焰人刷怪笼的下界要塞", "Then what it does in the Nether");
-            test.assertValueEqual(lore(held, 4), "营地祭坛 · 消耗一枚，重新成为人类", "Then the altar");
-            test.assertValueEqual(lore(held, 5), "阵亡不掉落 · 不能丢弃或放进容器", "The keeping line follows");
+            test.assertValueEqual(lore(held), List.of("提供「幸运」效果，最高 III 层", "提供全局的「抢夺」加成，最高 III 层",
+                    "在下界会感应要塞的位置", "也能提供复生以及不死图腾的效力"), "A human reads what the totem gives, and nothing else");
             test.assertValueEqual(RevivalTotems.heldHint(f.player, held).map(h -> Notices.format(h).getString()),
-                    Optional.of(HUMAN_HELD), "The held hint is the description's line about holding it, not its first");
+                    Optional.of("命运图腾正在持续护佑你"), "Outside the nether the held hint says the totem blesses its holder");
 
             // The player keeps it in the off-hand, ready for an in-place revival.
             var inventory = f.player.getInventory();
@@ -123,16 +119,15 @@ public final class RevivalTotemGameTest {
             access.set(round, f.player, ParticipantRole.MONSTER_LOBBY, 1, 5, 0, true);
             RevivalTotems.refresh(f.player);
             test.assertTrue(offhand(f.player) == 5 && total(f.player) == 5, "A holder change keeps the count");
-            test.assertValueEqual(lore(f.player.getOffhandItem(), 0), // Worded for the altar the server has: none in this suite, unless another fixture's camp is up.
-                    dev.rushorrot.core.lobby.ArrivalText.altar(dev.rushorrot.world.LobbyWorld.stay(f.server, dev.rushorrot.core.lobby.plan.LobbyFunction.ALTAR_PAD), 4).replace("**", ""), "The description follows the holder");
-            test.assertValueEqual(lore(f.player.getOffhandItem(), 1), "每个图腾复生一次，复生后空手出发，其余图腾随身带走",
-                    "The camp line says the other totems come along");
-            test.assertValueEqual(lore(f.player.getOffhandItem(), 2), "不能丢弃或放进容器 · 本轮结束时清空", "Third camp line");
+            test.assertValueEqual(lore(f.player.getOffhandItem()), List.of("去营地的祭坛，图腾将引导你重返人间"),
+                    "The description follows the holder");
+            test.assertValueEqual(RevivalTotems.heldHint(f.player, f.player.getOffhandItem()),
+                    Optional.of("去营地的祭坛，图腾将引导你重返人间"), "A camp monster's held hint is its one line");
 
             // Altar revival: a new human life holds the remaining totems with the human description.
             access.set(round, f.player, ParticipantRole.HUMAN_ACTIVE, 2, 4, 0, true);
             RevivalTotems.refresh(f.player);
-            test.assertTrue(total(f.player) == 4 && lore(first(f.player), 2).equals(HUMAN_HELD), "Back to the human description");
+            test.assertTrue(total(f.player) == 4 && lore(first(f.player)).equals(dev.rushorrot.core.round.TotemText.TIPS), "Back to the human description");
 
             // A real identity change while not yet eligible removes the old life's copies instead of freezing them.
             access.body = false;
@@ -143,8 +138,6 @@ public final class RevivalTotemGameTest {
             access.set(round, f.player, ParticipantRole.HUMAN_ACTIVE, 3, 120, 0, true);
             RevivalTotems.refresh(f.player);
             test.assertValueEqual(total(f.player), RevivalTotems.MAX_STACK, "One full stack at most");
-            test.assertValueEqual(lore(first(f.player), dev.rushorrot.core.round.TotemText.TIPS.size()), "共 120 个",
-                    "Beyond a full stack the total is written out after the usage lines");
             access.set(round, f.player, ParticipantRole.HUMAN_ACTIVE, 3, 2, 0, true);
             RevivalTotems.pendingSaves(f.server, player -> player.equals(f.player.getUUID()) ? 1 : 0);
             RevivalTotems.refresh(f.player);
@@ -180,8 +173,7 @@ public final class RevivalTotemGameTest {
         TestTeardown.atEnd(test, f::close);
         test.startSequence().thenWaitUntil(f::awaitArena).thenExecute(() -> {
             var inventory = f.player.getInventory();
-            inventory.setItem(0, RevivalTotems.held(f.level.registryAccess(), new Identity(UUID.randomUUID(), ParticipantRole.HUMAN_ACTIVE, 1, 0), 3, 3,
-                    dev.rushorrot.core.lobby.plan.Stay.ANY));
+            inventory.setItem(0, RevivalTotems.held(f.level.registryAccess(), new Identity(UUID.randomUUID(), ParticipantRole.HUMAN_ACTIVE, 1, 0), 3));
             f.select(0);
 
             // Q and Ctrl+Q, Q over an inventory slot, a cursor stack dropped outside the window, any direct drop.
@@ -314,7 +306,9 @@ public final class RevivalTotemGameTest {
         test.assertTrue(menu.getCarried().isEmpty() && RevivalTotems.is(f.player.getInventory().getItem(0)), "Back in the hotbar");
     }
 
-    private static String lore(ItemStack stack, int line) { return stack.get(DataComponents.LORE).lines().get(line).getString(); }
+    private static List<String> lore(ItemStack stack) {
+        return stack.get(DataComponents.LORE).lines().stream().map(net.minecraft.network.chat.Component::getString).toList();
+    }
 
     private static int total(ServerPlayer player) {
         int count = RevivalTotems.is(player.containerMenu.getCarried()) ? player.containerMenu.getCarried().getCount() : 0;

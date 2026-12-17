@@ -80,7 +80,7 @@ public final class TotemDrops {
     private static final String DROP_TOLD = "revival_totem_drop";
     private static final String FORCED_TOLD = "revival_totem_forced";
     private static final String OWN_TOLD = "revival_totem_own";
-    static final String OWN_TIP = "这是你用掉的命运图腾，自己捡不回来";
+    static final String OWN_TIP = "该图腾对你的命运之力已散尽";
     /**
      * How far, in blocks, a registered drop may lie from its registration before the patrol moves the registration
      * ({@link #follow}). A drop carried by flowing water is not re-registered every second, and an offset this small
@@ -347,7 +347,7 @@ public final class TotemDrops {
         for (var player : RoundAudience.monsters(server, after)) Notices.personal(player, stocked);
     }
 
-    static String faded(String victim) { return Notices.name(victim) + " 留下的命运图腾的图腾之力已消散"; }
+    static String faded(String victim) { return Notices.name(victim) + " 留下的命运图腾已消散"; }
 
     /**
      * {@code RoundSession.totemAttendance}: which of {@code round}'s registered totems someone is near now

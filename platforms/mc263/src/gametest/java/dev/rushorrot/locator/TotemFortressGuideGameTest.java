@@ -173,7 +173,7 @@ public final class TotemFortressGuideGameTest {
             move(f.o, nether, base.add(0, 0, 20));
             script.step(server, clients);
         }).thenIdle(TotemFortressGuide.ENTRY_DELAY_TICKS + 1).thenExecute(() -> {
-            test.assertValueEqual(script.cue(f.o), Optional.of(TotemFortressText.HELD), "Held: what the bowtie stands for");
+            test.assertTrue(script.cue(f.o).isEmpty(), "Held: no entry line, the bearing speaks for itself");
             // Leaving the nether takes the line away at once.
             script.search.put(otto.id(), new FortressSearch.Found(c));
             script.step(server, clients);

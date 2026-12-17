@@ -55,7 +55,7 @@ public final class TotemSave {
     public static void unconfigure(MinecraftServer server) { INSTANCES.remove(server); }
 
     /** What the action bar says when a revival totem saved its holder; {@code {n}} is the charges left. */
-    static String savedTip(int left) { return "命运图腾生效 · 还剩 " + Notices.key(left) + " 个"; }
+    static String savedTip(int left) { return "图腾对你的命运之力已消散 · 还剩 " + Notices.key(left) + " 个"; }
 
     /**
      * {@code checkTotemDeathProtection}'s answer when a revival totem saved {@code entity}: true, with the native totem
