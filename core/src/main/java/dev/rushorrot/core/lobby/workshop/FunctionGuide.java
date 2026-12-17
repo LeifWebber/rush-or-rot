@@ -3,6 +3,7 @@ package dev.rushorrot.core.lobby.workshop;
 import static dev.rushorrot.core.lobby.plan.LobbyFunction.*;
 
 import dev.rushorrot.core.lobby.plan.Binding;
+import dev.rushorrot.core.lobby.plan.CreditStands;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.LobbyPlanValidator;
 import dev.rushorrot.core.lobby.plan.MarkerSpec;
@@ -39,7 +40,7 @@ public final class FunctionGuide {
         ALTAR("复生祭坛", "怪物带着命运图腾重返人间的地方", List.of(ALTAR_PAD, LANDING_ALTAR, ALTAR_LIGHT, TRADER)),
         NOTICES("告示", "规则、战绩和营地状态", List.of(RULES, HISTORY, STATUS)),
         HONOURS("荣誉与档案", "冠军和历届成绩，全部可选", List.of(PODIUM, ARCHIVE_SLOT, ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX, ARCHIVE_TITLE)),
-        CREDITS("署名", "大厅的名字和作者，全部可选", List.of(LobbyFunction.CREDITS, AUTHOR_SLOT, COAUTHOR_SLOT));
+        CREDITS("署名", "大厅和模组的作者，全部可选", List.of(LobbyFunction.CREDITS, AUTHOR_SLOT, COAUTHOR_SLOT, MOD_AUTHOR_SLOT));
 
         public final String label, summary;
         public final List<LobbyFunction> functions;
@@ -86,6 +87,7 @@ public final class FunctionGuide {
             case CREDITS -> "模组写入大厅名、版本和作者署名";
             case AUTHOR_SLOT -> "本大厅的作者本人站在这里";
             case COAUTHOR_SLOT -> "本大厅的共同作者本人站在这里";
+            case MOD_AUTHOR_SLOT -> "怪猎速通的模组作者 " + CreditStands.MOD_AUTHOR.name() + " 站在这里";
         };
     }
 
@@ -110,6 +112,7 @@ public final class FunctionGuide {
             case ARCHIVE_SLOT -> List.of("潜行右键标记，可以指定第 1–5 名站哪里");
             case ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX -> List.of("全营地看到的是同一轮");
             case AUTHOR_SLOT, COAUTHOR_SLOT -> List.of("按署名顺序依次站人，多出的展位空着");
+            case MOD_AUTHOR_SLOT -> List.of("和大厅署名无关，每个展位都站着模组作者");
             case ROLE_ZOMBIE, ROLE_SKELETON, MERCHANT, RULES, HISTORY -> List.of();
         };
     }

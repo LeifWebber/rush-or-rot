@@ -1,8 +1,10 @@
 package dev.rushorrot.lobby;
 
+import dev.rushorrot.ModVersion;
 import dev.rushorrot.core.lobby.plan.Credit;
 import dev.rushorrot.core.lobby.plan.CreditStands;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
+import dev.rushorrot.core.lobby.plan.PackCredits;
 import dev.rushorrot.core.lobby.plan.Point;
 import dev.rushorrot.core.round.PlayerSkin;
 import dev.rushorrot.lobby.pack.LobbyInstallation;
@@ -45,10 +47,12 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * The camp's credit stands (design 作者展位 3): the pack's authors on its {@link LobbyFunction#AUTHOR_SLOT} stands and
- * its co-authors on its {@link LobbyFunction#COAUTHOR_SLOT} stands, in {@link CreditStands}' order; an empty stand
- * shows nothing. Each is a packet-only statue ({@link CampMannequins}) with a {@link BoothPlaque}, sent to every
- * verified camp body, like the archive: an author holds a written book titled with the lobby's name, a co-author a
- * shimmering book and quill. Its plaque says when the credited player is online.
+ * its co-authors on its {@link LobbyFunction#COAUTHOR_SLOT} stands, in {@link CreditStands}' order, an empty stand
+ * showing nothing; and the mod's author ({@link CreditStands#MOD_AUTHOR}) on every
+ * {@link LobbyFunction#MOD_AUTHOR_SLOT} stand. Each is a packet-only statue ({@link CampMannequins}) with a
+ * {@link BoothPlaque}, sent to every verified camp body, like the archive: an author holds a written book titled with
+ * the lobby's name, a co-author a shimmering book and quill, the mod's author a written book titled with the mod's.
+ * Its plaque says when the credited player is online.
  *
  * <p>The statue turns, head first and then its whole body ({@link StatueTurn}), to the viewer close by, and back to
  * its stand's facing when nobody is. Enchanting runes swirl into its book from three points circling it.
@@ -58,11 +62,14 @@ import net.minecraft.world.phys.Vec3;
  * stay, a stream of runes runs from the book to them, and the statue crouches while they sneak and waves its book when
  * they swing.
  *
- * <p>Skins: the one the credited player was last seen with online, else the latest looked up by UUID when the server
- * started or the lobby was installed ({@link ProfileLookup#byId}), else the one the pack recorded at publish, else the
- * default; any of them only when a client can be sent it ({@link PlayerSkins#sendable}).
+ * <p>Skins: the one the credited player was last seen with online, else the latest looked up when the server started
+ * or the lobby was installed, else the one the pack recorded at publish, else the default; any of them only when a
+ * client can be sent it ({@link PlayerSkins#sendable}). A pack's credits are looked up by the UUID the publish found
+ * ({@link ProfileLookup#byId}); the mod's author, who has none stored, by account ({@link ProfileLookup#byNames}),
+ * and until that answers is recognised online by account too.
  *
- * <p>Right-clicking a statue opens the lobby's introduction; a left click is swallowed.
+ * <p>Right-clicking a statue opens the lobby's introduction, or the mod's for the mod's author; a left click is
+ * swallowed.
  */
 public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, PacketBooth.Viewer<CreditBooths.CreditStand>> {
     /** Every credit plaque keeps room for its role and the 当前在线 line, so the name never moves. */
@@ -97,6 +104,9 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
     /** A written book's author line: vanilla has no hard cap, a player name's length reads well. */
     static final int BOOK_AUTHOR = 16;
 
+    /** The mod's name on the mod author's book and introduction. */
+    static final String MOD_NAME = "怪猎速通";
+
     /** Who stands where, for tests and status: whether the credited player is online now. */
     public record Occupant(LobbyFunction function, Point point, Credit credit, boolean online) {}
 
@@ -106,6 +116,8 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
         final Point point;
         final int lineWidth;
         final Credit credit;
+        /** The credited player: the credit's, else the one its account was found to be; null while unknown. */
+        UUID id;
         /** The profile's UUID: the credited player's, else one derived from the name so the default skin is stable. */
         final UUID shown;
         final List<ItemStack> gear;
@@ -133,13 +145,22 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
 
         Booth(LobbyFunction function, Point point, int lineWidth, Credit credit, String lobby, double phase) {
             this.function = function; this.point = point; this.lineWidth = lineWidth; this.credit = credit; this.phase = phase;
+            id = credit.id();
             shown = credit.id() != null ? credit.id() : UUID.nameUUIDFromBytes(("ror-credit:" + credit.name()).getBytes(StandardCharsets.UTF_8));
             var slots = new ArrayList<ItemStack>(Collections.nCopies(CampMannequins.SLOTS.size(), ItemStack.EMPTY));
-            slots.set(CampMannequins.SLOTS.indexOf(EquipmentSlot.MAINHAND), function == LobbyFunction.AUTHOR_SLOT ? book(lobby, credit.name()) : quill());
+            slots.set(CampMannequins.SLOTS.indexOf(EquipmentSlot.MAINHAND), switch (function) {
+                case AUTHOR_SLOT -> book(lobby, credit.name());
+                case MOD_AUTHOR_SLOT -> book(MOD_NAME, credit.name());
+                default -> quill();
+            });
             gear = List.copyOf(slots);
         }
 
-        boolean author() { return function == LobbyFunction.AUTHOR_SLOT; }
+        /** Whether the statue holds a written book, and the runes swirl into it as thick as an author's. */
+        boolean author() { return function != LobbyFunction.COAUTHOR_SLOT; }
+
+        /** Whether the credited player is found by account rather than a stored UUID: the mod's author. */
+        boolean byAccount() { return function == LobbyFunction.MOD_AUTHOR_SLOT; }
     }
 
     /** One booth as one viewer sees it; rebuilt whenever the booth's {@link Booth#version} moves on. */
@@ -245,19 +266,18 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
         seen.clear(); seenOn.clear(); fetched.clear();
         lookups++;
         var next = new ArrayList<Booth>();
-        if (pack != null) {
-            var plan = lobby.plan();
-            for (var function : CreditStands.FUNCTIONS) {
-                var points = plan.points(function);
-                if (points.isEmpty()) continue;
-                // Every stand of a function keeps the room beside it, filled or not.
-                var widths = BoothPlaque.lineWidths(points);
-                var group = CreditStands.group(function, pack.credits());
-                var filled = CreditStands.filled(function, points, pack.credits());
-                for (int i = 0; i < filled.size(); i++) {
-                    var point = filled.get(i);
-                    next.add(new Booth(function, point, widths[points.indexOf(point)], group.get(i), pack.name(), next.size() * 2.4));
-                }
+        var plan = lobby.plan();
+        var credits = pack != null ? pack.credits() : PackCredits.EMPTY;
+        for (var function : CreditStands.FUNCTIONS) {
+            var points = plan.points(function);
+            if (points.isEmpty()) continue;
+            // Every stand of a function keeps the room beside it, filled or not.
+            var widths = BoothPlaque.lineWidths(points);
+            var group = CreditStands.group(function, credits, points.size());
+            var filled = CreditStands.filled(function, points, credits);
+            for (int i = 0; i < filled.size(); i++) {
+                var point = filled.get(i);
+                next.add(new Booth(function, point, widths[points.indexOf(point)], group.get(i), pack != null ? pack.name() : "", next.size() * 2.4));
             }
         }
         booths = List.copyOf(next);
@@ -265,16 +285,29 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
     }
 
     /**
-     * Asks for the latest skin of everyone on a stand who has a UUID, one after another on the profile lookups' own
-     * thread ({@link ProfileLookup#byId}), each given {@link ProfileLookup#EACH_SECONDS}; a skin found is put on at the
+     * Asks for the latest skin of everyone on a stand, one after another on the profile lookups' own thread, each given
+     * {@link ProfileLookup#EACH_SECONDS}: by UUID for whoever has one ({@link ProfileLookup#byId}), by account for the
+     * mod's author ({@link ProfileLookup#byNames}), who is then known by the UUID found. A skin found is put on at the
      * next tick, behind one the player has been seen online with ({@link #refresh}). A failure keeps the one the pack
-     * recorded.
+     * recorded, or the default.
      */
     private void lookUp(MinecraftServer server) {
-        var ids = booths.stream().map(b -> b.credit.id()).filter(Objects::nonNull).distinct().toList();
         var lookup = ProfileLookup.of(server);
-        if (ids.isEmpty() || !lookup.asksById()) return;
         long asked = lookups;
+        var accounts = booths.stream().filter(Booth::byAccount).map(b -> b.credit.account()).distinct().toList();
+        if (!accounts.isEmpty()) {
+            lookup.byNames(accounts).thenAccept(found -> server.execute(() -> {
+                if (closed || asked != lookups) return;
+                for (var booth : booths) {
+                    var who = booth.byAccount() ? found.get(booth.credit.account().toLowerCase(Locale.ROOT)) : null;
+                    if (who == null) continue;
+                    booth.id = who.id();
+                    if (who.skin() != null) fetched.put(who.id(), who.skin());
+                }
+            }));
+        }
+        var ids = booths.stream().map(b -> b.credit.id()).filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty() || !lookup.asksById()) return;
         for (var id : ids) {
             lookup.byId(id).thenAccept(found -> found.map(ProfileLookup.Found::skin).ifPresent(skin ->
                     server.execute(() -> { if (!closed && asked == lookups) fetched.put(id, skin); })));
@@ -288,8 +321,11 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
      */
     private void refresh(MinecraftServer server, int now) {
         for (var booth : booths) {
-            var id = booth.credit.id();
-            var online = id == null ? null : server.getPlayerList().getPlayer(id);
+            var players = server.getPlayerList();
+            var online = booth.id != null ? players.getPlayer(booth.id)
+                    : booth.byAccount() ? players.getPlayerByName(booth.credit.account()) : null;
+            if (online != null) booth.id = online.getUUID();
+            var id = booth.id;
             if (online != null && seenOn.get(id) != online) {
                 seenOn.put(id, online);
                 var own = PlayerSkins.sendable(PlayerSkins.of(online));
@@ -339,8 +375,12 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
 
     /** The plaque over a credited statue: the name in its role's colour, the role under it, and whether they are online. */
     static BoothPlaque.Text plaque(LobbyFunction function, Credit credit, boolean online) {
-        var name = Component.literal(credit.name()).withStyle(function == LobbyFunction.AUTHOR_SLOT ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.AQUA);
-        var role = Component.literal("本地图" + CreditStands.role(function));
+        var name = Component.literal(credit.name()).withStyle(switch (function) {
+            case AUTHOR_SLOT -> ChatFormatting.LIGHT_PURPLE;
+            case MOD_AUTHOR_SLOT -> ChatFormatting.GOLD;
+            default -> ChatFormatting.AQUA;
+        });
+        var role = Component.literal((function == LobbyFunction.MOD_AUTHOR_SLOT ? MOD_NAME : "本地图") + CreditStands.role(function));
         return online ? BoothPlaque.Text.of(name, role, Component.literal("当前在线").withStyle(ChatFormatting.GREEN))
                 : BoothPlaque.Text.of(name, role);
     }
@@ -451,10 +491,18 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
 
     // ---- Clicks --------------------------------------------------------------------------------------------------
 
-    /** Right-clicking a statue opens the lobby's introduction. */
+    /** Right-clicking a statue opens the lobby's introduction, or the mod's for the mod's author. */
     @Override
     void open(ServerPlayer observer, Viewer<CreditStand> viewer, CreditStand stand) {
-        if (pack != null) observer.connection.send(new ClientboundShowDialogPacket(Holder.direct(introduction(pack))));
+        var dialog = stand.booth.byAccount() ? modIntroduction(ModVersion.current()) : pack != null ? introduction(pack) : null;
+        if (dialog != null) observer.connection.send(new ClientboundShowDialogPacket(Holder.direct(dialog)));
+    }
+
+    /** The mod's introduction, a notice like the lobby's: the mod's name as its title, then its version and author. */
+    static NoticeDialog modIntroduction(String version) {
+        var body = Component.empty().append(Component.literal("版本 v" + version).withStyle(ChatFormatting.GRAY))
+                .append("\n").append(Component.literal("模组作者：" + CreditStands.MOD_AUTHOR.name()));
+        return notice(Component.literal(MOD_NAME), body);
     }
 
     /**
@@ -469,6 +517,11 @@ public final class CreditBooths extends PacketBooth<CreditBooths.CreditStand, Pa
         if (!credits.coauthors().isEmpty()) body.append("\n").append(Component.literal("共同作者：" + names(credits.coauthors())));
         var description = pack.look().description();
         if (description != null) body.append("\n\n").append(Component.literal(description));
+        return notice(title, body);
+    }
+
+    /** A notice titled {@code title} saying {@code body}, closed by its button or Esc. */
+    private static NoticeDialog notice(Component title, Component body) {
         var common = new CommonDialogData(title, Optional.of(title), true, false, DialogAction.CLOSE,
                 List.of(new PlainMessage(body, 250)), List.of());
         return new NoticeDialog(common, new ActionButton(new CommonButtonData(Component.literal("关闭"), 150), Optional.empty()));

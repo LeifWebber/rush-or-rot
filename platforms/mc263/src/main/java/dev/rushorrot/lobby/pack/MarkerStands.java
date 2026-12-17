@@ -240,6 +240,8 @@ public final class MarkerStands {
             // The author signed the book; the co-authors wrote pages of it (design 作者展位 4).
             case AUTHOR_SLOT -> Items.WRITTEN_BOOK;
             case COAUTHOR_SLOT -> Items.PAPER;
+            // The mod is the enchantment every lobby is cast with.
+            case MOD_AUTHOR_SLOT -> Items.ENCHANTED_BOOK;
         };
     }
 }

@@ -52,7 +52,7 @@ lobby-packs/<id>/out/                  构建产物，不进版本库
 
 颁奖台 `podium` 要位于中央落点附近比较显眼的位置，尽量放到玩家高频经过的地方。
 
-战绩 `history`、档案区（展位 `archive_slot`、翻页 `archive_prev`／`archive_next`、目录 `archive_index`、标题牌 `archive_title`）、可选的状态牌 `status` 和署名牌 `credits` 这些允许放在玩家不高频出现的位置。作者展位 `author_slot`、共同作者展位 `coauthor_slot` 也可选，只在署名里有对应的人时才放（展位比人多会空着，验收会提醒）。  
+战绩 `history`、档案区（展位 `archive_slot`、翻页 `archive_prev`／`archive_next`、目录 `archive_index`、标题牌 `archive_title`）、可选的状态牌 `status` 和署名牌 `credits` 这些允许放在玩家不高频出现的位置。作者展位 `author_slot`、共同作者展位 `coauthor_slot` 也可选，只在署名里有对应的人时才放（展位比人多会空着，验收会提醒）。模组作者展位 `mod_author_slot` 也可选，恒定站着模组作者，与署名无关。  
 
 ### 每个功能在建筑上要准备什么
 
