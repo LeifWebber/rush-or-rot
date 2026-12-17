@@ -11,10 +11,10 @@ import org.junit.jupiter.api.Test;
 /** docs/plan/营地去处引导.md 1–2 and 4.3. */
 class CampErrandTest {
     private static Optional<CampErrand> monster(boolean totem, boolean departing) {
-        return CampErrand.of(new Situation(ParticipantRole.MONSTER_LOBBY, totem, departing, Assembly.CLOSED, false, true));
+        return CampErrand.of(new Situation(ParticipantRole.MONSTER_LOBBY, totem, departing, Assembly.CLOSED));
     }
-    private static Optional<CampErrand> human(ParticipantRole role, Assembly assembly, boolean countdown, boolean found) {
-        return CampErrand.of(new Situation(role, false, false, assembly, countdown, found));
+    private static Optional<CampErrand> human(ParticipantRole role, Assembly assembly) {
+        return CampErrand.of(new Situation(role, false, false, assembly));
     }
 
     @Test void aCampMonsterGoesHunting() {
@@ -30,25 +30,18 @@ class CampErrandTest {
         assertEquals(Optional.empty(), monster(true, true));
     }
 
-    @Test void theCountdownCallsEveryoneWhoMayPrepare() {
+    @Test void whoeverMayPrepareOrJoinIsAlwaysCalledToTheAssembly() {
         for (var role : new ParticipantRole[]{null, ParticipantRole.LOBBY}) {
-            assertEquals(Optional.of(CampErrand.ASSEMBLY), human(role, Assembly.PREPARE, true, true));
-            assertEquals(Optional.of(CampErrand.ASSEMBLY), human(role, Assembly.PREPARE, true, false));
+            assertEquals(Optional.of(CampErrand.ASSEMBLY), human(role, Assembly.PREPARE));
+            assertEquals(Optional.of(CampErrand.ASSEMBLY), human(role, Assembly.JOIN));
         }
     }
 
-    @Test void otherwiseOnlyWhoeverHasNotFoundTheAssemblyIsShownIt() {
-        assertEquals(Optional.of(CampErrand.ASSEMBLY), human(null, Assembly.PREPARE, false, false));
-        assertEquals(Optional.empty(), human(null, Assembly.PREPARE, false, true));
-        assertEquals(Optional.of(CampErrand.ASSEMBLY), human(ParticipantRole.LOBBY, Assembly.JOIN, false, false));
-        assertEquals(Optional.empty(), human(ParticipantRole.LOBBY, Assembly.JOIN, false, true));
-    }
-
     @Test void aClosedAssemblyIsNobodysErrand() {
-        assertEquals(Optional.empty(), human(null, Assembly.CLOSED, true, false));
+        assertEquals(Optional.empty(), human(null, Assembly.CLOSED));
         for (var role : new ParticipantRole[]{ParticipantRole.HUMAN_ACTIVE, ParticipantRole.MONSTER_DEPLOYED,
                 ParticipantRole.WITHDRAWN, ParticipantRole.DISQUALIFIED})
-            assertEquals(Optional.empty(), human(role, Assembly.CLOSED, true, false), role.name());
+            assertEquals(Optional.empty(), human(role, Assembly.CLOSED), role.name());
     }
 
     @Test void lines() {

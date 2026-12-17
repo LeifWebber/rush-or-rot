@@ -47,8 +47,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * docs/plan/营地去处引导.md on the production camp, through a hardcore round. Before the start, whoever has not found the
- * assembly yet is pointed there, and nobody once found until the countdown calls everyone; a fallen human outside the
+ * docs/plan/营地去处引导.md on the production camp, through a hardcore round. Before the start, whoever has not prepared is
+ * pointed to the assembly all along, however often it has been near, until it prepares; a fallen human outside the
  * courtyard is pointed to the wall of quarries until it steps in; a fallen human holding a totem lands hearing the
  * altar and is pointed there in gold until it stands on the pad.
  */
@@ -64,19 +64,20 @@ public final class CampErrandGameTest {
         sequence.thenWaitUntil(() -> f.await(f.round().phase() == RoundPhase.WAITING && f.idle(), "Round adapters ready"))
                 .thenExecute(() -> {
                     f.setUp();
-                    // A, a newcomer as far as the camp knows, stands away from the assembly.
-                    CampErrands.forgetFound(f.server);
-                    f.a.client.clearPackets();
+                    // A has been pointed there since it logged in: its marker went out then, so keep those packets.
                     f.a.walkTo(f.far);
                 })
                 .thenWaitUntil(() -> f.await(f.a.arrived() && f.errand(f.a).equals(Optional.of(CampErrand.ASSEMBLY))
-                        && f.a.tracked(0x80FF20) && f.a.actionBar("前往 集结区 准备"), "A newcomer is pointed to the assembly"))
+                        && f.a.tracked(0x80FF20) && f.a.actionBar("前往 集结区 准备"), "Whoever has not prepared is pointed to the assembly"))
                 .thenExecute(() -> { f.a.client.clearPackets(); f.a.walkTo(f.near); })
-                .thenWaitUntil(() -> f.await(f.a.arrived() && f.errand(f.a).isEmpty() && f.a.untracked(), "Coming near the assembly is finding it"))
-                .thenExecute(() -> f.a.walkTo(f.far))
-                .thenWaitUntil(() -> f.await(f.a.arrived(), "A back far from the assembly"))
+                .thenWaitUntil(() -> f.await(f.a.arrived(), "A comes near the assembly without stepping in"))
                 .thenIdle(5)
-                .thenExecute(() -> test.assertTrue(f.errand(f.a).isEmpty(), "Before the countdown, whoever found the assembly is left to wander"))
+                .thenExecute(() -> test.assertTrue(f.errand(f.a).equals(Optional.of(CampErrand.ASSEMBLY)), "Near the assembly is not in it"))
+                .thenExecute(() -> f.a.walkTo(f.far))
+                .thenWaitUntil(() -> f.await(f.a.arrived() && f.errand(f.a).equals(Optional.of(CampErrand.ASSEMBLY)) && f.a.actionBar("前往 集结区 准备"),
+                        "Having been near, A is still called back"))
+                // The marker stays on the bar all along: it was never taken off on the way there and back.
+                .thenExecute(() -> test.assertFalse(f.a.untracked(), "A's assembly marker came off before A prepared"))
                 .thenExecute(() -> test.assertTrue(HumanEntry.pull(f.b.player).isEmpty(), "B pulled into the assembly"))
                 .thenWaitUntil(() -> f.await(f.ready(f.b) && f.round().phase() == RoundPhase.COUNTDOWN && f.idle(), "B prepares"))
                 .thenWaitUntil(() -> f.await(f.errand(f.a).equals(Optional.of(CampErrand.ASSEMBLY)) && f.errand(f.b).isEmpty(),
@@ -129,7 +130,7 @@ public final class CampErrandGameTest {
         final Peer a, b, c;
         RoundSession session;
         ServerLevel lobby;
-        /** Camp floor outside the assembly and the courtyard, beyond the assembly's guide range; near it, within that range. */
+        /** Camp floor outside the assembly and the courtyard, beyond the assembly's guide range; near it, within that range but outside it. */
         BlockPos far, near, courtyard;
         ServerLevel deathLevel;
         Vec3 deathAt;
