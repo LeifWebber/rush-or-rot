@@ -745,7 +745,7 @@ public final class RoundSession implements AutoCloseable {
     }
 
     /** Audit actor of {@link #voidUnresumable}: the server itself, never a person. */
-    public static final String AUTOMATIC_ACTOR = "server:auto-recovery";
+    public static final String AUTOMATIC_ACTOR = dev.rushorrot.core.admin.ServerActors.AUTO_RECOVERY;
 
     /**
      * {@link #closeRecovery} without waiting for anybody: a quarantined round can no longer be resumed automatically,

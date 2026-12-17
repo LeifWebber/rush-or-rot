@@ -148,6 +148,9 @@ public final class LobbyRuntime {
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.Season>> pastSeasons() {
                         return session.records().pastSeasons();
                     }
+                    public java.util.concurrent.CompletionStage<java.util.Map<Integer, dev.rushorrot.core.record.SeasonEdition>> seasonEditions() {
+                        return session.records().seasonEditions();
+                    }
                     public java.util.concurrent.CompletionStage<List<dev.rushorrot.core.record.LeaderboardEntry>> fastest(int season, int limit) {
                         return session.records().leaderboard(season, limit, 0);
                     }

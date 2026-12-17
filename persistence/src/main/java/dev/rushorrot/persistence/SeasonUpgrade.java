@@ -12,7 +12,7 @@ import java.util.Objects;
  */
 public record SeasonUpgrade(String modVersion, String rulesVersion, long occurredAtEpochMillis) {
     /** Who the records name as having opened a season the rules opened. */
-    public static final String ACTOR = "server:rules-upgrade";
+    public static final String ACTOR = dev.rushorrot.core.admin.ServerActors.RULES_UPGRADE;
 
     public SeasonUpgrade {
         StoreValues.text(modVersion, "modVersion", 64);
@@ -21,10 +21,7 @@ public record SeasonUpgrade(String modVersion, String rulesVersion, long occurre
     }
 
     /** {@link #modVersion} as players read it, without its build metadata ({@code 0.2.0} of {@code 0.2.0+mc26.3}). */
-    public String release() {
-        int build = modVersion.indexOf('+');
-        return build < 0 ? modVersion : modVersion.substring(0, build);
-    }
+    public String release() { return dev.rushorrot.core.record.ModVersions.release(modVersion); }
 
     /**
      * What a live reset made of the upgrade.

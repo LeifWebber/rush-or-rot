@@ -735,7 +735,7 @@ public final class AdminCommandGameTest {
     }
 
     /** Synthetic historical completion only; this fixture neither simulates dragon causality nor enters a world. */
-    private static UUID seedHistoricalFixture(Path database) throws Exception {
+    static UUID seedHistoricalFixture(Path database) throws Exception {
         UUID history = UUID.randomUUID(), player = UUID.randomUUID();
         var rules = RulesConfig.defaults();
         var participant = Participant.of(player, "Historical Player", d -> {

@@ -7,6 +7,7 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.stream.Collectors;
 
@@ -29,11 +30,22 @@ public final class RulesVersion {
     /** This build's rules version, e.g. {@code 0.1.0-alpha}. */
     public static String version() { return Generated.PROPERTIES.getProperty("version"); }
 
-    /** The GitHub anchor of this version's section of the sheet, e.g. {@code 010-alpha}. */
+    /** The GitHub anchor of this version's section of the sheet, e.g. {@code 010-alpha}, as the build generated it. */
     public static String anchor() { return Generated.PROPERTIES.getProperty("anchor"); }
 
     /** This version's section of the sheet. Older sections stay in the sheet, so an older season's link never breaks. */
-    public static URI url() { return URI.create(SHEET_URL + "#" + anchor()); }
+    public static URI url() { return url(version()); }
+
+    /**
+     * The GitHub anchor of {@code version}'s section of the sheet, by the rule generateRulesVersion follows: lower case,
+     * everything but letters, digits, spaces, hyphens and underscores dropped, then each space a hyphen.
+     */
+    public static String anchor(String version) {
+        return version.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N} _-]", "").replace(' ', '-');
+    }
+
+    /** {@code version}'s section of the sheet: where a season that recorded that rules version links to. */
+    public static URI url(String version) { return URI.create(SHEET_URL + "#" + encode(anchor(version))); }
 
     /** Loaded on first use, so the sheet's address never depends on the generated resource. */
     private static final class Generated {

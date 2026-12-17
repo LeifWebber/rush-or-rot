@@ -190,6 +190,26 @@ public final class RoundRecords {
             return store.seasons().stream().filter(season -> season.number() < now).toList().reversed();
         });
     }
+    /** Every recorded season edition (the build each season started under), by season number. */
+    public CompletableFuture<java.util.Map<Integer, dev.rushorrot.core.record.SeasonEdition>> seasonEditions() {
+        return query(store -> store.seasonEditions().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(
+                dev.rushorrot.core.record.SeasonEdition::season, edition -> edition)));
+    }
+    /**
+     * Claims the notice that the latest season opened for {@code player} ({@link dev.rushorrot.core.record.SeasonNotice}):
+     * the season's edition when it is due and this call recorded that the player has been told; empty when it is not
+     * due or was already told. Marked before it is told, so a player is never told twice; a lost write only means they
+     * are told on a later join. Not durable evidence: a failure never stops the session.
+     */
+    public CompletableFuture<Optional<dev.rushorrot.core.record.SeasonEdition>> claimSeasonNotice(UUID player) {
+        Objects.requireNonNull(player);
+        return query(store -> {
+            var latest = store.currentSeason();
+            var edition = dev.rushorrot.core.record.SeasonNotice.due(latest, store.seasonEditions());
+            if (edition.isEmpty() || store.noticeSeen(latest.number(), player)) return Optional.empty();
+            return store.markNoticeSeen(latest.number(), player) ? edition : Optional.empty();
+        });
+    }
     /** On the IO thread: the number of the season {@code playing} belongs to. */
     private static int seasonInPlay(SqliteRoundStore store, long playing) throws java.sql.SQLException {
         return store.seasonOf(playing).number();

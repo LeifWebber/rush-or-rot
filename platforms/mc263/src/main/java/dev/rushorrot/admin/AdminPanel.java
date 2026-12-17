@@ -300,6 +300,8 @@ public final class AdminPanel {
     /** An audit actor as an operator reads it: a name when one is known, otherwise a short id. */
     static String actorName(MinecraftServer server, RoundSnapshot round, String actor) {
         if (actor.startsWith("console:")) return "控制台";
+        var itself = dev.rushorrot.core.admin.ServerActors.name(actor);
+        if (itself.isPresent()) return itself.get();
         if (!actor.startsWith("entity:")) return actor;
         var id = uuid(actor.substring("entity:".length()));
         if (id.isEmpty()) return actor;

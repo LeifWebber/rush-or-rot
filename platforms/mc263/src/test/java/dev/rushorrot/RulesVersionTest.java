@@ -25,8 +25,13 @@ class RulesVersionTest {
         assertFalse(url.contains("%23"), "The anchor's # is never encoded: " + url);
     }
 
-    @Test void theReleaseDropsOnlyTheBuildMetadata() {
-        assertEquals("0.1.0-alpha", ModVersion.release("0.1.0-alpha+mc26.3"));
-        assertEquals("0.2.0", ModVersion.release("0.2.0"));
+    @Test void anyVersionsAnchorFollowsTheBuildsRule() {
+        assertEquals(RulesVersion.anchor(), RulesVersion.anchor(RulesVersion.version()), "The same rule as generateRulesVersion");
+        assertEquals(RulesVersion.url(), RulesVersion.url(RulesVersion.version()));
+        assertEquals("010-alpha", RulesVersion.anchor("0.1.0-alpha"));
+        assertEquals("020-规则修订_2", RulesVersion.anchor("0.2.0 规则修订_2"));
+        assertEquals(RulesVersion.SHEET_URL + "#020", RulesVersion.url("0.2.0").toString());
+        assertEquals(RulesVersion.SHEET_URL + "#020-%E8%A7%84%E5%88%99", RulesVersion.url("0.2.0 规则").toString(),
+                "A non-ASCII anchor is URL-encoded");
     }
 }

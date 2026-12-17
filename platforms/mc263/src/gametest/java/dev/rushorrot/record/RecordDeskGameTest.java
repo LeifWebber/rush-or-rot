@@ -132,8 +132,8 @@ public final class RecordDeskGameTest {
         }
         test.assertValueEqual(fullCard.common().afterAction(), DialogAction.NONE, "The card stays behind the link prompt");
         var link = buttons(fullCard).stream().filter(button -> button.button().label().getString().equals("规则与数值说明")).findFirst().orElseThrow();
-        test.assertValueEqual(link.action().map(action -> ((StaticAction) action).value()).orElseThrow(), new ClickEvent.OpenUrl(dev.rushorrot.RulesVersion.SHEET_URL),
-                "The rules button opens the published sheet");
+        test.assertValueEqual(link.action().map(action -> ((StaticAction) action).value()).orElseThrow(), new ClickEvent.OpenUrl(dev.rushorrot.RulesVersion.url()),
+                "The rules button opens the current rules version's section of the published sheet");
         test.assertTrue(dev.rushorrot.RulesVersion.SHEET_URL.toString().endsWith("/docs/%E8%A7%84%E5%88%99%E5%85%AC%E7%A4%BA/"
                 + "%E8%A7%84%E5%88%99%E4%B8%8E%E6%95%B0%E5%80%BC%E8%AF%B4%E6%98%8E.md"), "Chinese path segments are URL-encoded");
         test.assertValueEqual(DeskScreens.path(fullCard, "领取这一轮的战报"), "book/" + won.roundId() + "/2", "The report is claimed at once");

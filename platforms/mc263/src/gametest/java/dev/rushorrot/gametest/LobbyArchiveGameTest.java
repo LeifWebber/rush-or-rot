@@ -174,6 +174,7 @@ public final class LobbyArchiveGameTest {
                 // ---- Past seasons: read in the list, never on the stands ----
                 .thenExecute(() -> {
                     f.records.past.add(dev.rushorrot.core.record.Season.FIRST);
+                    f.records.editions.put(1, new dev.rushorrot.core.record.SeasonEdition(1, "0.1.0-alpha+mc26.3", "0.1.0-alpha", false));
                     f.records.pastBoard.add(f.records.board.getFirst());
                     f.press(LobbyFunction.ARCHIVE_INDEX);
                 })
@@ -181,13 +182,29 @@ public final class LobbyArchiveGameTest {
                         && DeskScreens.page(f.a.client.packets()).contains("往届赛季"), "The list offers the past seasons"))
                 .thenExecute(() -> f.click(f.a, DeskScreens.showing(f.a.client.packets()).orElseThrow(), "往届赛季"))
                 .thenWaitUntil(() -> f.await(DeskScreens.page(f.a.client.packets()).startsWith("往届赛季"), "The past seasons open"))
-                .thenExecute(() -> f.click(f.a, DeskScreens.showing(f.a.client.packets()).orElseThrow(), "第 1 赛季"))
+                .thenExecute(() -> {
+                    var text = DeskScreens.page(f.a.client.packets());
+                    test.assertTrue(text.contains("第 1 赛季 · 从第 1 轮起 · v0.1.0-alpha"), "A past season names its mod release: " + text);
+                    f.click(f.a, DeskScreens.showing(f.a.client.packets()).orElseThrow(), "第 1 赛季");
+                })
                 .thenWaitUntil(() -> f.await(DeskScreens.page(f.a.client.packets()).startsWith("第 1 赛季"), "A past season opens"))
                 .thenExecute(() -> {
                     var text = DeskScreens.page(f.a.client.packets());
                     test.assertTrue(text.contains("最终最快通关榜") && text.contains(f.records.board.getFirst().playerName()),
                             "A past season shows its final board: " + text);
                     test.assertTrue(f.archive().page().equals(new ArchivePages.Round(3)), "Reading a past season leaves the stands alone");
+                    var rules = DeskScreens.showing(f.a.client.packets()).orElseThrow().actions().stream()
+                            .filter(b -> b.button().label().getString().equals(ArchiveIndexPages.RULES)).findFirst();
+                    test.assertTrue(rules.isPresent(), "A past season with an edition links to its rules: " + text);
+                    test.assertValueEqual(rules.orElseThrow().action().map(action -> ((StaticAction) action).value()).orElseThrow(),
+                            new ClickEvent.OpenUrl(dev.rushorrot.RulesVersion.url("0.1.0-alpha")), "The link opens the season's own rules section");
+                    // A season from before editions were recorded names no release and offers no rules link.
+                    var unknown = new dev.rushorrot.core.record.Season(2, 5, 1);
+                    var listed = DeskScreens.text(ArchiveIndexPages.seasons(List.of(unknown), Map.of()));
+                    test.assertTrue(listed.contains("第 2 赛季 · 从第 5 轮起\n"), "No release without an edition: " + listed);
+                    var bare = ArchiveIndexPages.season(unknown, Optional.empty(), List.of(), List.of(), 1);
+                    test.assertTrue(bare.actions().stream().noneMatch(b -> b.button().label().getString().equals(ArchiveIndexPages.RULES)),
+                            "No rules button without an edition");
                 })
                 // ---- A statue opens a career ----
                 .thenExecute(f::clickStatue)
@@ -273,8 +290,12 @@ public final class LobbyArchiveGameTest {
         /** Seasons before the one in play, latest first; each has its own board and rounds here. */
         final List<dev.rushorrot.core.record.Season> past = new ArrayList<>();
         final List<LeaderboardEntry> pastBoard = new ArrayList<>();
+        final Map<Integer, dev.rushorrot.core.record.SeasonEdition> editions = new HashMap<>();
         @Override public CompletionStage<List<dev.rushorrot.core.record.Season>> pastSeasons() {
             reads++; return CompletableFuture.completedFuture(List.copyOf(past));
+        }
+        @Override public CompletionStage<Map<Integer, dev.rushorrot.core.record.SeasonEdition>> seasonEditions() {
+            reads++; return CompletableFuture.completedFuture(Map.copyOf(editions));
         }
         @Override public CompletionStage<List<LeaderboardEntry>> fastest(int season, int limit) {
             reads++; return CompletableFuture.completedFuture(List.copyOf(pastBoard.subList(0, Math.min(limit, pastBoard.size()))));

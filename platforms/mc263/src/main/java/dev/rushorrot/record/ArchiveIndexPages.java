@@ -1,11 +1,15 @@
 package dev.rushorrot.record;
 
+import dev.rushorrot.RulesVersion;
 import dev.rushorrot.core.record.LeaderboardEntry;
+import dev.rushorrot.core.record.ModVersions;
 import dev.rushorrot.core.record.RoundListing;
 import dev.rushorrot.core.record.Season;
+import dev.rushorrot.core.record.SeasonEdition;
 import dev.rushorrot.dialog.DialogClicks;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.ChatFormatting;
@@ -32,6 +36,9 @@ public final class ArchiveIndexPages {
     private static final int WIDTH = 320;
     private static final int NUMBER_BUTTON = 64;
     private static final int WIDE_BUTTON = 140;
+
+    /** The label of a past season's button to the rules it ran on. */
+    public static final String RULES = "查看本赛季规则";
 
     /** Places of a past season's final board its page shows. */
     public static final int SEASON_BOARD = 10;
@@ -69,14 +76,17 @@ public final class ArchiveIndexPages {
 
     /**
      * The seasons before the one in play, latest first (docs/plan/管理面板二期.md 5): the stands only page through the
-     * season in play, so the old ones are read here, each with its final board and its rounds.
+     * season in play, so the old ones are read here, each with its final board and its rounds. A season whose edition
+     * was recorded ({@code editions}, by season) names the mod release it started under.
      */
-    public static MultiActionDialog seasons(List<Season> past) {
+    public static MultiActionDialog seasons(List<Season> past, Map<Integer, SeasonEdition> editions) {
         var lines = new ArrayList<Component>();
         var buttons = new ArrayList<ActionButton>();
         if (past.isEmpty()) lines.add(Component.literal("还没有往届赛季").withStyle(ChatFormatting.GRAY));
         for (var season : past) {
-            lines.add(Component.literal(season.title() + " · 从第 " + season.firstSequence() + " 轮起"));
+            String release = Optional.ofNullable(editions.get(season.number()))
+                    .map(edition -> " · v" + ModVersions.release(edition.modVersion())).orElse("");
+            lines.add(Component.literal(season.title() + " · 从第 " + season.firstSequence() + " 轮起" + release));
             buttons.add(button(season.title(), "season/" + season.number() + "/1", NUMBER_BUTTON));
         }
         buttons.add(button("档案目录", "index/1", NUMBER_BUTTON));
@@ -86,9 +96,11 @@ public final class ArchiveIndexPages {
 
     /**
      * One past season: its final board on the first page, then its rounds, newest first; {@code rows} may hold one more
-     * than a page, which only says another page follows.
+     * than a page, which only says another page follows. With the season's edition, a button opens the section of the
+     * rules sheet the season ran on.
      */
-    public static MultiActionDialog season(Season season, List<LeaderboardEntry> board, List<RoundListing> rows, int page) {
+    public static MultiActionDialog season(Season season, Optional<SeasonEdition> edition, List<LeaderboardEntry> board,
+            List<RoundListing> rows, int page) {
         var body = new ArrayList<DialogBody>();
         if (page == 1) {
             var leaders = new ArrayList<Component>();
@@ -106,6 +118,7 @@ public final class ArchiveIndexPages {
         String at = "season/" + season.number() + "/";
         if (page > 1) buttons.add(button("上一页", at + (page - 1), NUMBER_BUTTON));
         if (rows.size() > PAGE) buttons.add(button("下一页", at + (page + 1), NUMBER_BUTTON));
+        edition.ifPresent(e -> buttons.add(RecordDeskPages.rulesButton(RULES, RulesVersion.url(e.rulesVersion()), WIDE_BUTTON)));
         buttons.add(button("往届赛季", "seasons", NUMBER_BUTTON));
         buttons.add(button("档案目录", "index/1", NUMBER_BUTTON));
         return dialog(season.title() + " · 第 " + page + " 页", body, buttons);

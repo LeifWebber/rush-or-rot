@@ -165,9 +165,7 @@ public final class RecordDeskPages {
         var buttons = List.of(
                 button("全员名单", "roster" + back + "/1", WIDE_BUTTON),
                 button("领取这一轮的战报", "book" + back, WIDE_BUTTON),
-                new ActionButton(new CommonButtonData(Component.literal("规则与数值说明"),
-                        Optional.of(Component.literal("在浏览器打开：" + dev.rushorrot.RulesVersion.SHEET_TEXT)), WIDE_BUTTON),
-                        Optional.of(new StaticAction(new ClickEvent.OpenUrl(dev.rushorrot.RulesVersion.SHEET_URL)))),
+                rulesButton("规则与数值说明", dev.rushorrot.RulesVersion.url(), WIDE_BUTTON),
                 button("返回历届轮次", "rounds/" + from, WIDE_BUTTON),
                 button("返回首屏", "front", WIDE_BUTTON));
         return dialog("第 " + round.sequence() + " 轮成绩", body, buttons, 2);
@@ -288,6 +286,16 @@ public final class RecordDeskPages {
     private static ActionButton button(String label, String path, int width) {
         return new ActionButton(new CommonButtonData(Component.literal(label), width),
                 Optional.of(new StaticAction(DialogClicks.click(RecordDesk.ACTIONS, path))));
+    }
+
+    /**
+     * A button that opens {@code url}, a section of the public rules sheet, in the player's browser; vanilla asks first.
+     * The tooltip spells the sheet out for players whose client ignores web links.
+     */
+    static ActionButton rulesButton(String label, java.net.URI url, int width) {
+        return new ActionButton(new CommonButtonData(Component.literal(label),
+                Optional.of(Component.literal("在浏览器打开：" + dev.rushorrot.RulesVersion.SHEET_TEXT)), width),
+                Optional.of(new StaticAction(new ClickEvent.OpenUrl(url))));
     }
 
     /** Every page closes through a request the server answers with a clear; the page stays until then. */

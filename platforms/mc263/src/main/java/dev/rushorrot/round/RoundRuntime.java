@@ -663,7 +663,11 @@ public final class RoundRuntime {
                         .then(Commands.literal("status").executes(context -> status(context.getSource())))));
         dev.rushorrot.admin.AdminPanel.install(ADMIN, SESSIONS::get);
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-            if (SESSIONS.containsKey(server)) dev.rushorrot.admin.AdminAlerts.joined(handler.player, ADMIN.fault(server));
+            var session = SESSIONS.get(server);
+            if (session != null) {
+                dev.rushorrot.admin.AdminAlerts.joined(handler.player, ADMIN.fault(server));
+                dev.rushorrot.notice.SeasonNotices.greet(session, handler.player);
+            }
             var discarded = DISCARD_NOTES.get(server);
             if (discarded != null) dev.rushorrot.admin.AdminAlerts.startupNote(handler.player, discarded);
         });

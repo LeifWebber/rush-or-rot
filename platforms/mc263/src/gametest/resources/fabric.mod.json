@@ -45,6 +45,7 @@
       "dev.rushorrot.gametest.PlayerLocatorGameTest",
       "dev.rushorrot.gametest.HistoryBookGameTest",
       "dev.rushorrot.gametest.AdminCommandGameTest",
+      "dev.rushorrot.gametest.SeasonNoticeGameTest",
       "dev.rushorrot.gametest.TenRoundGameTest",
       "dev.rushorrot.gametest.IdentityRespawnGameTest",
       "dev.rushorrot.gametest.IdentityRuntimeGameTest",
