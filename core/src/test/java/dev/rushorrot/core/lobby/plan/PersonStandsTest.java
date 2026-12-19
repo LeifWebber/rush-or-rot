@@ -136,6 +136,12 @@ class PersonStandsTest {
         assertNull(sanitized.who().account());
         assertEquals("x", sanitized.who().page().text());
         assertEquals("说".repeat(20), sanitized.detail());
+        var skin = new dev.rushorrot.core.round.PlayerSkin("dGV4dHVyZXM=", null);
+        var id = UUID.fromString("ea28bfd2-7312-44eb-b95d-836259fb0d49");
+        var broken = Figure.sanitized(new Credit("小叶", "a b", id, skin));
+        assertEquals(new Credit("小叶", null, null, null), broken, "a dropped player name takes the UUID and skin found for it along");
+        var kept = new Credit("小叶", "LeifWebber", id, skin);
+        assertEquals(kept, Figure.sanitized(kept), "a valid player name keeps them");
     }
 
     @Test void aCreditKeepsItsPageThroughIdentityAndLines() {
@@ -207,7 +213,6 @@ class PersonStandsTest {
 
     @Test void figureStandsAreSpacedAndListedAmongPersonStands() {
         assertTrue(BoothSpacing.FUNCTIONS.contains(FIGURE_SLOT));
-        assertEquals(List.of(AUTHOR_SLOT, COAUTHOR_SLOT, MOD_AUTHOR_SLOT, FIGURE_SLOT), CreditStands.PERSON_FUNCTIONS);
         assertEquals(List.of(AUTHOR_SLOT, COAUTHOR_SLOT, FIGURE_SLOT), CreditStands.STYLED_FUNCTIONS);
         assertFalse(CreditStands.FUNCTIONS.contains(FIGURE_SLOT));
         assertThrows(IllegalArgumentException.class, () -> CreditStands.role(FIGURE_SLOT));

@@ -96,14 +96,15 @@ public final class TileSanitizer {
     private static final List<String> LIVING_STATE = List.of("bees", "flower_pos");
     /** Vault rewards come from {@code MonsterVaults}; a pack's loot table and reward history must not. */
     private static final List<String> VAULT_STATE = List.of("config", "server_data", "shared_data");
-    private static final String WRITTEN_BOOK = "minecraft:written_book_content", WRITABLE_BOOK = "minecraft:writable_book_content";
+    private static final String WRITTEN_BOOK = "minecraft:written_book_content", WRITABLE_BOOK = "minecraft:writable_book_content",
+            TRIM = "minecraft:trim";
     /**
      * Item components that only change looks, and a book's pages (issue 158), cleaned in {@code Run.writtenBook} and
      * {@code Run.writableBook}. A framed map's {@code map_id} is handled apart, in {@code Run.item}.
      */
     private static final Set<String> ITEM_COMPONENTS = Set.of(
             "minecraft:profile", "minecraft:custom_model_data", "minecraft:dyed_color", "minecraft:enchantment_glint_override",
-            "minecraft:trim", "minecraft:banner_patterns", "minecraft:base_color", "minecraft:item_model",
+            TRIM, "minecraft:banner_patterns", "minecraft:base_color", "minecraft:item_model",
             "minecraft:custom_name", "minecraft:item_name", WRITTEN_BOOK, WRITABLE_BOOK);
     private static final Set<String> TEXT_COMPONENTS = Set.of("minecraft:custom_name", "minecraft:item_name");
     /**
@@ -721,7 +722,23 @@ public final class TileSanitizer {
                 else if (TEXT_COMPONENTS.contains(name)) text(components, key);
                 else if (name.equals(WRITTEN_BOOK)) book(components, key, this::writtenBook);
                 else if (name.equals(WRITABLE_BOOK)) book(components, key, this::writableBook);
+                else if (name.equals(TRIM)) trim(components, key);
             }
+        }
+
+        /**
+         * {@code ArmorTrim}: a material and a pattern, each kept only as a registry id. The codec also takes either
+         * inline ({@code RegistryCodecs.holder}), and an inline one carries its own description, a full text component
+         * a click event could hide in; such a trim goes whole. Unknown keys go.
+         */
+        private static void trim(CompoundTag components, String key) {
+            if (components.get(key) instanceof CompoundTag trim && trim.get("material") instanceof StringTag material
+                    && trim.get("pattern") instanceof StringTag pattern) {
+                var kept = new CompoundTag();
+                kept.put("material", material.copy());
+                kept.put("pattern", pattern.copy());
+                components.put(key, kept);
+            } else components.remove(key);
         }
 
         private static void book(CompoundTag components, String key, java.util.function.Function<CompoundTag, CompoundTag> clean) {

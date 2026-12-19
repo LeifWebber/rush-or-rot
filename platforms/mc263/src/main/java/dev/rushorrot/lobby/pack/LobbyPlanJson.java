@@ -494,7 +494,7 @@ public final class LobbyPlanJson {
      * The {@code stand_styles} of a plan whose stands are {@code points}, read leniently: a pack is not refused for
      * them. An entry that is not an object, names no styled stand or a stand already styled goes; an unknown look or
      * pose, or a {@code hittable} that is no boolean, is the default's; an item of the gear that is not an item's JSON
-     * text, or too long to keep, leaves its slot empty.
+     * text, too long to keep or nested deeper than {@link #MAX_GEAR_NESTING}, leaves its slot empty.
      */
     private static Map<Point, StandStyle> standStyles(JsonObject json, Map<LobbyFunction, List<Point>> points) throws Malformed {
         var stands = new HashSet<Point>();
@@ -517,13 +517,19 @@ public final class LobbyPlanJson {
         return out;
     }
 
+    /**
+     * The deepest an item text of the gear may nest objects and arrays: far deeper than any real item's appearance,
+     * shallow enough that nothing reading it later (Gson, the item codecs) runs out of stack.
+     */
+    static final int MAX_GEAR_NESTING = 64;
+
     /** Six item texts, as {@link #standStyles} reads them; all empty unless an array of six. */
     private static List<String> gear(JsonElement element) {
         var out = new ArrayList<String>(StandStyle.NO_GEAR);
         if (!(element instanceof JsonArray array) || array.size() != StandStyle.SLOTS) return out;
         for (int i = 0; i < StandStyle.SLOTS; i++) {
             var text = looseString(array.get(i));
-            if (text == null || !StandStyle.fits(text)) continue;
+            if (text == null || !StandStyle.fits(text) || nesting(text) > MAX_GEAR_NESTING) continue;
             try {
                 // Opaque to the pack, but it must at least be an item's JSON: an object naming its item.
                 var item = JsonParser.parseString(text);
@@ -533,6 +539,23 @@ public final class LobbyPlanJson {
             }
         }
         return out;
+    }
+
+    /** How deep {@code json} nests objects and arrays, counted before parsing it: brackets inside strings do not count. */
+    static int nesting(String json) {
+        int depth = 0, deepest = 0;
+        boolean inString = false, escaped = false;
+        for (int i = 0; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == '"') inString = false;
+            } else if (c == '"') inString = true;
+            else if (c == '{' || c == '[') deepest = Math.max(deepest, ++depth);
+            else if (c == '}' || c == ']') depth--;
+        }
+        return deepest;
     }
 
     /**

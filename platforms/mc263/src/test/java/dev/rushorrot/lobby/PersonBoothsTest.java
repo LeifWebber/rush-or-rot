@@ -21,23 +21,42 @@ class PersonBoothsTest {
 
     // ---- Skins ---------------------------------------------------------------------------------------------------
 
-    @Test void theSkinComesFromTheFirstSourceThatHasOne() {
-        assertEquals(new PersonSkins.Shown.Skin(SEEN), PersonSkins.choose(SEEN, FETCHED, RECORDED, "Leaf", false), "seen online first");
-        assertEquals(new PersonSkins.Shown.Skin(FETCHED), PersonSkins.choose(null, FETCHED, RECORDED, "Leaf", false), "then looked up");
-        assertEquals(new PersonSkins.Shown.Skin(RECORDED), PersonSkins.choose(null, null, RECORDED, "Leaf", true), "then the pack's");
-        assertEquals(new PersonSkins.Shown.ByName("Leaf"), PersonSkins.choose(null, null, null, "Leaf", true), "then the client resolves the name");
-        assertEquals(PersonSkins.DEFAULT, PersonSkins.choose(null, null, null, null, true), "nobody: the default skin");
-        assertEquals(PersonSkins.DEFAULT, PersonSkins.choose(null, null, null, "小叶", true), "no name a Mojang account could have");
+    private static PersonSkins.Dated at(PlayerSkin skin, int tick) { return new PersonSkins.Dated(skin, tick); }
+
+    @Test void whileOnlineTheLoginSkinWins() {
+        assertEquals(new PersonSkins.Shown.Skin(SEEN), PersonSkins.choose(at(SEEN, 10), true, at(FETCHED, 20), RECORDED, "Leaf", true),
+                "online now: the skin they logged in with, even under a newer lookup");
+    }
+
+    @Test void offlineTheNewerOfLoginAndLookupWins() {
+        assertEquals(new PersonSkins.Shown.Skin(FETCHED), PersonSkins.choose(at(SEEN, 10), false, at(FETCHED, 20), RECORDED, "Leaf", true),
+                "changed while away: the lookup since the last login");
+        assertEquals(new PersonSkins.Shown.Skin(SEEN), PersonSkins.choose(at(SEEN, 30), false, at(FETCHED, 20), RECORDED, "Leaf", true),
+                "logged in since the last lookup: that login's skin");
+        assertEquals(new PersonSkins.Shown.Skin(SEEN), PersonSkins.choose(at(SEEN, 20), false, at(FETCHED, 20), RECORDED, "Leaf", true),
+                "the same tick: the login's");
+        assertEquals(new PersonSkins.Shown.Skin(FETCHED), PersonSkins.choose(null, false, at(FETCHED, 20), RECORDED, "Leaf", false), "never seen: looked up");
+        assertEquals(new PersonSkins.Shown.Skin(SEEN), PersonSkins.choose(at(SEEN, 5), false, null, RECORDED, "Leaf", true), "never found: seen");
+    }
+
+    @Test void thenThePacksThenTheNameThenTheDefault() {
+        assertEquals(new PersonSkins.Shown.Skin(RECORDED), PersonSkins.choose(null, false, null, RECORDED, "Leaf", true), "the pack's");
+        assertEquals(new PersonSkins.Shown.ByName("Leaf"), PersonSkins.choose(null, false, null, null, "Leaf", true), "then the client resolves the name");
+        assertEquals(PersonSkins.DEFAULT, PersonSkins.choose(null, false, null, null, null, true), "nobody: the default skin");
+        assertEquals(PersonSkins.DEFAULT, PersonSkins.choose(null, false, null, null, "小叶", true), "no name a Mojang account could have");
     }
 
     @Test void theClientResolvesTheNameOnlyOnceTheServersLookupHasAnswered() {
-        assertEquals(PersonSkins.DEFAULT, PersonSkins.choose(null, null, null, "Leaf", false), "still asking: the default skin for now");
-        assertEquals(new PersonSkins.Shown.ByName("Leaf"), PersonSkins.choose(null, null, null, "Leaf", true));
+        assertEquals(PersonSkins.DEFAULT, PersonSkins.choose(null, false, null, null, "Leaf", false), "still asking: the default skin for now");
+        assertEquals(new PersonSkins.Shown.ByName("Leaf"), PersonSkins.choose(null, false, null, null, "Leaf", true));
     }
 
     @Test void aSkinNoClientCouldBeSentCountsAsNone() {
         var unsendable = new PlayerSkin("long", "x".repeat(2000));
-        assertEquals(new PersonSkins.Shown.Skin(FETCHED), PersonSkins.choose(unsendable, FETCHED, null, "Leaf", false));
+        assertEquals(new PersonSkins.Shown.Skin(FETCHED), PersonSkins.choose(at(unsendable, 30), true, at(FETCHED, 20), null, "Leaf", false),
+                "online with a skin no client can be sent: the lookup's");
+        assertEquals(new PersonSkins.Shown.Skin(SEEN), PersonSkins.choose(at(SEEN, 10), false, at(unsendable, 20), null, "Leaf", false),
+                "a newer lookup with such a skin: the login's");
     }
 
     @Test void whoIsAskedAboutDependsOnTheServersMode() {
@@ -59,6 +78,37 @@ class PersonBoothsTest {
         var mojang = UUID.fromString("ea28bfd2-7312-44eb-b95d-836259fb0d49");
         assertEquals(4, mojang.version());
         assertEquals(new PersonSkins.Key(mojang, null), PersonSkins.Key.of(new Credit("3Leaves", "3Leaves", mojang, null), true));
+    }
+
+    @Test void onAnOnlineServerOnlyAMojangUuidIsWhoThePersonIs() {
+        var offline = UUID.nameUUIDFromBytes("OfflinePlayer:Leaf".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var mojang = UUID.fromString("ea28bfd2-7312-44eb-b95d-836259fb0d49");
+        var fromOffline = new PersonSkins.Identity(new Credit("小叶", "Leaf", offline, null), true);
+        assertNull(fromOffline.id(), "a pack published offline: no identity online, recognised by name");
+        assertEquals(new PersonSkins.Key(null, "Leaf"), fromOffline.key());
+        fromOffline.learn(offline, new PersonLookups());
+        assertNull(fromOffline.id(), "a version 3 UUID is never learnt");
+        assertEquals(mojang, new PersonSkins.Identity(new Credit("3Leaves", "3Leaves", mojang, null), true).id());
+        var offlineServer = new PersonSkins.Identity(new Credit("3Leaves", "3Leaves", mojang, null), false);
+        offlineServer.learn(mojang, new PersonLookups());
+        assertNull(offlineServer.id(), "an offline server goes by name, whatever UUID it learns");
+        assertEquals(new PersonSkins.Key(null, "3Leaves"), offlineServer.key());
+    }
+
+    @Test void aUuidFoundByNameIsAskedAboutFromThenOnKeepingWhatWasFound() {
+        var mojang = UUID.fromString("ea28bfd2-7312-44eb-b95d-836259fb0d49");
+        var lookups = new PersonLookups();
+        var identity = new PersonSkins.Identity(new Credit("小叶", "Leaf", null, null), true);
+        var byName = identity.key();
+        lookups.put(byName, new dev.rushorrot.player.ProfileLookup.Found(mojang, FETCHED), 40);
+        identity.learn(lookups.found(byName).id(), lookups);
+        assertEquals(mojang, identity.id());
+        var byId = new PersonSkins.Key(mojang, null);
+        assertEquals(byId, identity.key(), "asked by the UUID from now on");
+        assertTrue(lookups.answered(byId), "already answered: the client is not left waiting again");
+        assertEquals(at(FETCHED, 40), lookups.skin(byId), "the skin found by name stays on, dated as it was");
+        identity.learn(mojang, lookups);
+        assertEquals(byId, identity.key(), "learning it again changes nothing");
     }
 
     // ---- Turning the head alone ----------------------------------------------------------------------------------

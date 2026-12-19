@@ -703,6 +703,42 @@ final class TileSanitizerTest {
         assertFalse(gear.getCompoundOrEmpty("mainhand").contains("components"));
     }
 
+    /**
+     * A trim is kept only when both its material and its pattern name the registry's: an inline one carries its own
+     * description, a text component that could hide a click event, so the whole trim goes.
+     */
+    @Test void aTrimKeepsOnlyRegistryIds() {
+        var named = new CompoundTag();
+        named.putString("material", "minecraft:gold");
+        named.putString("pattern", "minecraft:coast");
+        named.putString("extra", "x");
+        var inline = new CompoundTag();
+        var material = new CompoundTag();
+        material.putString("asset_name", "gold");
+        var description = new CompoundTag(); description.putString("text", "金"); description.put("click_event", new CompoundTag());
+        material.put("description", description);
+        inline.put("material", material);
+        inline.putString("pattern", "minecraft:coast");
+        var tile = tile();
+        var equipment = new CompoundTag();
+        equipment.put("chest", stack("minecraft:iron_chestplate", "minecraft:trim", named));
+        equipment.put("legs", stack("minecraft:iron_leggings", "minecraft:trim", inline));
+        equipment.put("feet", stack("minecraft:iron_boots", "minecraft:trim", StringTag.valueOf("minecraft:gold")));
+        var mannequin = entityNbt("minecraft:mannequin");
+        mannequin.put("equipment", equipment);
+        var entities = new ListTag();
+        entities.add(entity(mannequin));
+        tile.put("entities", entities);
+
+        TileSanitizer.sanitize(tile, SanitizeMode.INSTALL);
+        var gear = entities.getCompoundOrEmpty(0).getCompoundOrEmpty("nbt").getCompoundOrEmpty("equipment");
+        var kept = gear.getCompoundOrEmpty("chest").getCompoundOrEmpty("components").getCompoundOrEmpty("minecraft:trim");
+        assertEquals(Set.of("material", "pattern"), kept.keySet(), "a trim by registry ids stays, unknown keys go");
+        assertEquals("minecraft:gold", kept.getStringOr("material", ""));
+        assertFalse(gear.getCompoundOrEmpty("legs").contains("components"), "an inline material takes the whole trim along");
+        assertFalse(gear.getCompoundOrEmpty("feet").contains("components"), "a trim that is no compound goes");
+    }
+
     /** Issue 158: riders stay when both sides are allowed; a rider that goes takes its own riders along. */
     @Test void ridersStayWhenAllowed() {
         for (var mode : SanitizeMode.values()) {

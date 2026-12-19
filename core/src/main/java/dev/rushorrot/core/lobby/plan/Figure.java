@@ -66,12 +66,16 @@ public record Figure(Point point, Credit who, String detail) {
 
     /**
      * {@code who} made safe to show, for one read from an untrusted pack or marker: a player name that is no
-     * {@link Credit#isAccount} goes, the nickname loses control characters and {@code §} and is cut to
-     * {@link #MAX_NAME} code points, and the page is {@link PersonPage#sanitized}. Id and skin are the reader's to check.
+     * {@link Credit#isAccount} goes, and the UUID and skin found for it with it (they named whoever that was, and would
+     * otherwise put somebody on the stand whom nothing on it names), the nickname loses control characters and {@code §}
+     * and is cut to {@link #MAX_NAME} code points, and the page is {@link PersonPage#sanitized}. Otherwise id and skin are
+     * the reader's to check.
      */
     public static Credit sanitized(Credit who) {
-        var account = Credit.isAccount(who.account()) ? who.account() : null;
-        return new Credit(line(who.name(), MAX_NAME), account, who.id(), who.skin(), who.page().sanitized());
+        var name = line(who.name(), MAX_NAME);
+        var page = who.page().sanitized();
+        if (who.account() != null && !Credit.isAccount(who.account())) return new Credit(name, null, null, null, page);
+        return new Credit(name, who.account(), who.id(), who.skin(), page);
     }
 
     /** {@code detail} made safe as {@link #sanitized(Credit)} makes a nickname, cut to {@link #MAX_DETAIL}. */

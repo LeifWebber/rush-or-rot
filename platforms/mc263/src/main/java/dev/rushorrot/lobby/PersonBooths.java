@@ -5,7 +5,6 @@ import dev.rushorrot.core.lobby.plan.Credit;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.Point;
 import dev.rushorrot.core.lobby.plan.StandLook;
-import dev.rushorrot.core.round.PlayerSkin;
 import dev.rushorrot.lobby.pack.LobbyInstallation;
 import dev.rushorrot.player.PlayerProfiles;
 import dev.rushorrot.record.PlayerSkins;
@@ -47,8 +46,9 @@ import net.minecraft.world.item.component.SwingAnimation;
  *     sends a stream of runes from its book to them while they stay ({@link PersonRunes}).</li>
  * </ul>
  *
- * <p>Who the person is: on an online server their UUID, once known (stored with them, or found by their player name),
- * else their player name; on an offline server always their player name, whatever UUID a lookup found for the skin.
+ * <p>Who the person is ({@link PersonSkins.Identity}): on an online server their Mojang UUID, once known (stored with
+ * them, found by their player name, or seen at a login), else their player name; on an offline server always their
+ * player name, whatever UUID a lookup found for the skin.
  */
 public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, PacketBooth.Viewer<PersonBooths.PersonStand>> {
     /** The statue follows a viewer this close. */
@@ -70,23 +70,24 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
     /** One filled stand, shared by every viewer. */
     private static final class Person {
         final PersonSource.Placed placed;
-        /** Who the lookups ask about for the skin; null for nobody. */
-        final PersonSkins.Key key;
-        /** The profile's UUID: the person's, else one derived from the name so the default skin is stable. */
+        /** Who the person is, and who the lookups ask about for the skin. */
+        final PersonSkins.Identity identity;
+        /**
+         * The profile's UUID: the one stored with the person, else one derived from the name so the default skin is
+         * stable. Only ever a profile's id beside the skin sent with it, never asked about, so any UUID will do.
+         */
         final UUID shownId;
         final String profileName;
         final List<ItemStack> gear;
         /** The swirl's turn this stand starts from, so neighbouring statues do not swirl in step. */
         final double phase;
         final PersonHits.Health health = new PersonHits.Health();
-        /** The person on an online server once known; never on an offline one. */
-        UUID id;
         PersonSkins.Shown shown;
         ResolvableProfile profile;
         /** Bumped whenever the profile changes, so each viewer's statue is rebuilt once. */
         long version;
-        /** The skin the person was last seen online with, and the player body it was read from: read once a login. */
-        PlayerSkin seenSkin;
+        /** The skin the person was last seen online with, dated, and the player body it was read from: read once a login. */
+        PersonSkins.Dated seenSkin;
         ServerPlayer seenOn;
         /** Whether the person is online, anywhere: the plaque says so; null before the plaque was first written. */
         Boolean online;
@@ -110,8 +111,7 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
         Person(PersonSource.Placed placed, boolean onlineMode, List<ItemStack> gear, double phase) {
             this.placed = placed; this.gear = gear; this.phase = phase;
             var who = placed.who();
-            key = PersonSkins.Key.of(who, onlineMode);
-            id = onlineMode ? who.id() : null;
+            identity = new PersonSkins.Identity(who, onlineMode);
             var named = !who.name().isEmpty() ? who.name() : who.account() != null ? who.account() : "figure@" + placed.point();
             shownId = who.id() != null ? who.id() : UUID.nameUUIDFromBytes(("ror-credit:" + named).getBytes(StandardCharsets.UTF_8));
             profileName = who.account() != null ? who.account() : who.name();
@@ -178,7 +178,7 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
         int now = server.getTickCount();
         if (generation != lobby.planGeneration()) install(server, lobby, now);
         if (persons.isEmpty()) return;
-        lookups.tick(server, now, persons.stream().map(p -> p.key).filter(Objects::nonNull).distinct().toList(), () -> closed);
+        lookups.tick(server, now, persons.stream().map(p -> p.identity.key()).filter(Objects::nonNull).distinct().toList(), () -> closed);
         refresh(server, now);
         prune();
         admit(server, (observer, round) -> new Viewer<>(observer, round, persons.stream().map(PersonStand::new).toList()));
@@ -241,7 +241,7 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
         var next = new ArrayList<Person>();
         for (var source : PersonSource.ALL) {
             for (var placed : source.place(plan, pack)) {
-                var gear = PersonBodies.gear(placed.style(), source.book(placed, pack), server.registryAccess());
+                var gear = PersonBodies.gear(placed.style(), source.book(placed, pack), placed.point(), server.registryAccess());
                 next.add(new Person(placed, onlineMode, gear, next.size() * 2.4));
             }
         }
@@ -258,17 +258,19 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
         var players = server.getPlayerList();
         for (var person : persons) {
             var who = person.placed.who();
-            var found = lookups.found(person.key);
+            var identity = person.identity;
             // A UUID found by name is who the person is on an online server; on an offline one it only lent the skin.
-            if (onlineMode && person.id == null && found != null) person.id = found.id();
+            var found = lookups.found(identity.key());
+            if (found != null && identity.id() == null) identity.learn(found.id(), lookups);
             var online = recognise(players, person);
-            if (onlineMode && online != null) person.id = online.getUUID();
+            if (online != null) identity.learn(online.getUUID(), lookups);
             if (online != null && person.seenOn != online) {
                 person.seenOn = online;
                 var own = PlayerSkins.sendable(PlayerSkins.of(online));
-                if (own != null) person.seenSkin = own;
+                if (own != null) person.seenSkin = new PersonSkins.Dated(own, now);
             }
-            var shown = PersonSkins.choose(person.seenSkin, found == null ? null : found.skin(), who.skin(), who.account(), lookups.answered(person.key));
+            var shown = PersonSkins.choose(person.seenSkin, online != null, lookups.skin(identity.key()), who.skin(), who.account(),
+                    lookups.answered(identity.key()));
             if (person.profile == null || !shown.equals(person.shown)) {
                 person.shown = shown;
                 person.profile = PersonSkins.profile(shown, person.shownId, person.profileName);
@@ -301,7 +303,8 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
 
     /** The person on {@code players} now, by UUID once known on an online server, else by player name; null when offline. */
     private ServerPlayer recognise(PlayerList players, Person person) {
-        if (onlineMode && person.id != null) return players.getPlayer(person.id);
+        var id = person.identity.id();
+        if (id != null) return players.getPlayer(id);
         var account = person.placed.who().account();
         return account == null ? null : players.getPlayerByName(account);
     }

@@ -305,7 +305,10 @@ public final class CreditBoothGameTest {
         /**
          * The built-in camp plus two author stands (the first raised on a stone block, its author in an iron chestplate
          * and, ignored, a stick), three co-author stands, a mod author stand and two figure stands, all facing south:
-         * FriendX turning its head alone, in a diamond helmet holding a stick, with a page; and nobody, lying down.
+         * FriendX turning its head alone, in a diamond helmet holding a stick, with a page; and nobody, lying down in
+         * what a stranger's pack might dress it in: a chestplate trimmed with an inline material whose description hides a
+         * click event, leggings trimmed from the registry, and a helmet whose {@code custom_model_data} string is longer
+         * than the network's 32767 characters (the item codec stores it; writing it to a client fails).
          */
         void writePack() {
             var level = scratch.asLevel();
@@ -341,10 +344,24 @@ public final class CreditBoothGameTest {
             var registries = server.registryAccess();
             String helmet = ItemLooks.encode(new ItemStack(Items.DIAMOND_HELMET), registries), stick = ItemLooks.encode(new ItemStack(Items.STICK), registries),
                     chestplate = ItemLooks.encode(new ItemStack(Items.IRON_CHESTPLATE), registries);
+            var coast = registries.lookupOrThrow(net.minecraft.core.registries.Registries.TRIM_PATTERN)
+                    .getOrThrow(net.minecraft.world.item.equipment.trim.TrimPatterns.COAST);
+            var inline = new ItemStack(Items.IRON_CHESTPLATE);
+            inline.set(DataComponents.TRIM, new net.minecraft.world.item.equipment.trim.ArmorTrim(net.minecraft.core.Holder.direct(
+                    new net.minecraft.world.item.equipment.trim.TrimMaterial(net.minecraft.resources.Identifier.withDefaultNamespace("iron"),
+                            Component.literal("铁").withStyle(style -> style.withClickEvent(new ClickEvent.RunCommand("say smuggled"))))), coast));
+            var trimmed = new ItemStack(Items.IRON_LEGGINGS);
+            trimmed.set(DataComponents.TRIM, new net.minecraft.world.item.equipment.trim.ArmorTrim(registries.lookupOrThrow(
+                    net.minecraft.core.registries.Registries.TRIM_MATERIAL).getOrThrow(net.minecraft.world.item.equipment.trim.TrimMaterials.IRON), coast));
+            var unsendable = new ItemStack(Items.IRON_HELMET);
+            unsendable.set(DataComponents.CUSTOM_MODEL_DATA, new net.minecraft.world.item.component.CustomModelData(List.of(), List.of(),
+                    List.of("x".repeat(32768)), List.of()));
             var styles = Map.of(
                     authorStands.getFirst(), StandStyle.DEFAULT.withSlot(StandStyle.CHEST, chestplate).withSlot(StandStyle.MAIN_HAND, stick),
                     figureStands.get(0), StandStyle.DEFAULT.withLook(StandLook.HEAD).withSlot(StandStyle.HEAD, helmet).withSlot(StandStyle.MAIN_HAND, stick),
-                    figureStands.get(1), StandStyle.DEFAULT.withLook(StandLook.STILL).withPose(StandPose.SLEEPING));
+                    figureStands.get(1), StandStyle.DEFAULT.withLook(StandLook.STILL).withPose(StandPose.SLEEPING)
+                            .withSlot(StandStyle.CHEST, ItemLooks.encode(inline, registries)).withSlot(StandStyle.LEGS, ItemLooks.encode(trimmed, registries))
+                            .withSlot(StandStyle.HEAD, ItemLooks.encode(unsendable, registries)));
             var friend = new Figure(figureStands.get(0), new Credit("小叶的朋友", "FriendX", null, null, new PersonPage(FRIEND_PAGE,
                     List.of(PageButton.url("B 站", "https://space.bilibili.com/1"), PageButton.copy("复制群号", "123456")))), "服主");
             var changed = new LobbyPlan(bounds, plan.triggers(), plan.models(), points, plan.zones(), plan.altarLights(), plan.texts(), plan.seats(),
@@ -670,12 +687,41 @@ public final class CreditBoothGameTest {
             var friend = worn(b, FRIEND);
             test.assertValueEqual(friend.keySet(), Set.of(EquipmentSlot.HEAD, EquipmentSlot.MAINHAND), "The friend wears its style: " + friend);
             test.assertTrue(friend.get(EquipmentSlot.HEAD).is(Items.DIAMOND_HELMET) && friend.get(EquipmentSlot.MAINHAND).is(Items.STICK), "A helmet and a stick");
-            test.assertTrue(worn(b, NOBODY).isEmpty(), "Nobody wears nothing");
+            checkStrangersGear();
             test.assertValueEqual(restatedPose(b, NOBODY), Optional.of(Pose.SLEEPING), "Nobody lies down");
             test.assertValueEqual(restatedPose(b, FRIEND), Optional.empty(), "The friend stands");
             var nobody = profile(b, NOBODY).orElseThrow();
             test.assertTrue(!(nobody instanceof ResolvableProfile.Dynamic) && nobody.partialProfile().properties().get("textures").isEmpty(),
                     "Nobody: the default skin");
+        }
+
+        /**
+         * What nobody was dressed in, as it reaches B: the helmet no client could be sent is left off, the chestplate
+         * loses its inline trim, the leggings keep theirs; the equipment packet writes with vanilla's own codec, and B
+         * is still connected.
+         */
+        void checkStrangersGear() {
+            var nobody = worn(b, NOBODY);
+            test.assertValueEqual(nobody.keySet(), Set.of(EquipmentSlot.CHEST, EquipmentSlot.LEGS), "The unsendable helmet is left off: " + nobody);
+            test.assertTrue(nobody.get(EquipmentSlot.CHEST).is(Items.IRON_CHESTPLATE) && !nobody.get(EquipmentSlot.CHEST).has(DataComponents.TRIM),
+                    "The chestplate is worn without its inline trim");
+            var trim = nobody.get(EquipmentSlot.LEGS).get(DataComponents.TRIM);
+            test.assertTrue(trim != null && trim.material().is(net.minecraft.world.item.equipment.trim.TrimMaterials.IRON),
+                    "The leggings keep the registry's trim");
+            int id = statue(b, NOBODY);
+            var sent = booths().restatement(b.player).stream().filter(p -> p instanceof ClientboundSetEquipmentPacket e && e.getEntity() == id).toList();
+            test.assertTrue(!sent.isEmpty(), "B was sent what nobody wears");
+            for (var packet : sent) {
+                var buffer = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), server.registryAccess());
+                try {
+                    ClientboundSetEquipmentPacket.STREAM_CODEC.encode(buffer, (ClientboundSetEquipmentPacket) packet);
+                } catch (RuntimeException unsendable) {
+                    throw new AssertionError("Nobody's equipment packet cannot be written to a client", unsendable);
+                } finally {
+                    buffer.release();
+                }
+            }
+            test.assertTrue(!b.player.hasDisconnected() && server.getPlayerList().getPlayer(b.profile.id()) == b.player, "B is still connected");
         }
 
         /** Right-clicking nobody opens nothing; right-clicking the friend opens their page. */

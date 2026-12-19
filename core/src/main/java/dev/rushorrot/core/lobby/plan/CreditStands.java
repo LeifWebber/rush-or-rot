@@ -19,13 +19,6 @@ public final class CreditStands {
             LobbyFunction.MOD_AUTHOR_SLOT);
 
     /**
-     * The person stands (design 自定义假人 2): the credit stands and the custom figures. They share how a person is
-     * shown: skin, turning, pose, gear, being hit, their page.
-     */
-    public static final List<LobbyFunction> PERSON_FUNCTIONS = List.of(LobbyFunction.AUTHOR_SLOT, LobbyFunction.COAUTHOR_SLOT,
-            LobbyFunction.MOD_AUTHOR_SLOT, LobbyFunction.FIGURE_SLOT);
-
-    /**
      * The person stands a builder styles one by one ({@link StandStyle}, {@link LobbyPlan#standStyles}); the mod
      * author's stand is styled in code and takes no settings.
      */

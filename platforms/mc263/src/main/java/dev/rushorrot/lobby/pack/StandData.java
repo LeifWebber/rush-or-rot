@@ -13,7 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
-import net.minecraft.core.HolderLookup;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -91,19 +91,19 @@ public record StandData(StandStyle style, Credit who, String detail) {
     }
 
     /** What a saved entity ({@code entity}, as {@code Entity.saveWithoutId} writes one) remembers; {@link #NONE} when nothing. */
-    public static StandData fromEntityNbt(CompoundTag entity, HolderLookup.Provider registries) {
+    public static StandData fromEntityNbt(CompoundTag entity, RegistryAccess registries) {
         return fromCustomData(entity.getCompoundOrEmpty("data"), registries);
     }
 
     /** What an entity's custom data ({@code data}) holds under {@link #KEY}. */
-    public static StandData fromCustomData(CompoundTag data, HolderLookup.Provider registries) {
+    public static StandData fromCustomData(CompoundTag data, RegistryAccess registries) {
         return data.getCompound(KEY).map(tag -> fromTag(tag, registries)).orElse(NONE);
     }
 
     // ---- the tag ----
 
     /** Reads {@link #KEY}'s compound leniently (see the class). */
-    public static StandData fromTag(CompoundTag tag, HolderLookup.Provider registries) {
+    public static StandData fromTag(CompoundTag tag, RegistryAccess registries) {
         var raw = Raw.read(tag);
         var gear = new ArrayList<String>(StandStyle.SLOTS);
         for (var item : raw.gear) gear.add(text(item, registries));
@@ -111,7 +111,7 @@ public record StandData(StandStyle style, Credit who, String detail) {
     }
 
     /** {@link #KEY}'s compound for this data. */
-    public CompoundTag toTag(HolderLookup.Provider registries) {
+    public CompoundTag toTag(RegistryAccess registries) {
         var gear = new ArrayList<CompoundTag>(StandStyle.SLOTS);
         for (var item : style.gear()) gear.add(compound(item, registries));
         return new Raw(style, gear, who, detail).write();
@@ -129,19 +129,20 @@ public record StandData(StandStyle style, Credit who, String detail) {
     }
 
     /** An item compound as {@link StandStyle#gear}'s text; null when empty or unreadable. */
-    private static String text(CompoundTag item, HolderLookup.Provider registries) {
+    private static String text(CompoundTag item, RegistryAccess registries) {
         if (item.isEmpty()) return null;
         try {
             var stack = ItemStack.CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), item).result().orElse(ItemStack.EMPTY);
-            var text = ItemLooks.encode(stack, registries);
+            // What the camp shows, so only what it can send (the person stands go through the same gate).
+            var text = ItemLooks.encode(ItemLooks.sendable(stack, registries), registries);
             return StandStyle.fits(text) ? text : null;
-        } catch (RuntimeException unreadable) {
+        } catch (RuntimeException | StackOverflowError unreadable) {
             return null;
         }
     }
 
     /** {@link StandStyle#gear}'s text as an item compound; empty for an empty slot or an unreadable text. */
-    private static CompoundTag compound(String text, HolderLookup.Provider registries) {
+    private static CompoundTag compound(String text, RegistryAccess registries) {
         var stack = ItemLooks.decode(text, registries);
         if (stack.isEmpty()) return new CompoundTag();
         try {

@@ -6,7 +6,8 @@ import dev.rushorrot.disguise.mixin.SharedFlagsAccessor;
 import dev.rushorrot.record.ItemLooks;
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.core.HolderLookup;
+import dev.rushorrot.core.lobby.plan.Point;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.network.Filterable;
 import net.minecraft.world.entity.Pose;
@@ -14,6 +15,8 @@ import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.WrittenBookContent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * How a person stand's statue is dressed and posed (design 自定义假人 2.3, 2.4): what its style has it wear, a book in
@@ -22,22 +25,30 @@ import net.minecraft.world.item.component.WrittenBookContent;
 final class PersonBodies {
     private PersonBodies() {}
 
+    private static final Logger LOGGER = LoggerFactory.getLogger("ror-lobby");
+
     /** A written book's author line: vanilla has no hard cap, a player name's length reads well. */
     static final int BOOK_AUTHOR = 16;
     /** The shared flag a vanilla client draws a gliding body by ({@code LivingEntity.isFallFlying}). */
     private static final int GLIDING_FLAG = 7;
 
     /**
-     * One stack per {@link CampMannequins#SLOTS} slot: {@code style}'s gear read back as {@link ItemLooks} wrote it and
-     * kept to its appearance ({@link ItemLooks#display}), an unreadable one an empty slot; {@code book}, when not null,
-     * in the main hand whatever the style says (an author keeps their book, design 2.4).
+     * One stack per {@link CampMannequins#SLOTS} slot: {@code style}'s gear read back as {@link ItemLooks} wrote it,
+     * kept to its appearance ({@link ItemLooks#display}) and as every viewer can be sent it ({@link ItemLooks#sendable}),
+     * an unreadable or unsendable one an empty slot, logged once for the stand on {@code point}; {@code book}, when not
+     * null, in the main hand whatever the style says (an author keeps their book, design 2.4).
      */
-    static List<ItemStack> gear(StandStyle style, ItemStack book, HolderLookup.Provider registries) {
+    static List<ItemStack> gear(StandStyle style, ItemStack book, Point point, RegistryAccess registries) {
         var out = new ArrayList<ItemStack>(StandStyle.SLOTS);
+        var dropped = new ArrayList<Integer>();
         for (int i = 0; i < StandStyle.SLOTS; i++) {
-            var worn = ItemLooks.decode(style.gear().get(i), registries);
-            out.add(worn.isEmpty() ? ItemStack.EMPTY : ItemLooks.display(worn));
+            var text = style.gear().get(i);
+            var worn = ItemLooks.decode(text, registries);
+            var shown = worn.isEmpty() ? ItemStack.EMPTY : ItemLooks.sendable(ItemLooks.display(worn), registries);
+            if (text != null && shown.isEmpty()) dropped.add(i);
+            out.add(shown);
         }
+        if (!dropped.isEmpty()) LOGGER.warn("The person stand at {} wears nothing in slots {}: unreadable, or no client could be sent it", point, dropped);
         if (book != null) out.set(StandStyle.MAIN_HAND, book);
         return List.copyOf(out);
     }

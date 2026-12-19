@@ -105,6 +105,12 @@ final class PersonStandDataTest {
         first.addProperty("look", "spin");
         first.addProperty("hittable", "yes");
         first.add("gear", JsonParser.parseString("[\"not json\", \"" + "x".repeat(10) + "\", {\"id\": 1}, \"{\\\"id\\\":\\\"minecraft:stone\\\"}\", null, null]"));
+        var deep = "{\"id\":\"minecraft:stone\",\"x\":" + "[".repeat(LobbyPlanJson.MAX_GEAR_NESTING) + "]".repeat(LobbyPlanJson.MAX_GEAR_NESTING) + "}";
+        var deepGear = first.getAsJsonArray("gear");
+        deepGear.set(4, new com.google.gson.JsonPrimitive(deep));
+        // Brackets inside a string are no nesting.
+        var bracketed = "{\"id\":\"minecraft:stone\",\"x\":\"" + "[{".repeat(100) + "\\\"\"}";
+        deepGear.set(5, new com.google.gson.JsonPrimitive(bracketed));
         styles.add(JsonParser.parseString("{\"point\": [99.5, 64, 99.5, 0], \"look\": \"head\"}"));
         styles.add(JsonParser.parseString("{\"point\": [1, 2], \"look\": \"head\"}"));
         styles.add(JsonParser.parseString("3"));
@@ -126,8 +132,10 @@ final class PersonStandDataTest {
         assertEquals(StandLook.BODY, style.look(), "an unknown look is the default");
         assertTrue(style.hittable(), "a hittable that is no boolean is the default");
         assertEquals(StandPose.SLEEPING, style.pose());
-        assertEquals(java.util.Arrays.asList(null, null, null, "{\"id\":\"minecraft:stone\"}", null, null), style.gear(),
-                "only items' JSON stays");
+        assertEquals(java.util.Arrays.asList(null, null, null, "{\"id\":\"minecraft:stone\"}", null, bracketed), style.gear(),
+                "only items' JSON stays, nested no deeper than the cap");
+        assertEquals(LobbyPlanJson.MAX_GEAR_NESTING + 1, LobbyPlanJson.nesting(deep));
+        assertEquals(1, LobbyPlanJson.nesting(bracketed));
         assertEquals(2, read.standStyles().size(), "entries for no stand go");
 
         assertEquals(1, read.figures().size());

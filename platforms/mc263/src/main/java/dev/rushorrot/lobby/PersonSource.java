@@ -69,8 +69,14 @@ abstract class PersonSource {
 
     static Component online() { return Component.literal("当前在线").withStyle(ChatFormatting.GREEN); }
 
-    /** Every point of {@code points} with its line width: the room beside it among all of them, filled or not. */
-    static int width(List<Point> points, Point point) { return BoothPlaque.lineWidths(points)[points.indexOf(point)]; }
+    /**
+     * Each point of {@code points}' line width: the room beside it among all of them, filled or not. Worked out once for
+     * the group, which is what the room depends on.
+     */
+    static java.util.function.ToIntFunction<Point> widths(List<Point> points) {
+        var widths = BoothPlaque.lineWidths(points);
+        return point -> widths[points.indexOf(point)];
+    }
 
     // ---- The sources ---------------------------------------------------------------------------------------------
 
@@ -86,9 +92,10 @@ abstract class PersonSource {
             var credits = pack != null ? pack.credits() : PackCredits.EMPTY;
             var group = CreditStands.group(function, credits, points.size());
             var filled = CreditStands.filled(function, points, credits);
+            var widths = widths(points);
             var out = new ArrayList<Placed>();
             for (int i = 0; i < filled.size(); i++)
-                out.add(new Placed(this, filled.get(i), width(points, filled.get(i)), group.get(i), "", plan.style(filled.get(i))));
+                out.add(new Placed(this, filled.get(i), widths.applyAsInt(filled.get(i)), group.get(i), "", plan.style(filled.get(i))));
             return out;
         }
 
@@ -117,8 +124,9 @@ abstract class PersonSource {
 
         @Override List<Placed> place(LobbyPlan plan, LobbyInstallation.Pack pack) {
             var points = plan.points(LobbyFunction.MOD_AUTHOR_SLOT);
+            var widths = widths(points);
             return CreditStands.filled(LobbyFunction.MOD_AUTHOR_SLOT, points, PackCredits.EMPTY).stream()
-                    .map(point -> new Placed(this, point, width(points, point), CreditStands.MOD_AUTHOR, "", STYLE)).toList();
+                    .map(point -> new Placed(this, point, widths.applyAsInt(point), CreditStands.MOD_AUTHOR, "", STYLE)).toList();
         }
 
         @Override BoothPlaque.Text plaque(Placed placed, boolean online) {
@@ -141,9 +149,10 @@ abstract class PersonSource {
 
         @Override List<Placed> place(LobbyPlan plan, LobbyInstallation.Pack pack) {
             var points = plan.points(LobbyFunction.FIGURE_SLOT);
+            var widths = widths(points);
             return points.stream().map(point -> {
                 var figure = plan.figure(point).orElse(new Figure(point, Figure.NOBODY, ""));
-                return new Placed(this, point, width(points, point), figure.who(), figure.detail(), plan.style(point));
+                return new Placed(this, point, widths.applyAsInt(point), figure.who(), figure.detail(), plan.style(point));
             }).toList();
         }
 

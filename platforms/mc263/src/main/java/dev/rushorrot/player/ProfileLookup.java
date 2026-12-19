@@ -37,6 +37,16 @@ public final class ProfileLookup {
     /** A player found: {@code skin} null when the profile came without one. */
     public record Found(UUID id, PlayerSkin skin) {}
 
+    /** The version of the random UUIDs Mojang gives accounts. */
+    private static final int MOJANG_VERSION = 4;
+
+    /**
+     * Whether {@code id} can be a Mojang account's, so an online server can know a player by it: only a version 4
+     * UUID. An offline server's players have the version 3 UUIDs vanilla derives from their names
+     * ({@code UUIDUtil.createOfflinePlayerUUID}), which no session service knows and nobody logs in with online.
+     */
+    public static boolean isMojangId(UUID id) { return id != null && id.version() == MOJANG_VERSION; }
+
     /**
      * The blocking questions, only ever asked on the lookup thread: who an account name is, who has a UUID with their
      * skin now, and whose Mojang account has a name with its skin now ({@code skinByName}: on an online server the same
@@ -69,7 +79,10 @@ public final class ProfileLookup {
 
     private ProfileLookup(Resolver resolver) { this.resolver = resolver; }
 
-    /** The lookup on {@code server}: a test's resolver, else vanilla's, else nobody on an offline server. */
+    /**
+     * The lookup on {@code server}: a test's resolver, else vanilla's ({@link #vanilla}: on an offline server it still
+     * asks Mojang for a skin by name, but nobody who a player is or who has a UUID).
+     */
     public static ProfileLookup of(MinecraftServer server) {
         var overridden = override;
         return new ProfileLookup(overridden != null ? overridden : vanilla(server));
@@ -111,9 +124,6 @@ public final class ProfileLookup {
      * on an online server (and wherever a test answers), false on an offline one, whose UUIDs are its own.
      */
     public boolean identifies() { return resolver.byName() != null; }
-
-    /** Whether anybody can be asked by UUID: false on an offline server, where every such lookup finds nobody at once. */
-    public boolean asksById() { return resolver.byId() != null; }
 
     /** Who has the UUID {@code id}, within {@link #EACH_SECONDS}; nobody on a failure. Never completes exceptionally. */
     public CompletableFuture<Optional<Found>> byId(UUID id) {
