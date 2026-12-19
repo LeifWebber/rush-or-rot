@@ -32,14 +32,20 @@ public record Credit(String name, String account, UUID id, PlayerSkin skin, Pers
 
     /** This credit's name and account on one line: the name alone when the account is the same or absent. */
     public String line() {
-        return account == null || account.equals(name) ? name : name + " " + ACCOUNT_MARK + account;
+        var shown = shownAccount();
+        return shown == null ? name : name + " " + ACCOUNT_MARK + shown;
     }
+
+    /** The account {@link #line} shows beside the name: none when it is the same as the name. */
+    private String shownAccount() { return account == null || account.equals(name) ? null : account; }
 
     /**
      * Whether {@code other} is written as the same {@link #line}, whoever they turned out to be: the same name and
-     * account, an account the same as the name counting as none. Their pages do not matter.
+     * account, an account the same as the name counting as none. Their pages do not matter. Name and account are
+     * compared each on its own, not the line they make: a nickname typed as {@code 小叶 @Leaf} reads like the nickname
+     * 小叶 with the account Leaf, and is somebody else.
      */
-    public boolean sameLine(Credit other) { return line().equals(other.line()); }
+    public boolean sameLine(Credit other) { return name.equals(other.name) && Objects.equals(shownAccount(), other.shownAccount()); }
 
     /** Line and page unchanged, found to be {@code id} with {@code skin}. */
     public Credit withIdentity(UUID id, PlayerSkin skin) { return new Credit(name, account, id, skin, page); }

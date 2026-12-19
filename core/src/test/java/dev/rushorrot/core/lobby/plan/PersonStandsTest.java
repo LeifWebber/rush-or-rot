@@ -152,6 +152,10 @@ class PersonStandsTest {
         var found = paged.withIdentity(new UUID(1, 2), null);
         assertEquals(page, found.page());
         assertTrue(credit.sameLine(paged), "a page is not part of the line");
+        assertTrue(new Credit("Leaf", "Leaf", null, null).sameLine(new Credit("Leaf", null, null, null)), "an account the same as the name counts as none");
+        var lookalike = new Credit("小叶 @LeifWebber", null, null, null);
+        assertEquals(credit.line(), lookalike.line());
+        assertFalse(credit.sameLine(lookalike), "a nickname that only reads like the name and account is somebody else");
         assertEquals(credit.line(), paged.line());
         assertEquals(PersonPage.EMPTY, new Credit("a", null, null, null, null).page());
     }

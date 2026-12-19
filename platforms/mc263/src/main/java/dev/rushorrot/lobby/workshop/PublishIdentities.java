@@ -82,23 +82,40 @@ record PublishIdentities(PackCredits credits, List<Figure> figures) {
         return List.copyOf(out);
     }
 
+    /**
+     * Those of {@code published} that the publish found a player for when {@code scanned}, the same figures as their
+     * markers had them, knew none: the only ones to write back to the draft's markers. A marker that knew its player
+     * when it was scanned is not told again, so one whose builder gave it another name while the publish ran, which
+     * forgets the player, is not handed the old one back.
+     */
+    static List<Figure> foundSince(List<Figure> scanned, List<Figure> published) {
+        var out = new ArrayList<Figure>();
+        for (int i = 0; i < Math.min(scanned.size(), published.size()); i++)
+            if (scanned.get(i).who().id() == null && published.get(i).who().id() != null) out.add(published.get(i));
+        return List.copyOf(out);
+    }
+
     /** How far apart a marker and a figure's point may be and still be one spot: a pack's points went through doubles. */
     private static final double SAME_SPOT = 1e-3;
+    /** The same for the way they face, in degrees: a pack's facings went through text. */
+    private static final double SAME_FACING = 1e-2;
 
     /**
-     * The player that one of {@code figures} on {@code at} was published as, for the marker standing there that names
-     * {@code account} (in any case) but no player yet; null when none fits. Only a Mojang UUID is one to remember: an
-     * offline server's says nothing on another server ({@link ProfileLookup#isMojangId}). This is how a figure found only
-     * at publish follows that player afterwards (design 自定义假人 3) — written back to the draft's marker, and onto the
-     * markers of a draft made from the pack.
+     * The player that one of {@code figures} on {@code at}, facing the same way, was published as, for the marker
+     * standing there that names {@code account} (in any case) but no player yet; null when none fits. The facing is
+     * part of the point, as it is in the plan: two figures may share a spot facing different ways, each with its own
+     * player. Only a Mojang UUID is one to remember: an offline server's says nothing on another server ({@link
+     * ProfileLookup#isMojangId}). This is how a figure found only at publish follows that player afterwards (design
+     * 自定义假人 3) — written back to the draft's marker, and onto the markers of a draft made from the pack.
      */
     static UUID foundAt(List<Figure> figures, Point at, String account) {
         if (account == null) return null;
         for (var figure : figures) {
             var p = figure.point();
             if (Math.abs(p.x() - at.x()) > SAME_SPOT || Math.abs(p.y() - at.y()) > SAME_SPOT || Math.abs(p.z() - at.z()) > SAME_SPOT) continue;
+            if (Math.abs(Math.IEEEremainder(p.yaw() - at.yaw(), 360)) > SAME_FACING) continue;
             var who = figure.who();
-            return account.equalsIgnoreCase(who.account()) && ProfileLookup.isMojangId(who.id()) ? who.id() : null;
+            if (account.equalsIgnoreCase(who.account()) && ProfileLookup.isMojangId(who.id())) return who.id();
         }
         return null;
     }

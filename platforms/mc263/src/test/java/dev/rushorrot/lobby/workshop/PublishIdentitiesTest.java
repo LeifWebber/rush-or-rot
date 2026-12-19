@@ -56,12 +56,33 @@ class PublishIdentitiesTest {
         var offline = UUID.nameUUIDFromBytes("OfflinePlayer:Friend".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         var figures = List.of(figure(A, "Friend", mojang), figure(B, "Builder", offline), figure(C, "Other", null));
         // A pack's points went through doubles: a hair off is still the spot.
-        assertEquals(mojang, PublishIdentities.foundAt(figures, new Point(0.5 + 1e-9, 64, 0.5, 90), "friend"), "the name in any case");
+        assertEquals(mojang, PublishIdentities.foundAt(figures, new Point(0.5 + 1e-9, 64, 0.5, 360), "friend"), "the name in any case, a full turn on");
+        assertNull(PublishIdentities.foundAt(figures, new Point(0.5, 64, 0.5, 90), "Friend"), "the same spot facing another way is another figure");
         assertNull(PublishIdentities.foundAt(figures, A, "Someone"), "a marker naming somebody else since");
         assertNull(PublishIdentities.foundAt(figures, new Point(1.5, 64, 0.5, 0), "Friend"), "another spot");
         assertNull(PublishIdentities.foundAt(figures, B, "Builder"), "an offline server's UUID says nothing elsewhere");
         assertNull(PublishIdentities.foundAt(figures, C, "Other"), "nobody found");
         assertNull(PublishIdentities.foundAt(figures, A, null));
+    }
+
+    @Test void twoFiguresOnOneSpotFacingDifferentWaysEachKeepTheirOwnPlayer() {
+        var alice = new UUID(0x4000L, 0x8000000000000003L);
+        var bob = new UUID(0x4000L, 0x8000000000000004L);
+        var turned = new Point(0.5, 64, 0.5, 90);
+        var figures = List.of(figure(A, "Alice", alice), figure(turned, "Bob", bob));
+        assertEquals(alice, PublishIdentities.foundAt(figures, A, "Alice"));
+        assertEquals(bob, PublishIdentities.foundAt(figures, turned, "Bob"), "the first on the spot naming somebody else does not end the search");
+        assertNull(PublishIdentities.foundAt(figures, A, "Bob"));
+    }
+
+    @Test void onlyAPlayerFoundAtThisPublishIsWrittenBackToItsMarker() {
+        var scanned = List.of(figure(A, "friend", null), figure(B, "Known", KNOWN), figure(C, "Nobody1", null));
+        var answers = new ProfileLookup.Answers(Map.of("friend", new ProfileLookup.Found(FRIEND, FRIEND_SKIN)),
+                Map.of(KNOWN, new ProfileLookup.Found(KNOWN, KNOWN_SKIN)));
+        var published = PublishIdentities.of(new PackCredits(List.of(), List.of()), scanned, PARTICIPANTS).identified(answers).figures();
+        // The marker that already knew its player is not told again: its builder may have renamed it meanwhile.
+        assertEquals(List.of(published.get(0)), PublishIdentities.foundSince(scanned, published));
+        assertEquals(List.of(), PublishIdentities.foundSince(List.of(), published), "nothing scanned, nothing to write");
     }
 
     @Test void aBatchAsksEachNameAndUuidOnceWithinOneTimeLimit() throws Exception {

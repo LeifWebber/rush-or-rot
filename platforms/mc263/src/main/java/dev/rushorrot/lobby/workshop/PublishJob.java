@@ -74,6 +74,8 @@ final class PublishJob {
     private final ProfileLookup lookup;
     /** The credits and figures as the participants identify them, once the scan read the figures; then as published. */
     private PublishIdentities identities;
+    /** The figures as the scan read them off their markers; empty until it has. */
+    private List<dev.rushorrot.core.lobby.plan.Figure> scannedFigures = List.of();
     /** The batch looking up whoever {@link #identities} could not identify; null until the scan is done. */
     private CompletableFuture<ProfileLookup.Answers> lookups;
     /** The version to try first; a version the library already holds is skipped. */
@@ -125,6 +127,12 @@ final class PublishJob {
 
     /** The custom figures the pack was written with, the players found for them included; final once the job is {@link Stage#WRITING}. */
     List<dev.rushorrot.core.lobby.plan.Figure> figures() { return identities == null ? List.of() : identities.figures(); }
+
+    /**
+     * Those of {@link #figures} whose markers knew no player and the publish found one for
+     * ({@link PublishIdentities#foundSince}); final once the job is {@link Stage#WRITING}.
+     */
+    List<dev.rushorrot.core.lobby.plan.Figure> figuresFound() { return PublishIdentities.foundSince(scannedFigures, figures()); }
 
     /** The web addresses the written pack's pages open ({@link ExternalLinks}); empty until it is written. */
     List<String> links() { return links; }
@@ -207,6 +215,7 @@ final class PublishJob {
 
     /** Finds the credits and {@code figures} among the participants and starts looking up the rest, all in one batch. */
     private void startLookups(List<dev.rushorrot.core.lobby.plan.Figure> figures) {
+        scannedFigures = figures;
         identities = PublishIdentities.of(credits, figures, participants);
         lookups = lookup.find(identities.names(), identities.ids());
     }

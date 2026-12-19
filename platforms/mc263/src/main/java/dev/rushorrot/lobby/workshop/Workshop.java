@@ -758,7 +758,7 @@ public final class Workshop {
                     drafts.put(id, updated);
                     persist(updated);
                 });
-                rememberPublished(id, job.figures());
+                rememberPublished(id, job.figuresFound());
                 LOGGER.info("草稿 {} 已发布为 {}", id, file);
                 if (publisher != null) {
                     // Reminders first and the outcome with its install link last, so the link sits at the bottom of
@@ -783,7 +783,8 @@ public final class Workshop {
     /**
      * Writes the players a publish found for the draft's custom figures back onto their markers, as the credits are
      * (design 自定义假人 3): a figure found only at publish then follows that player, as its marker does once found on
-     * saving. Only a marker still on the figure's spot, still naming the same player and knowing none yet takes one
+     * saving. {@code figures} are only those found at this publish ({@link PublishJob#figuresFound}). Only a marker
+     * still on the figure's spot, still naming the same player and knowing none yet takes one
      * ({@link StandDialog#rememberPublished}); one changed meanwhile is left alone, as is one whose chunk is not loaded.
      */
     private void rememberPublished(String id, List<dev.rushorrot.core.lobby.plan.Figure> figures) {
