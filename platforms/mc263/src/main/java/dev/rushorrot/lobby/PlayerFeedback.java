@@ -109,9 +109,11 @@ public final class PlayerFeedback {
                 nearestFacility(player, lobby).ifPresent(facility -> {
                     var function = facility.function();
                     boolean altarReady = function == LobbyFunction.ALTAR_PAD && holdsTotem;
-                    String tip = function.id() + (altarReady ? ":totem" : "");
+                    String tip = facility.tip() != null ? function.id() + "@" + facility.at()
+                            : function.id() + (altarReady ? ":totem" : "");
                     if (Notices.firstInRound(player, r.roundId(), "facility:" + tip))
-                        hints.offer("facility", LobbyHints.Priority.FACILITY, facilityTip(function, altarReady, facility.seat()), now + FACILITY_TIP_MILLIS);
+                        hints.offer("facility", LobbyHints.Priority.FACILITY,
+                                facility.tip() != null ? facility.tip() : facilityTip(function, altarReady, facility.seat()), now + FACILITY_TIP_MILLIS);
                 });
             }
             HeldItemHints.update(player, hints, now);
@@ -123,8 +125,14 @@ public final class PlayerFeedback {
 
     /** How near a facility a player must come to be taught it. */
     private static final double FACILITY_TIP_RANGE_SQR = 16;
-    /** A facility near a player: its function, and the seat of it that is nearest (issue #161), or null for any other place. */
-    private record Facility(LobbyFunction function, Point at, dev.rushorrot.core.lobby.plan.Seat seat) {}
+    /**
+     * A facility near a player: its function, and the seat of it that is nearest (issue #161), or null for any other
+     * place; {@code tip} its own tip, taught once a round for that place alone (a custom figure's, which names it), or
+     * null for its function's.
+     */
+    private record Facility(LobbyFunction function, Point at, dev.rushorrot.core.lobby.plan.Seat seat, String tip) {
+        Facility(LobbyFunction function, Point at, dev.rushorrot.core.lobby.plan.Seat seat) { this(function, at, seat, null); }
+    }
     /**
      * The nearest facility with a tip within range: trigger anchors, model points, podiums, archive stands, the credit
      * stands somebody stands on (an empty one shows nothing to explain) and altar pads and seats.
@@ -160,7 +168,16 @@ public final class PlayerFeedback {
             dev.rushorrot.core.lobby.plan.CreditStands.filled(stand, plan.points(stand), credits).forEach(p -> places.add(new Facility(stand, p, null)));
         plan.zones(LobbyFunction.ALTAR_PAD).forEach(z -> places.add(new Facility(LobbyFunction.ALTAR_PAD, z.anchor(), null)));
         plan.seats(LobbyFunction.ALTAR_PAD).forEach(s -> places.add(new Facility(LobbyFunction.ALTAR_PAD, s.anchor(), s)));
-        return places.stream().filter(place -> facilityTip(place.function(), false, place.seat()) != null).toList();
+        // A custom figure is only worth a tip when right-clicking it opens something (design 自定义假人 2.6).
+        plan.figures().stream().filter(f -> !f.who().page().isEmpty())
+                .forEach(f -> places.add(new Facility(LobbyFunction.FIGURE_SLOT, f.point(), null, figureTip(f))));
+        return places.stream().filter(place -> place.tip() != null || facilityTip(place.function(), false, place.seat()) != null).toList();
+    }
+
+    /** A custom figure's tip, in the author stands' words: its title, and that right-clicking it opens its page. */
+    static String figureTip(dev.rushorrot.core.lobby.plan.Figure figure) {
+        var title = figure.title();
+        return Notices.key(title.isEmpty() ? LobbyFunction.FIGURE_SLOT.displayName() : title) + " · 右键模型看介绍";
     }
 
     /**
@@ -190,7 +207,7 @@ public final class PlayerFeedback {
             case AUTHOR_SLOT -> Notices.key("作者展位") + " · 本地图的作者，右键模型看大厅介绍";
             case COAUTHOR_SLOT -> Notices.key("共同作者展位") + " · 本地图的共同作者，右键模型看大厅介绍";
             case MOD_AUTHOR_SLOT -> Notices.key("模组作者展位") + " · 怪猎速通的作者，右键模型看模组介绍";
-            // No tip of its own (and no place in places()): whether right-clicking it does anything depends on its page.
+            // Each figure has a tip of its own, naming it, when its page has something to open ({@link #figureTip}).
             case FIGURE_SLOT -> null;
             case ARCHIVE_PREV, ARCHIVE_NEXT -> "右键翻到上一轮或下一轮 · 档案区大家一起看";
             case ARCHIVE_INDEX -> "右键打开历届轮次，选一轮让档案区换成那一轮";

@@ -21,29 +21,36 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Finding players who may not be online, by account name or UUID, with their skin now: the one way the server asks,
- * for a publish crediting players by name (design 作者展位 2.3 step 3) and the camp's credit stands refreshing skins by
- * UUID (3.2).
+ * for a publish crediting players by name (design 作者展位 2.3 step 3) and the camp's person stands refreshing skins
+ * (design 自定义假人 2.1).
  *
  * <p>The questions behind it ({@link Resolver}) block, and vanilla's also write {@code usercache.json}, which
  * concurrent lookups would race on. So they are only ever asked here: one at a time, on one shared worker thread, each
  * given {@link #EACH_SECONDS}, and a batch by name all together {@link #TOTAL_SECONDS}. Callers may not assume which
  * thread an answer arrives on (one with nobody to ask is complete at once), and hand it to the server thread themselves.
  *
- * <p>The resolver is vanilla's {@code ProfileResolver} on an online-mode server, nobody on an offline one, or what a
- * test put in {@link #override}, so a test never reaches Mojang.
+ * <p>The resolver is vanilla's {@code ProfileResolver} on an online-mode server; on an offline one nobody is asked who a
+ * player is, but a skin is still asked of Mojang by name ({@link #skinByName}); or what a test put in {@link #override},
+ * so a test never reaches Mojang.
  */
 public final class ProfileLookup {
     /** A player found: {@code skin} null when the profile came without one. */
     public record Found(UUID id, PlayerSkin skin) {}
 
     /**
-     * The blocking questions, only ever asked on the lookup thread: who an account name is, and who has a UUID with
-     * their skin now. Each may throw: a failure counts as nobody found. A null one has nobody to ask that way, and
-     * every lookup that way finds nobody at once, never queued behind the other way's.
+     * The blocking questions, only ever asked on the lookup thread: who an account name is, who has a UUID with their
+     * skin now, and whose Mojang account has a name with its skin now ({@code skinByName}: on an online server the same
+     * as {@code byName}; on an offline one Mojang's, whose UUID is not the server's player of that name). Each may
+     * throw: a failure counts as nobody found. A null one has nobody to ask that way, and every lookup that way finds
+     * nobody at once, never queued behind the other ways'.
      */
-    public record Resolver(Function<String, Optional<Found>> byName, Function<UUID, Optional<Found>> byId) {
-        /** Nobody to ask either way, as on an offline server. */
-        public static final Resolver NOBODY = new Resolver(null, null);
+    public record Resolver(Function<String, Optional<Found>> byName, Function<UUID, Optional<Found>> byId,
+            Function<String, Optional<Found>> skinByName) {
+        /** Nobody to ask any way. */
+        public static final Resolver NOBODY = new Resolver(null, null, null);
+
+        /** Asking for a skin by name the same way as who a name is, as an online server and most tests do. */
+        public Resolver(Function<String, Optional<Found>> byName, Function<UUID, Optional<Found>> byId) { this(byName, byId, byName); }
     }
 
     /** Each question waits at most this long, and a batch by name at most {@link #TOTAL_SECONDS}. */
@@ -74,13 +81,26 @@ public final class ProfileLookup {
     /**
      * Vanilla's own on an online-mode server: {@code ProfileResolver.fetchByName}, which asks the name service for the
      * UUID (through {@code usercache.json}) and the session service for the profile with its signed {@code textures};
-     * {@code fetchById}, which asks the session service alone. An offline server has nobody to ask.
+     * {@code fetchById}, which asks the session service alone.
+     *
+     * <p>An offline server asks nobody who a player is, but still asks Mojang for a skin by name. Not through
+     * {@code fetchByName}: on an offline server vanilla's name cache answers any name it does not find, and every name
+     * that has logged in, with the offline UUID derived from the name ({@code CachedUserNameToIdResolver} with
+     * {@code resolveOfflineUsers}, which {@code DedicatedServer} turns on without authentication), and the session
+     * service knows no such UUID. So the name goes to Mojang's profile repository itself
+     * ({@code GameProfileRepository.findProfileByName}, which {@code Services.create} builds whatever the online mode
+     * and which never touches {@code usercache.json}), and the UUID it answers to the session service
+     * ({@code ProfileResolver.fetchById}) for the skin.
      */
     private static Resolver vanilla(MinecraftServer server) {
-        if (!server.usesAuthentication()) return Resolver.NOBODY;
-        var profiles = server.services().profileResolver();
-        return new Resolver(account -> profiles.fetchByName(account).map(profile -> new Found(profile.id(), PlayerSkins.of(profile))),
-                id -> profiles.fetchById(id).map(profile -> new Found(profile.id(), PlayerSkins.of(profile))));
+        var services = server.services();
+        var profiles = services.profileResolver();
+        Function<UUID, Optional<Found>> byId = id -> profiles.fetchById(id).map(profile -> new Found(profile.id(), PlayerSkins.of(profile)));
+        if (server.usesAuthentication())
+            return new Resolver(account -> profiles.fetchByName(account).map(profile -> new Found(profile.id(), PlayerSkins.of(profile))), byId);
+        var repository = services.profileRepository();
+        if (repository == null) return Resolver.NOBODY; // A GameTest server has no services at all.
+        return new Resolver(null, null, account -> repository.findProfileByName(account).flatMap(found -> byId.apply(found.id())));
     }
 
     /** Whether anybody can be asked by UUID: false on an offline server, where every such lookup finds nobody at once. */
@@ -92,6 +112,18 @@ public final class ProfileLookup {
         var question = resolver.byId();
         if (question == null) return CompletableFuture.completedFuture(Optional.empty());
         return ask(() -> question.apply(id), id);
+    }
+
+    /**
+     * The skin of the Mojang account named {@code account} now, within {@link #EACH_SECONDS}; nobody on a failure or a
+     * name no Mojang account could have. On an online server the UUID found is the player of that name, as
+     * {@link #byNames} finds them; on an offline one it is only where the skin came from, never the server's player of
+     * that name. Never completes exceptionally.
+     */
+    public CompletableFuture<Optional<Found>> skinByName(String account) {
+        var question = resolver.skinByName();
+        if (question == null || !net.minecraft.util.StringUtil.isValidPlayerName(account)) return CompletableFuture.completedFuture(Optional.empty());
+        return ask(() -> question.apply(account), account);
     }
 
     /**

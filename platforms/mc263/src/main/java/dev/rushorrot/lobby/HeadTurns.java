@@ -12,7 +12,8 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * A packet-only camp model following a nearby viewer with its head, as far as it can without turning its body from
- * where its point faces: every courtyard model. {@link StatueTurn} turns a statue's body after its head.
+ * where its point faces: every courtyard model, and a person stand that only turns its head ({@link #glance}).
+ * {@link StatueTurn} turns a statue's body after its head.
  */
 final class HeadTurns {
     /** Where the head should point; {@code watching} is whether the viewer is close enough to be followed. */
@@ -37,6 +38,24 @@ final class HeadTurns {
         }
         return new Gaze(yaw, pitch, watching);
     }
+
+    /**
+     * A head that turns but never drags its body (design 自定义假人 2.2, 只转头): toward {@code eye} like
+     * {@link #toward}, but only while it is within {@code maxYaw} of the point's facing; further round the head turns
+     * back to the facing, as a person who would have to turn round to follow looks ahead instead. Within the arc the
+     * head stops one packed step short of {@code maxYaw}: both the head and the rotation reach a client rounded down to
+     * 256ths of a turn, and a head even a little more than {@link StatueTurn#HEAD_LEAD} from the rotation drags the
+     * body after it.
+     */
+    static Gaze glance(Point point, double eyeHeight, Vec3 eye, double range, float maxYaw, float maxPitch) {
+        var toward = toward(point, eyeHeight, eye, range, 180, maxPitch);
+        if (!toward.watching() || Math.abs(Mth.wrapDegrees(toward.yaw() - point.yaw())) > maxYaw) return new Gaze(point.yaw(), 0, false);
+        float limit = maxYaw - PACKED_STEP;
+        return new Gaze(point.yaw() + Mth.clamp(Mth.wrapDegrees(toward.yaw() - point.yaw()), -limit, limit), toward.pitch(), true);
+    }
+
+    /** One step of a rotation as a packet carries it. */
+    static final float PACKED_STEP = 360f / 256;
 
     /** Sends only what moved at the client's resolution: a head turn, a nod, both or nothing. */
     static void turn(Entity model, float yaw, float pitch, Consumer<Packet<? super ClientGamePacketListener>> send) {

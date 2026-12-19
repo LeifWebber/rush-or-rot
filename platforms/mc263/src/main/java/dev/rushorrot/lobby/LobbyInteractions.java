@@ -43,7 +43,7 @@ public final class LobbyInteractions {
     private final LobbyPodium podium;
     private final CampHonourRoll honours;
     private final LobbyArchive archive;
-    private final CreditBooths credits;
+    private final PersonBooths persons;
     private final CampStandIns standIns;
     /** Every packet-only booth, in {@link PacketBooth.Kind}'s order: each is ticked, clicked, left and cleared alike. */
     private final List<PacketBooth<?, ?>> booths;
@@ -60,7 +60,7 @@ public final class LobbyInteractions {
         podium = new LobbyPodium(this, access::championStand);
         honours = new CampHonourRoll(this, access::honourRoll);
         archive = new LobbyArchive(this, access.archive());
-        credits = new CreditBooths(this);
+        persons = new PersonBooths(this);
         standIns = new CampStandIns(this);
         booths = Arrays.stream(PacketBooth.Kind.values()).<PacketBooth<?, ?>>map(this::booth).toList();
     }
@@ -76,14 +76,14 @@ public final class LobbyInteractions {
     public LobbyPodium podium() { return podium; }
     public CampHonourRoll honours() { return honours; }
     public LobbyArchive archive() { return archive; }
-    public CreditBooths credits() { return credits; }
+    public PersonBooths persons() { return persons; }
     public CampStandIns standIns() { return standIns; }
     /** The camp's booth of {@code kind}. */
     public PacketBooth<?, ?> booth(PacketBooth.Kind kind) {
         return switch (kind) {
             case PODIUM -> podium;
             case ARCHIVE -> archive;
-            case CREDITS -> credits;
+            case CREDITS -> persons;
             case STAND_INS -> standIns;
         };
     }
