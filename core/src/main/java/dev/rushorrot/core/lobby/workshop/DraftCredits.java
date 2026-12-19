@@ -94,7 +94,7 @@ public record DraftCredits(PackCredits credits, Set<UUID> known) {
      */
     public static PackCredits published(PackCredits found) {
         java.util.function.Function<List<Credit>, List<Credit>> settle =
-                list -> list.stream().map(c -> c.id() == null && c.skin() != null ? new Credit(c.name(), c.account(), null, null) : c).toList();
+                list -> list.stream().map(c -> c.id() == null && c.skin() != null ? c.withIdentity(null, null) : c).toList();
         return distinct(new PackCredits(settle.apply(found.authors()), settle.apply(found.coauthors())));
     }
 

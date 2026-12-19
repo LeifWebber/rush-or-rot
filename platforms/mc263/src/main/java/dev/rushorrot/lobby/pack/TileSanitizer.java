@@ -34,7 +34,8 @@ public final class TileSanitizer {
      * Keys every kept entity keeps, from 26.3's {@code Entity.saveWithoutId}: where it stands and faces, its name, how
      * it shows, its tags ({@code ror.*} bindings live there; {@code Run.tags} drops our other ones) and its riders.
      * Everything else of {@code Entity} goes: motion, fire, air, frozen ticks, portal cooldown, custom {@code data}, a
-     * scoreboard {@code Team}.
+     * scoreboard {@code Team}. Only a marker armor stand keeps {@code data}, and of it only its person stand settings
+     * ({@link StandData}, cleaned in {@code Run.entity}).
      */
     private static final Set<String> COMMON_KEYS = Set.of("id", "Pos", "Rotation", "UUID", "CustomName", "CustomNameVisible",
             "Silent", "NoGravity", "Glowing", "Invulnerable", "Tags", "Passengers");
@@ -594,8 +595,14 @@ public final class TileSanitizer {
             for (var key : CONTAINER) cleared |= holdsSomething(nbt.remove(key));
             if (cleared) { clearedContainers++; clearedIds.add(id); }
             var own = ENTITY_KEYS.get(id);
+            var stand = standData(nbt, id);
             for (var key : List.copyOf(nbt.keySet()))
                 if (!COMMON_KEYS.contains(key) && !own.contains(key)) nbt.remove(key);
+            if (stand != null) {
+                var data = new CompoundTag();
+                data.put(StandData.KEY, stand);
+                nbt.put("data", data);
+            }
             tags(nbt);
             passengers(nbt, depth);
             text(nbt, "CustomName");
@@ -619,6 +626,19 @@ public final class TileSanitizer {
             boolean frame = PackMapIO.FRAMES.contains(id);
             for (var key : List.of("Item", "item"))
                 nbt.getCompound(key).ifPresent(stack -> nbt.put(key, item(stack, frame && key.equals("Item"))));
+        }
+
+        /**
+         * A marker armor stand's person stand settings (design 自定义假人 7), only the fields {@link StandData} defines,
+         * read leniently and written again, the gear's items cleaned like an armor stand's equipment; null for any other
+         * entity, or a marker without settings. Installing drops markers before this ({@link #keep}).
+         */
+        private CompoundTag standData(CompoundTag nbt, String id) {
+            if (!id.equals("minecraft:armor_stand") || !hasTag(nbt, MarkerTags.MARKER)) return null;
+            var tag = nbt.getCompoundOrEmpty("data").getCompound(StandData.KEY).orElse(null);
+            if (tag == null) return null;
+            var clean = StandData.sanitize(tag, stack -> item(stack, false));
+            return clean.isEmpty() ? null : clean;
         }
 
         private static void capSize(CompoundTag nbt, String key, int max) {

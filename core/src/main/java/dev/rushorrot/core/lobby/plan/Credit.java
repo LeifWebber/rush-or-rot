@@ -8,9 +8,11 @@ import java.util.UUID;
  * One person a lobby pack credits (design 作者展位 2): {@code name} is what every screen shows, {@code account} the
  * player name the publish looks them up by, {@code id} the player it found and {@code skin} their skin when published.
  * Only {@code name} is required. Once {@code id} is known it is what finds the player; {@code account} is then only
- * shown where the credits are edited.
+ * shown where the credits are edited. {@code page} is what right-clicking their stand adds below the lobby's
+ * introduction (design 自定义假人 4); it goes with the person, so editing their name or moving them keeps it. A
+ * {@link Figure} is a credit too: there an empty {@code name} means no nickname was given.
  */
-public record Credit(String name, String account, UUID id, PlayerSkin skin) {
+public record Credit(String name, String account, UUID id, PlayerSkin skin, PersonPage page) {
     /** Vanilla's longest player name. */
     public static final int MAX_ACCOUNT_LENGTH = 16;
     /** What separates a nickname from the player name where both are shown on one line: {@code 小叶 @LeifWebber}. */
@@ -19,7 +21,11 @@ public record Credit(String name, String account, UUID id, PlayerSkin skin) {
     public Credit {
         Objects.requireNonNull(name);
         if (account != null && account.isEmpty()) account = null;
+        if (page == null) page = PersonPage.EMPTY;
     }
+
+    /** Somebody without a page of their own. */
+    public Credit(String name, String account, UUID id, PlayerSkin skin) { this(name, account, id, skin, PersonPage.EMPTY); }
 
     /** Someone known by one name only, as old packs and {@code lobby.json} credit people: the name is also the account when it can be one. */
     public static Credit named(String name) { return new Credit(name, accountOrNull(name), null, null); }
@@ -31,11 +37,14 @@ public record Credit(String name, String account, UUID id, PlayerSkin skin) {
 
     /**
      * Whether {@code other} is written as the same {@link #line}, whoever they turned out to be: the same name and
-     * account, an account the same as the name counting as none.
+     * account, an account the same as the name counting as none. Their pages do not matter.
      */
     public boolean sameLine(Credit other) { return line().equals(other.line()); }
 
-    public Credit withIdentity(UUID id, PlayerSkin skin) { return new Credit(name, account, id, skin); }
+    /** Line and page unchanged, found to be {@code id} with {@code skin}. */
+    public Credit withIdentity(UUID id, PlayerSkin skin) { return new Credit(name, account, id, skin, page); }
+
+    public Credit withPage(PersonPage page) { return new Credit(name, account, id, skin, page); }
 
     /** What {@link PackManifest#problems} accepts as an account: not blank, no whitespace, at most {@link #MAX_ACCOUNT_LENGTH} characters. */
     public static boolean isAccount(String account) {

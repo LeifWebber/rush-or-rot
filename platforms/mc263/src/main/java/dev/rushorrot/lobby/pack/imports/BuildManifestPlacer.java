@@ -7,6 +7,7 @@ import dev.rushorrot.core.lobby.plan.MarkerTags;
 import dev.rushorrot.core.lobby.plan.ZoneShape;
 import dev.rushorrot.lobby.pack.MarkerStands;
 import dev.rushorrot.lobby.pack.PackPlacer;
+import dev.rushorrot.lobby.pack.StandData;
 import dev.rushorrot.lobby.pack.TileKey;
 import dev.rushorrot.protection.LobbyInteractive;
 import java.util.ArrayList;
@@ -91,7 +92,14 @@ public final class BuildManifestPlacer {
             var at = manifest.toWorld(marker.at(), placedMin);
             var spec = marker.spec();
             switch (spec.binding()) {
-                case POINT, MODEL -> MarkerStands.spawn(level, spec, at.x() + .5, at.y(), at.z() + .5, marker.yaw());
+                case POINT, MODEL -> {
+                    var stand = MarkerStands.spawn(level, spec, at.x() + .5, at.y(), at.z() + .5, marker.yaw());
+                    // A person stand's settings (design 自定义假人 6.4) go on its marker, as the workshop's dialog puts them.
+                    if (marker.configured()) {
+                        new StandData(marker.style(), marker.who(), marker.detail()).writeTo(stand);
+                        MarkerStands.restyle(stand, spec);
+                    }
+                }
                 // A box's marker stands on the bottom centre; a flood's on the floor block it names.
                 case ZONE -> MarkerStands.spawn(level, spec, at.x() + .5, at.y() + (spec.shape() == ZoneShape.FLOOD ? 1 : 0), at.z() + .5, marker.yaw());
                 case CLICK, BLOCK, TEXT -> MarkerStands.spawnOn(level, spec, pos(at), marker.yaw());

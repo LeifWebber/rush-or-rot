@@ -39,6 +39,7 @@ public final class LobbyPlanValidator {
         seatsApart(plan, problems);
         archiveRanks(plan, problems);
         crowded(plan, problems);
+        figures(plan, problems);
         int slots = plan.displayCapacity();
         if (slots > 0 && slots < COMFORTABLE_DISPLAY_SLOTS)
             problems.add(Problem.warning(CAPACITY, DISPLAY_SLOT, null,
@@ -66,6 +67,22 @@ public final class LobbyPlanValidator {
                 problems.add(Problem.warning(RANK, ARCHIVE_SLOT, list.getFirst().cell(), name + "一共只有 " + stands.size()
                         + " 个，第 " + rank + " 名的展位会排到最后"));
         });
+    }
+
+    /**
+     * Design 自定义假人 6.3, reminders only: a figure given neither a player name nor a nickname shows the default skin
+     * without a title, and a player name no name service could know never finds a skin.
+     */
+    private static void figures(LobbyPlan plan, List<Problem> problems) {
+        var name = "【" + FIGURE_SLOT.displayName() + "】";
+        for (var stand : plan.points(FIGURE_SLOT)) {
+            var figure = plan.figure(stand).orElse(null);
+            if (figure == null || figure.anonymous())
+                problems.add(Problem.warning(FIGURE, FIGURE_SLOT, stand.cell(), name + "没填游戏 ID 也没填昵称，会显示默认皮肤，没有名字；潜行右键标记可以设置"));
+            else if (figure.who().account() != null && !Credit.isPlayerName(figure.who().account()))
+                problems.add(Problem.warning(FIGURE, FIGURE_SLOT, stand.cell(), name + "“" + figure.title() + "”的游戏 ID "
+                        + figure.who().account() + " 不是合法的玩家名，找不到皮肤，会显示默认皮肤"));
+        }
     }
 
     /** Functions whose absence installing covers with a stand-in facility. */

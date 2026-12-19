@@ -214,6 +214,25 @@ class BuildManifestJsonTest {
         assertEquals(0, auto.spec().rank());
     }
 
+    /** Design 自定义假人 6.4: person stands may carry their style, a custom figure who it shows. */
+    @Test void personStandsTakeTheirSettings() throws PackException {
+        var figure = parse(marker("""
+                {"function": "figure_slot", "as": "point", "at": [4, 2, 6], "account": "LeifWebber", "name": "小叶", "detail": "服主",
+                 "look": "head", "hittable": false, "pose": "crouching"}""")).markers().get(1);
+        assertEquals(LobbyFunction.FIGURE_SLOT, figure.spec().function());
+        assertEquals(dev.rushorrot.core.lobby.plan.StandStyle.DEFAULT.withLook(dev.rushorrot.core.lobby.plan.StandLook.HEAD).withHittable(false)
+                .withPose(dev.rushorrot.core.lobby.plan.StandPose.CROUCHING), figure.style());
+        assertEquals(new dev.rushorrot.core.lobby.plan.Credit("小叶", "LeifWebber", null, null), figure.who());
+        assertEquals("服主", figure.detail());
+        var author = parse(marker("{\"function\": \"author_slot\", \"as\": \"point\", \"at\": [4, 2, 6], \"pose\": \"sleeping\"}")).markers().get(1);
+        assertEquals(dev.rushorrot.core.lobby.plan.StandPose.SLEEPING, author.style().pose());
+        assertNull(author.who());
+        var bare = parse(marker("{\"function\": \"figure_slot\", \"as\": \"point\", \"at\": [4, 2, 6]}")).markers().get(1);
+        assertFalse(bare.configured());
+        var nameOnly = parse(marker("{\"function\": \"figure_slot\", \"as\": \"point\", \"at\": [4, 2, 6], \"name\": \"路人\"}")).markers().get(1);
+        assertEquals(new dev.rushorrot.core.lobby.plan.Credit("路人", null, null, null), nameOnly.who());
+    }
+
     @Test void markerRefusalsNameTheEntryAndItsFunction() {
         // Each refusal: the second entry, with what is wrong.
         var cases = List.of(
@@ -246,7 +265,15 @@ class BuildManifestJsonTest {
                 List.of("{\"function\": \"assembly\", \"as\": \"zone\", \"shape\": \"flood\", \"at\": [0, 0, 0], \"rank\": 1}", "只有档案展位（archive_slot）才能带 rank"),
                 List.of("{\"function\": \"archive_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"rank\": 6}", "rank 应当是 1–5 的整数"),
                 List.of("{\"function\": \"archive_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"rank\": 0}", "rank 应当是 1–5 的整数"),
-                List.of("{\"function\": \"archive_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"rank\": \"1\"}", "rank 应当是 1–5 的整数"));
+                List.of("{\"function\": \"archive_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"rank\": \"1\"}", "rank 应当是 1–5 的整数"),
+                List.of("{\"function\": \"mod_author_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"look\": \"head\"}", "才能带 look、hittable、pose"),
+                List.of("{\"function\": \"figure_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"look\": \"spin\"}", "look 应当是 still、head、body 之一：spin"),
+                List.of("{\"function\": \"figure_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"pose\": \"fall_flying\"}", "pose 应当是 standing、crouching、swimming、gliding、sleeping 之一"),
+                List.of("{\"function\": \"figure_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"hittable\": \"no\"}", "hittable 应当是 true 或 false"),
+                List.of("{\"function\": \"author_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"account\": \"x\"}", "只有自定义假人（figure_slot）才能带 account、name、detail"),
+                List.of("{\"function\": \"figure_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"account\": \"a b\"}", "account 应当是最多 16 个字符"),
+                List.of("{\"function\": \"figure_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"detail\": \"%s\"}".formatted("说".repeat(33)), "说明行最多 32 个字"),
+                List.of("{\"function\": \"figure_slot\", \"as\": \"point\", \"at\": [0, 0, 0], \"name\": 3}", "name 应当是字符串"));
         for (var c : cases) {
             var message = refused(marker(c.get(0)));
             assertTrue(message.startsWith("建筑清单 camp.ror.json 有误：第 2 条标记"), message);

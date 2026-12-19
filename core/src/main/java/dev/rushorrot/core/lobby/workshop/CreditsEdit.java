@@ -3,6 +3,7 @@ package dev.rushorrot.core.lobby.workshop;
 import dev.rushorrot.core.lobby.plan.Credit;
 import dev.rushorrot.core.lobby.plan.PackCredits;
 import dev.rushorrot.core.lobby.plan.PackManifest;
+import dev.rushorrot.core.lobby.plan.PersonPage;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -63,7 +64,9 @@ public final class CreditsEdit {
             return new Outcome(credits, "昵称最多 " + PackManifest.MAX_AUTHOR_LENGTH + " 个字");
         var playerName = typed.isEmpty() ? null : typed;
         boolean samePlayer = was != null && (playerName == null ? was.account() == null : playerName.equalsIgnoreCase(was.account()));
-        var credit = samePlayer ? new Credit(name, playerName, was.id(), was.skin()) : new Credit(name, playerName, null, null);
+        // Their page goes with the person, whatever their names became.
+        var page = was == null ? PersonPage.EMPTY : was.page();
+        var credit = samePlayer ? new Credit(name, playerName, was.id(), was.skin(), page) : new Credit(name, playerName, null, null, page);
         for (var other : credits.all())
             if (!other.equals(was) && same(other, credit)) return new Outcome(credits, "「" + other.name() + "」已经在名单里了");
         var authors = new ArrayList<>(credits.authors());

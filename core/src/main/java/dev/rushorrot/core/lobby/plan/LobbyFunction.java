@@ -91,7 +91,12 @@ public enum LobbyFunction {
      * Where the mod's own author ({@link CreditStands#MOD_AUTHOR}) stands, facing the point's yaw, whatever the pack
      * credits. Every stand shows them.
      */
-    MOD_AUTHOR_SLOT("mod_author_slot", "模组作者展位", Set.of(POINT), 1, 4, true, Fallback.NONE, null);
+    MOD_AUTHOR_SLOT("mod_author_slot", "模组作者展位", Set.of(POINT), 1, 4, true, Fallback.NONE, null),
+    /**
+     * Optional: a custom figure (design 自定义假人 3), facing the point's yaw: whoever the pack's {@link LobbyPlan#figure}
+     * at the point names, with its own plaque and page. A point without one is a figure nobody was given to.
+     */
+    FIGURE_SLOT("figure_slot", "自定义假人", Set.of(POINT), 0, 16, false, Fallback.NONE, null);
 
     private static final Map<String, LobbyFunction> BY_ID = new HashMap<>();
     static { for (var f : values()) BY_ID.put(f.id, f); }

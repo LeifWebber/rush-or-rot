@@ -32,5 +32,7 @@ public enum ProblemKind {
     /** An altar farther than {@link LobbyPlanValidator#TRADER_REACH} from every trader (design 流浪商人与绿宝石 6). */
     FAR_FROM_TRADER,
     /** Credit stands that do not match the credits: more people than stands, or stands for nobody. */
-    CREDITS
+    CREDITS,
+    /** A custom figure given to nobody, or given a player name no name service knows (design 自定义假人 6.3). */
+    FIGURE
 }

@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.rushorrot.core.lobby.plan.Credit;
 import dev.rushorrot.core.lobby.plan.PackCredits;
 import dev.rushorrot.core.lobby.plan.PackManifest;
+import dev.rushorrot.core.lobby.plan.PageButton;
+import dev.rushorrot.core.lobby.plan.PersonPage;
 import dev.rushorrot.core.round.PlayerSkin;
 import java.util.ArrayList;
 import java.util.List;
@@ -78,5 +80,21 @@ class CreditsEditTest {
     @Test void typedTextIsCleaned() {
         assertEquals("a b", InfoText.line(" a\nb\u0007 "));
         assertEquals("一行\n\n二行", InfoText.text("一行  \r\n\n二行§"));
+    }
+
+    @Test void editingSomebodyKeepsTheirPage() {
+        var page = new PersonPage("粉丝群", List.of(PageButton.copy("复制群号", "123456")));
+        var paged = BEA.withPage(page);
+        var credits = new PackCredits(List.of(ALEX), List.of(paged, CY));
+        var renamed = CreditsEdit.change(credits, paged, "小B", "Bea", false).credits().coauthors().getFirst();
+        assertEquals(page, renamed.page(), "a new nickname");
+        assertEquals(BEA.id(), renamed.id());
+        var other = CreditsEdit.change(credits, paged, "小B", "Bea2", true).credits().authors().getLast();
+        assertEquals(page, other.page(), "another player name, and moved to the authors");
+        assertNull(other.id());
+        var moved = CreditsEdit.forward(credits, CY).credits().coauthors();
+        assertEquals(List.of(CY, paged), moved, "moving somebody else keeps the page where it was");
+        assertEquals(page, DraftCredits.published(new PackCredits(List.of(new Credit("x", "x", null, new dev.rushorrot.core.round.PlayerSkin("s", null), page)), List.of()))
+                .authors().getFirst().page(), "a credit nobody was found for keeps its page");
     }
 }

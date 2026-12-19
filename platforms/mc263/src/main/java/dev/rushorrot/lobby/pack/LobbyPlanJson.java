@@ -143,17 +143,67 @@ public final class LobbyPlanJson {
         for (var credit : credits) {
             var o = new JsonObject();
             o.addProperty("name", credit.name());
-            if (credit.account() != null) o.addProperty("account", credit.account());
-            if (credit.id() != null) o.addProperty("uuid", credit.id().toString());
-            if (credit.skin() != null) {
-                var skin = new JsonObject();
-                skin.addProperty("value", credit.skin().value());
-                if (credit.skin().signature() != null) skin.addProperty("signature", credit.skin().signature());
-                o.add("skin", skin);
-            }
+            identityToJson(credit, o);
             array.add(o);
         }
         return array;
+    }
+
+    /** A credit's {@code account}, {@code uuid}, {@code skin} and {@code page}, each only when it has one. */
+    private static void identityToJson(Credit credit, JsonObject o) {
+        if (credit.account() != null) o.addProperty("account", credit.account());
+        if (credit.id() != null) o.addProperty("uuid", credit.id().toString());
+        if (credit.skin() != null) {
+            var skin = new JsonObject();
+            skin.addProperty("value", credit.skin().value());
+            if (credit.skin().signature() != null) skin.addProperty("signature", credit.skin().signature());
+            o.add("skin", skin);
+        }
+        if (!credit.page().isEmpty()) o.add("page", pageToJson(credit.page()));
+    }
+
+    /** {@code {text, buttons: [{label, url} | {label, copy}]}}; an empty text or no buttons is left out. */
+    static JsonObject pageToJson(PersonPage page) {
+        var o = new JsonObject();
+        if (!page.text().isEmpty()) o.addProperty("text", page.text());
+        if (!page.buttons().isEmpty()) {
+            var buttons = new JsonArray();
+            for (var button : page.buttons()) {
+                var b = new JsonObject();
+                b.addProperty("label", button.label());
+                b.addProperty(button.kind().id, button.value());
+                buttons.add(b);
+            }
+            o.add("buttons", buttons);
+        }
+        return o;
+    }
+
+    /**
+     * A {@code page} as {@link #pageToJson} writes it, {@link PersonPage#sanitized}: whoever wrote it, what breaks a
+     * rule goes rather than the whole pack. Anything not an object is no page.
+     */
+    static PersonPage page(JsonElement element) {
+        if (element == null || !element.isJsonObject()) return PersonPage.EMPTY;
+        var o = element.getAsJsonObject();
+        var text = looseString(o.get("text"));
+        var buttons = new ArrayList<PageButton>();
+        if (o.get("buttons") instanceof JsonArray array)
+            for (var e : array.asList().subList(0, Math.min(array.size(), MAX_ITEMS))) {
+                if (!e.isJsonObject()) continue;
+                var b = e.getAsJsonObject();
+                var label = looseString(b.get("label"));
+                var url = looseString(b.get(PageButton.Kind.URL.id));
+                var copy = looseString(b.get(PageButton.Kind.COPY.id));
+                if (url != null) buttons.add(PageButton.url(label, url));
+                else if (copy != null) buttons.add(PageButton.copy(label, copy));
+            }
+        return new PersonPage(text, buttons).sanitized();
+    }
+
+    /** A string of any length, or null when {@code element} is none; for fields that are cut to size, not refused. */
+    private static String looseString(JsonElement element) {
+        return element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isString() ? element.getAsString() : null;
     }
 
     /**
@@ -181,7 +231,8 @@ public final class LobbyPlanJson {
         for (var element : array(json.get(key), key, MAX_ITEMS)) {
             if (element.isJsonPrimitive()) { out.add(Credit.named(string(element, key))); continue; }
             var o = object(element, key);
-            out.add(new Credit(string(o.get("name"), key + ".name"), optionalString(o, "account"), uuid(o.get("uuid")), skin(o.get("skin"))));
+            out.add(new Credit(string(o.get("name"), key + ".name"), optionalString(o, "account"), uuid(o.get("uuid")), skin(o.get("skin")),
+                    page(o.get("page"))));
         }
         return out;
     }
@@ -193,8 +244,13 @@ public final class LobbyPlanJson {
      */
     private static UUID uuid(JsonElement element) {
         if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) return null;
+        return uuid(element.getAsString());
+    }
+
+    /** {@code text} as a UUID in its canonical form (any case), else null; also how marker data reads one ({@link StandData}). */
+    static UUID uuid(String text) {
+        if (text == null) return null;
         try {
-            var text = element.getAsString();
             var id = UUID.fromString(text);
             return id.toString().equalsIgnoreCase(text) ? id : null;
         } catch (IllegalArgumentException broken) {
@@ -341,7 +397,47 @@ public final class LobbyPlanJson {
             }
             json.add("archive_ranks", ranks);
         }
+        // Optional (design 自定义假人 7): styled person stands and the custom figures, in stand order.
+        if (!plan.standStyles().isEmpty()) {
+            var styles = new JsonArray();
+            for (var f : CreditStands.STYLED_FUNCTIONS)
+                for (var stand : plan.points(f)) {
+                    var style = plan.standStyles().get(stand);
+                    if (style != null) styles.add(styleToJson(stand, style));
+                }
+            json.add("stand_styles", styles);
+        }
+        if (!plan.figures().isEmpty()) {
+            var figures = new JsonArray();
+            for (var stand : plan.points(LobbyFunction.FIGURE_SLOT)) plan.figure(stand).ifPresent(figure -> figures.add(figureToJson(figure)));
+            json.add("figures", figures);
+        }
         return json;
+    }
+
+    private static JsonObject styleToJson(Point stand, StandStyle style) {
+        var o = new JsonObject();
+        o.add("point", point(stand));
+        o.addProperty("look", style.look().id);
+        o.addProperty("hittable", style.hittable());
+        o.addProperty("pose", style.pose().id);
+        if (style.wearsAnything()) {
+            var gear = new JsonArray();
+            for (var item : style.gear()) {
+                if (item == null) gear.add(com.google.gson.JsonNull.INSTANCE); else gear.add(item);
+            }
+            o.add("gear", gear);
+        }
+        return o;
+    }
+
+    private static JsonObject figureToJson(Figure figure) {
+        var o = new JsonObject();
+        o.add("point", point(figure.point()));
+        if (!figure.who().name().isEmpty()) o.addProperty("name", figure.who().name());
+        identityToJson(figure.who(), o);
+        if (!figure.detail().isEmpty()) o.addProperty("detail", figure.detail());
+        return o;
     }
 
     public static LobbyPlan planFromJson(JsonObject json, Box bounds) throws PackException {
@@ -388,9 +484,83 @@ public final class LobbyPlanJson {
                 var o = object(e, "archive_ranks");
                 ranks.put(point(o.get("point"), "point"), integer(o.get("rank"), "rank"));
             }
-            return new LobbyPlan(bounds, triggers, models, points, zones, lights, texts, seats, ranks);
+            return new LobbyPlan(bounds, triggers, models, points, zones, lights, texts, seats, ranks, standStyles(json, points), figures(json, points));
         } catch (Malformed | RuntimeException e) {
             throw broken(e);
+        }
+    }
+
+    /**
+     * The {@code stand_styles} of a plan whose stands are {@code points}, read leniently: a pack is not refused for
+     * them. An entry that is not an object, names no styled stand or a stand already styled goes; an unknown look or
+     * pose, or a {@code hittable} that is no boolean, is the default's; an item of the gear that is not an item's JSON
+     * text, or too long to keep, leaves its slot empty.
+     */
+    private static Map<Point, StandStyle> standStyles(JsonObject json, Map<LobbyFunction, List<Point>> points) throws Malformed {
+        var stands = new HashSet<Point>();
+        for (var f : CreditStands.STYLED_FUNCTIONS) stands.addAll(points.getOrDefault(f, List.of()));
+        var out = new HashMap<Point, StandStyle>();
+        for (var e : list(json, "stand_styles")) {
+            if (!e.isJsonObject()) continue;
+            var o = e.getAsJsonObject();
+            var stand = loosePoint(o.get("point"));
+            if (stand == null || !stands.contains(stand) || out.containsKey(stand)) continue;
+            var style = StandStyle.DEFAULT;
+            var look = looseString(o.get("look"));
+            if (look != null) style = style.withLook(StandLook.byId(look).orElse(style.look()));
+            var hittable = o.get("hittable");
+            if (hittable != null && hittable.isJsonPrimitive() && hittable.getAsJsonPrimitive().isBoolean()) style = style.withHittable(hittable.getAsBoolean());
+            var pose = looseString(o.get("pose"));
+            if (pose != null) style = style.withPose(StandPose.byId(pose).orElse(style.pose()));
+            out.put(stand, style.withGear(gear(o.get("gear"))));
+        }
+        return out;
+    }
+
+    /** Six item texts, as {@link #standStyles} reads them; all empty unless an array of six. */
+    private static List<String> gear(JsonElement element) {
+        var out = new ArrayList<String>(StandStyle.NO_GEAR);
+        if (!(element instanceof JsonArray array) || array.size() != StandStyle.SLOTS) return out;
+        for (int i = 0; i < StandStyle.SLOTS; i++) {
+            var text = looseString(array.get(i));
+            if (text == null || !StandStyle.fits(text)) continue;
+            try {
+                // Opaque to the pack, but it must at least be an item's JSON: an object naming its item.
+                var item = JsonParser.parseString(text);
+                if (item.isJsonObject() && looseString(item.getAsJsonObject().get("id")) != null) out.set(i, text);
+            } catch (RuntimeException notJson) {
+                // The slot stays empty.
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The {@code figures} of a plan whose stands are {@code points}, read leniently like {@link #standStyles}: one that
+     * is not an object, names no figure stand or one already given goes; names, detail and page are
+     * {@link Figure#sanitized}, and {@code uuid} and {@code skin} cleaned as a credit's.
+     */
+    private static List<Figure> figures(JsonObject json, Map<LobbyFunction, List<Point>> points) throws Malformed {
+        var stands = new HashSet<>(points.getOrDefault(LobbyFunction.FIGURE_SLOT, List.of()));
+        var given = new HashSet<Point>();
+        var out = new ArrayList<Figure>();
+        for (var e : list(json, "figures")) {
+            if (!e.isJsonObject()) continue;
+            var o = e.getAsJsonObject();
+            var stand = loosePoint(o.get("point"));
+            if (stand == null || !stands.contains(stand) || !given.add(stand)) continue;
+            var name = looseString(o.get("name"));
+            var who = new Credit(name == null ? "" : name, looseString(o.get("account")), uuid(o.get("uuid")), skin(o.get("skin")), page(o.get("page")));
+            out.add(new Figure(stand, who, looseString(o.get("detail"))).sanitized());
+        }
+        return out;
+    }
+
+    private static Point loosePoint(JsonElement element) {
+        try {
+            return point(element, "point");
+        } catch (Malformed broken) {
+            return null;
         }
     }
 
