@@ -63,7 +63,8 @@ import net.minecraft.world.phys.Vec3;
  * sequence: A places a figure marker, which shows A; sets it up through the dialog as a vanilla client drives it (a
  * plain web address refused with what was typed kept); names a player Mojang knows, found when saved; copies its own
  * gear onto it; then publishes draft1, reads the figure and its style back from the pack, and builds a draft from the
- * pack, whose markers carry the settings again, a ranked archive stand's rank too.
+ * pack, whose markers carry the settings again, a ranked archive stand's rank too. A figure whose player is found only
+ * when published follows that player afterwards: its marker in draft1 and in the draft from the pack both learn the UUID.
  */
 final class WorkshopFigureSteps {
     /** A floor in the air inside draft1's range, clear of the camp. */
@@ -71,11 +72,15 @@ final class WorkshopFigureSteps {
     private static final String FRIEND = "FigureFriend";
     private static final UUID FRIEND_ID = new UUID(0x4000L, 0x8000000000000042L);
     private static final PlayerSkin FRIEND_SKIN = new PlayerSkin("ZnJpZW5k", "c2ln");
+    /** A player Mojang does not know yet when the figure naming them is set up, but does when it is published. */
+    private static final String LATE = "LateFriend";
+    private static final UUID LATE_ID = new UUID(0x4000L, 0x8000000000000043L);
+    private static final PlayerSkin LATE_SKIN = new PlayerSkin("bGF0ZQ", "c2ln");
     private static final PersonPage PAGE = new PersonPage("欢迎来营地玩\n第二行",
             List.of(PageButton.url("B 站", "https://space.bilibili.com/1"), PageButton.copy("群号", "123456")));
 
     private static final class State {
-        ArmorStand figure, ghost, archive;
+        ArmorStand figure, ghost, archive, late;
         int rank;
         Point at;
         ItemStack helmet, sword, shield;
@@ -205,14 +210,26 @@ final class WorkshopFigureSteps {
                     // A figure whose player nobody finds: published all the same, and named in the reminder.
                     s.ghost = MarkerStands.spawn(level, MarkerSpec.simple(LobbyFunction.FIGURE_SLOT, Binding.POINT), SITE.getX() - 2.5, SITE.getY(), SITE.getZ() + .5, 0);
                     StandData.NONE.withWho(new Credit("幽灵", "GhostFigure", null, null)).writeTo(s.ghost);
+                    // A figure set up while Mojang did not know its player, as a building manifest brings one in.
+                    s.late = MarkerStands.spawn(level, MarkerSpec.simple(LobbyFunction.FIGURE_SLOT, Binding.POINT), SITE.getX() + .5, SITE.getY(), SITE.getZ() - 1.5, 0);
+                    StandData.NONE.withWho(new Credit("", LATE, null, null)).writeTo(s.late);
+                    // By the time draft1 is published, Mojang knows them.
+                    ProfileLookup.override(new ProfileLookup.Resolver(
+                            name -> name.equalsIgnoreCase(FRIEND) ? Optional.of(new ProfileLookup.Found(FRIEND_ID, FRIEND_SKIN))
+                                    : name.equalsIgnoreCase(LATE) ? Optional.of(new ProfileLookup.Found(LATE_ID, LATE_SKIN)) : Optional.empty(),
+                            id -> id.equals(FRIEND_ID) ? Optional.of(new ProfileLookup.Found(FRIEND_ID, FRIEND_SKIN)) : Optional.empty()));
                     s.chat = f.a.client.packets(ClientboundSystemChatPacket.class).size();
                 })
                 .thenWaitUntil(() -> f.await(workshop(f).checkNow("draft1").orElseThrow().stream().noneMatch(p -> p.severity() == Severity.ERROR),
                         "Draft1 passes the light check: " + workshop(f).checkNow("draft1").orElseThrow()))
                 .thenExecute(() -> check(test, workshop(f).publish(f.a.player, "draft1").isEmpty(), "Publishing draft1 starts"))
                 .thenWaitUntil(() -> f.await(state(f).startsWith("DONE") || state(f).startsWith("FAILED"), "Draft1 is published"))
+                .thenWaitUntil(() -> f.await(state(f).startsWith("FAILED") || chat(f).subList(Math.min(s.chat, chat(f).size()), chat(f).size()).stream().anyMatch(l -> l.contains("已发布为")),
+                        "The publisher is told"))
                 .thenExecute(() -> {
                     check(test, state(f).startsWith("DONE"), "Draft1 with its figure publishes: " + state(f));
+                    // Found only at publish, kept on draft1's marker all the same (design 自定义假人 3).
+                    test.assertValueEqual(StandData.of(s.late).who(), new Credit("", LATE, LATE_ID, null), "The late figure's marker learns its player");
                     var file = workshop(f).publishedFile("draft1").orElseThrow();
                     s.file = file.getFileName().toString();
                     LobbyPlan plan;
@@ -232,6 +249,8 @@ final class WorkshopFigureSteps {
                     var told = chat(f).subList(Math.min(s.chat, chat(f).size()), chat(f).size()).stream().filter(l -> l.contains("已发布为")).findFirst().orElse("");
                     check(test, told.contains("假人 幽灵（@GhostFigure）") && told.contains("带 1 个外部链接"),
                             "The publish names the figure nobody found and counts the links: " + told);
+                    var late = plan.points(LobbyFunction.FIGURE_SLOT).stream().filter(p -> near(p, s.late.position())).findFirst().flatMap(plan::figure).orElseThrow();
+                    test.assertValueEqual(late.who(), new Credit("", LATE, LATE_ID, LATE_SKIN), "The pack's late figure, found at publish");
                     s.ghost.discard();
                     for (int cx = -3; cx <= 3; cx++) for (int cz = -3; cz <= 3; cz++) draft(f, "draft1").setChunkForced(cx, cz, false);
                     workshop(f).leave(f.a.player, null);
@@ -260,6 +279,11 @@ final class WorkshopFigureSteps {
                     test.assertValueEqual(data.style().withGear(StandStyle.NO_GEAR), StandStyle.DEFAULT.withLook(StandLook.HEAD).withHittable(false).withPose(StandPose.SLEEPING),
                             "…and the style");
                     checkGear(test, data.style().gear(), s, "Back on the marker");
+                    // The pack's tiles hold the late figure's marker as it was captured, before its player was found;
+                    // the draft takes the player from the pack's figures.
+                    var lateBack = figures(level).stream().filter(m -> near(new Point(s.late.getX(), s.late.getY(), s.late.getZ(), 0), m.position())).findFirst().orElse(null);
+                    check(test, lateBack != null, "The late figure's marker is back: " + figures(level));
+                    test.assertValueEqual(StandData.of(lateBack).who(), new Credit("", LATE, LATE_ID, null), "…knowing the player found at publish");
                     test.assertValueEqual(back.getCustomName().getString(), "【自定义假人】小叶", "…named after the figure");
                     var archive = level.getEntitiesOfClass(ArmorStand.class, new AABB(SITE).inflate(4), m -> MarkerStands.is(m)
                             && m.entityTags().contains(MarkerTags.FUNCTION + LobbyFunction.ARCHIVE_SLOT.id()));

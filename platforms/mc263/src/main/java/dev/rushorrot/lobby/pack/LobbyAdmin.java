@@ -213,7 +213,7 @@ public final class LobbyAdmin {
                     Notices.workshopAdmins(server, "大厅包验收警告：" + String.join("；", done.warnings().stream().map(Problem::message).toList()));
                 // What installing cleaned out of somebody else's pack, and where its pages send players (design 自定义假人 7).
                 var cleaned = done.sanitized().installed();
-                if (!cleaned.isEmpty()) Notices.workshopAdmins(server, "大厅包 " + pack.name() + "：" + String.join("；", cleaned));
+                if (!cleaned.isEmpty()) Notices.workshopAdmins(server, SanitizeReport.capped("大厅包 " + pack.name() + "：" + String.join("；", cleaned)));
                 var links = dev.rushorrot.core.lobby.plan.ExternalLinks.notice(
                         dev.rushorrot.core.lobby.plan.ExternalLinks.of(pack.credits(), done.installation().plan()));
                 if (links != null) Notices.workshopAdmins(server, links);

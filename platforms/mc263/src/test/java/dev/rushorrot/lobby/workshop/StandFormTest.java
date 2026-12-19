@@ -67,6 +67,60 @@ class StandFormTest {
         assertEquals("新说明", saved.data().detail());
     }
 
+    @Test void savingJudgesWhatWasTypedAgainstThePageItWasOpenedOver() {
+        var base = StandForm.of(FIGURE);
+        assertEquals(StandForm.Saved.UNCHANGED, StandForm.read(new CompoundTag(), base).save(FIGURE, base, true), "Esc writes nothing");
+        // Nothing typed differs, so nothing is written, even over what somebody else saved since.
+        var meanwhile = FIGURE.withDetail("别人写的");
+        assertEquals(SaveOutcome.UNCHANGED, StandForm.read(new CompoundTag(), base).save(meanwhile, base, true).outcome());
+
+        var mine = StandForm.read(typed(StandForm.NICKNAME, "小叶"), base);
+        var untouched = mine.save(FIGURE, base, true);
+        assertEquals(SaveOutcome.SAVED, untouched.outcome());
+        assertEquals("小叶", untouched.data().who().name());
+
+        var merged = mine.save(meanwhile, base, true);
+        assertEquals(SaveOutcome.SAVED, merged.outcome(), "another box changed meanwhile is kept, mine written");
+        assertEquals("小叶", merged.data().who().name());
+        assertEquals("别人写的", merged.data().detail());
+
+        var renamed = FIGURE.withWho(new Credit("别人起的", "Leaf", LEAF, null, PAGE));
+        var clash = mine.save(renamed, base, true);
+        assertEquals(SaveOutcome.STALE, clash.outcome(), "the same box changed by both is refused");
+        assertEquals(SaveOutcome.STALE_TEXT, clash.refusal());
+        assertNull(clash.data());
+
+        var styled = FIGURE.withStyle(FIGURE.style().withPose(StandPose.SLEEPING));
+        var posed = StandForm.read(typed(StandForm.POSE, "crouching"), base);
+        assertEquals(SaveOutcome.STALE, posed.save(styled, base, false).outcome(), "an author's stand too");
+        assertEquals(SaveOutcome.SAVED, StandForm.read(typed(StandForm.LOOK, "head"), base).save(styled, base, false).outcome());
+        // An author's stand has no person boxes: what they would say is not compared.
+        assertEquals(SaveOutcome.UNCHANGED, mine.save(FIGURE, base, false).outcome());
+
+        var refused = StandForm.read(typed(StandForm.NICKNAME, "名".repeat(Figure.MAX_NAME + 1)), base).save(FIGURE, base, true);
+        assertEquals(SaveOutcome.REFUSED, refused.outcome());
+    }
+
+    @Test void aPageSavedMeanwhileIsNeverUndone() {
+        var base = PageForm.of(PAGE);
+        assertEquals(PageForm.Read.UNCHANGED, PageForm.read(new CompoundTag(), base).save(base, PAGE), "Esc writes nothing");
+        var theirs = new PersonPage("别人写的", PAGE.buttons());
+        assertEquals(SaveOutcome.UNCHANGED, PageForm.read(new CompoundTag(), base).save(base, theirs).outcome(), "nor over theirs");
+
+        var mine = PageForm.read(typed(PageForm.label(0), "QQ 群"), base);
+        var saved = mine.save(base, PAGE);
+        assertEquals(SaveOutcome.SAVED, saved.outcome());
+        assertEquals(new PersonPage("你好", List.of(PageButton.copy("QQ 群", "123"))), saved.page());
+
+        var stale = mine.save(base, theirs);
+        assertEquals(SaveOutcome.STALE, stale.outcome(), "the page is one thing: no merging row by row");
+        assertEquals(SaveOutcome.STALE_TEXT, stale.refusal());
+
+        assertEquals(SaveOutcome.UNCHANGED, PageForm.read(typed(PageForm.TEXT, " 你好 "), base).save(base, PAGE).outcome(),
+                "boxes typed differently that make the same page write nothing");
+        assertEquals(SaveOutcome.REFUSED, PageForm.read(typed(PageForm.value(0), ""), base).save(base, PAGE).outcome());
+    }
+
     @Test void whatCannotBeKeptIsRefusedAsTyped() {
         var shown = StandForm.of(FIGURE);
         var typed = StandForm.read(typed(StandForm.NICKNAME, "名".repeat(Figure.MAX_NAME + 1), StandForm.ACCOUNT, "a b"), shown);

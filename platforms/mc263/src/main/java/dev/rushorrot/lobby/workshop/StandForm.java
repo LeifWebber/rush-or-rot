@@ -46,10 +46,44 @@ record StandForm(String account, String nickname, String detail, StandLook look,
     }
 
     /**
-     * What saving keeps, or why nothing is ({@code data} null, {@code refusal} the reasons). {@code newAccount}: the
-     * player name changed to one that is not empty, so whoever it names must be looked for again.
+     * What saving keeps ({@code data}, when {@link SaveOutcome#SAVED}), or why nothing is ({@code refusal}, when
+     * {@link SaveOutcome#REFUSED}). {@code newAccount}: the player name changed to one that is not empty, so whoever it
+     * names must be looked for again.
      */
-    record Saved(StandData data, String refusal, boolean newAccount) {}
+    record Saved(SaveOutcome outcome, StandData data, String refusal, boolean newAccount) {
+        static final Saved UNCHANGED = new Saved(SaveOutcome.UNCHANGED, null, null, false);
+        static final Saved STALE = new Saved(SaveOutcome.STALE, null, SaveOutcome.STALE_TEXT, false);
+    }
+
+    /**
+     * Saving what was typed over {@code base}, what the page showed when it was opened, onto a marker that holds
+     * {@code now}: nothing when nothing was changed from the base (Esc included); what was changed from it when the
+     * marker still holds the base, or holds what somebody else changed in other boxes; refused as {@link Saved#STALE}
+     * when somebody else changed a box this save changes too.
+     */
+    Saved save(StandData now, StandForm base, boolean figure) {
+        if (sameAs(base, figure)) return Saved.UNCHANGED;
+        var saved = of(now);
+        if (clashes(base, saved, figure)) return Saved.STALE;
+        return apply(now, base, figure);
+    }
+
+    /** Whether no box shown to {@code figure}'s builder differs from {@code other}. */
+    private boolean sameAs(StandForm other, boolean figure) {
+        return look == other.look && hittable == other.hittable && pose == other.pose
+                && (!figure || account.equals(other.account) && nickname.equals(other.nickname) && detail.equals(other.detail));
+    }
+
+    /** Whether a box this form changed from {@code base} was changed by somebody else too, now holding {@code saved}. */
+    private boolean clashes(StandForm base, StandForm saved, boolean figure) {
+        boolean clash = look != base.look && saved.look != base.look
+                || hittable != base.hittable && saved.hittable != base.hittable
+                || pose != base.pose && saved.pose != base.pose;
+        if (!figure) return clash;
+        return clash || !account.equals(base.account) && !saved.account.equals(base.account)
+                || !nickname.equals(base.nickname) && !saved.nickname.equals(base.nickname)
+                || !detail.equals(base.detail) && !saved.detail.equals(base.detail);
+    }
 
     /**
      * {@code before} with what was typed: only the boxes changed from what the page showed ({@code shown}), so two
@@ -62,7 +96,7 @@ record StandForm(String account, String nickname, String detail, StandLook look,
         if (look != shown.look()) style = style.withLook(look);
         if (hittable != shown.hittable()) style = style.withHittable(hittable);
         if (pose != shown.pose()) style = style.withPose(pose);
-        if (!figure) return new Saved(before.withStyle(style), null, false);
+        if (!figure) return new Saved(SaveOutcome.SAVED, before.withStyle(style), null, false);
         var who = before.who();
         var typedAccount = account.strip();
         if (typedAccount.startsWith(Credit.ACCOUNT_MARK)) typedAccount = typedAccount.substring(1).strip();
@@ -72,8 +106,8 @@ record StandForm(String account, String nickname, String detail, StandLook look,
         boolean changed = !Objects.equals(kept, who.account());
         var person = new Credit(name, kept, changed ? null : who.id(), null, who.page());
         var problems = Figure.problems(person, line);
-        if (!problems.isEmpty()) return new Saved(null, String.join("；", problems), false);
-        return new Saved(before.withStyle(style).withWho(person).withDetail(line), null, changed && kept != null);
+        if (!problems.isEmpty()) return new Saved(SaveOutcome.REFUSED, null, String.join("；", problems), false);
+        return new Saved(SaveOutcome.SAVED, before.withStyle(style).withWho(person).withDetail(line), null, changed && kept != null);
     }
 
     /**

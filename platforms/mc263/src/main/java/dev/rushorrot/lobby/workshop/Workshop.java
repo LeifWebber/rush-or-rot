@@ -758,6 +758,7 @@ public final class Workshop {
                     drafts.put(id, updated);
                     persist(updated);
                 });
+                rememberPublished(id, job.figures());
                 LOGGER.info("草稿 {} 已发布为 {}", id, file);
                 if (publisher != null) {
                     // Reminders first and the outcome with its install link last, so the link sits at the bottom of
@@ -776,6 +777,23 @@ public final class Workshop {
             } else if (publisher != null) {
                 Notices.personal(publisher, "草稿 " + Notices.key(name) + " 没能发布：\n· " + String.join("\n· ", PublishJob.shown(job.errors())));
             }
+        }
+    }
+
+    /**
+     * Writes the players a publish found for the draft's custom figures back onto their markers, as the credits are
+     * (design 自定义假人 3): a figure found only at publish then follows that player, as its marker does once found on
+     * saving. Only a marker still on the figure's spot, still naming the same player and knowing none yet takes one
+     * ({@link StandDialog#rememberPublished}); one changed meanwhile is left alone, as is one whose chunk is not loaded.
+     */
+    private void rememberPublished(String id, List<dev.rushorrot.core.lobby.plan.Figure> figures) {
+        var level = level(id).orElse(null);
+        if (level == null || figures.isEmpty()) return;
+        for (var figure : figures) {
+            var at = figure.point();
+            var near = new net.minecraft.world.phys.AABB(at.x() - .5, at.y() - .5, at.z() - .5, at.x() + .5, at.y() + .5, at.z() + .5);
+            for (var stand : level.getEntitiesOfClass(net.minecraft.world.entity.decoration.ArmorStand.class, near, e -> true))
+                StandDialog.rememberPublished(stand, figures);
         }
     }
 

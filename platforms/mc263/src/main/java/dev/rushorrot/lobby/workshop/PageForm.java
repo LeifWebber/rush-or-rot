@@ -59,8 +59,27 @@ record PageForm(String text, List<Row> rows) {
         return PageButton.Kind.URL;
     }
 
-    /** What saving these boxes keeps, or why nothing is: {@code page} null and {@code refusal} the reasons. */
-    record Read(PersonPage page, String refusal) {}
+    /**
+     * What saving these boxes keeps ({@code page}, when {@link SaveOutcome#SAVED}), or why nothing is ({@code refusal},
+     * when {@link SaveOutcome#REFUSED} or {@link SaveOutcome#STALE}).
+     */
+    record Read(SaveOutcome outcome, PersonPage page, String refusal) {
+        static final Read UNCHANGED = new Read(SaveOutcome.UNCHANGED, null, null);
+        static final Read STALE = new Read(SaveOutcome.STALE, null, SaveOutcome.STALE_TEXT);
+    }
+
+    /**
+     * Saving these boxes over {@code base}, what the editor showed when it was opened, onto a page that is {@code now}:
+     * nothing when nothing was changed from the base (Esc included) or the page they make is the one saved; refused as
+     * {@link Read#STALE} when somebody else saved another page meanwhile, the whole page being one thing to change
+     * (no merging row by row); else what {@link #page} makes of them.
+     */
+    Read save(PageForm base, PersonPage now) {
+        if (equals(base)) return Read.UNCHANGED;
+        if (!of(now).equals(base)) return Read.STALE;
+        var read = page();
+        return read.outcome() == SaveOutcome.SAVED && read.page().equals(now) ? Read.UNCHANGED : read;
+    }
 
     /**
      * The page these boxes make: the text without the blank ends, line breaks kept; every row with a name or a value a
@@ -79,6 +98,7 @@ record PageForm(String text, List<Row> rows) {
             for (var problem : button.problems()) reasons.add("第 " + (i + 1) + " 行按钮：" + problem);
             buttons.add(button);
         }
-        return reasons.isEmpty() ? new Read(new PersonPage(body, buttons), null) : new Read(null, String.join("；", reasons));
+        return reasons.isEmpty() ? new Read(SaveOutcome.SAVED, new PersonPage(body, buttons), null)
+                : new Read(SaveOutcome.REFUSED, null, String.join("；", reasons));
     }
 }

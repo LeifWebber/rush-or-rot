@@ -3,6 +3,7 @@ package dev.rushorrot.lobby.workshop;
 import dev.rushorrot.core.lobby.plan.Credit;
 import dev.rushorrot.core.lobby.plan.Figure;
 import dev.rushorrot.core.lobby.plan.PackCredits;
+import dev.rushorrot.core.lobby.plan.Point;
 import dev.rushorrot.core.lobby.workshop.DraftCredits;
 import dev.rushorrot.player.ProfileLookup;
 import java.util.ArrayList;
@@ -79,5 +80,26 @@ record PublishIdentities(PackCredits credits, List<Figure> figures) {
             out.add("假人 " + (who.name().isEmpty() ? "@" + who.account() : who.name() + "（@" + who.account() + "）"));
         }
         return List.copyOf(out);
+    }
+
+    /** How far apart a marker and a figure's point may be and still be one spot: a pack's points went through doubles. */
+    private static final double SAME_SPOT = 1e-3;
+
+    /**
+     * The player that one of {@code figures} on {@code at} was published as, for the marker standing there that names
+     * {@code account} (in any case) but no player yet; null when none fits. Only a Mojang UUID is one to remember: an
+     * offline server's says nothing on another server ({@link ProfileLookup#isMojangId}). This is how a figure found only
+     * at publish follows that player afterwards (design 自定义假人 3) — written back to the draft's marker, and onto the
+     * markers of a draft made from the pack.
+     */
+    static UUID foundAt(List<Figure> figures, Point at, String account) {
+        if (account == null) return null;
+        for (var figure : figures) {
+            var p = figure.point();
+            if (Math.abs(p.x() - at.x()) > SAME_SPOT || Math.abs(p.y() - at.y()) > SAME_SPOT || Math.abs(p.z() - at.z()) > SAME_SPOT) continue;
+            var who = figure.who();
+            return account.equalsIgnoreCase(who.account()) && ProfileLookup.isMojangId(who.id()) ? who.id() : null;
+        }
+        return null;
     }
 }

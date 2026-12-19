@@ -6,6 +6,7 @@ import dev.rushorrot.core.lobby.plan.Figure;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.MarkerSpec;
 import dev.rushorrot.core.lobby.plan.MarkerTags;
+import dev.rushorrot.core.lobby.plan.Point;
 import dev.rushorrot.core.lobby.plan.StandStyle;
 import dev.rushorrot.dialog.DialogClicks;
 import dev.rushorrot.dialog.DialogStamps;
@@ -18,10 +19,12 @@ import dev.rushorrot.player.ProfileLookup;
 import dev.rushorrot.record.ItemLooks;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.Holder;
 import net.minecraft.nbt.CompoundTag;
@@ -30,6 +33,7 @@ import net.minecraft.network.protocol.common.ClientboundClearDialogPacket;
 import net.minecraft.network.protocol.common.ClientboundShowDialogPacket;
 import net.minecraft.server.dialog.MultiActionDialog;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.player.Player;
@@ -41,8 +45,9 @@ import net.minecraft.world.entity.player.Player;
  * of the draft may change it, as they may move or break the marker.
  *
  * <p>As the lobby info dialog: leaving a page by any button but "不保存" saves it first, Esc included, and saves only
- * the boxes changed from what the page showed; a value that cannot be kept brings the page back as typed with the
- * reason in red. The marker is found again by its UUID at every click, and must still be a marker of the same function
+ * the boxes changed from what the page showed when it was opened; a value that cannot be kept brings the page back as
+ * typed with the reason in red. What somebody else saved meanwhile is never undone: a box both changed, or a page
+ * somebody else saved, brings the page back with what is saved now ({@link SaveOutcome#STALE}). The marker is found again by its UUID at every click, and must still be a marker of the same function
  * in the same draft; a marker gone meanwhile is told, never an error.
  *
  * <p>A figure's player is looked for when its player name is saved (design 3): among the draft's participants first,
@@ -60,7 +65,16 @@ final class StandDialog {
 
     static { DialogClicks.registerWithPayload(ACTIONS, StandDialog::clicked); }
 
-    /** One player's dialog: the marker it edits and what the page they see showed. */
+    /**
+     * Figures whose player is being asked of Mojang, as marker UUID and lower-case player name: a second save of the
+     * same name while the first answer is on its way asks nothing more. Server thread only.
+     */
+    private static final Set<String> ASKING = new HashSet<>();
+
+    /**
+     * One player's dialog: the marker it edits and what its pages showed when they were opened, the base a save is
+     * judged against ({@link SaveOutcome}). A page brought back refused keeps its base.
+     */
     private static final class Session {
         final String draftId;
         final UUID marker;
@@ -100,7 +114,7 @@ final class StandDialog {
         var found = find(workshop, player, session);
         if (found == null) { gone(player, session); return; }
         var data = StandData.of(found.stand());
-        session.shown = StandForm.of(data);
+        if (typed == null) session.shown = StandForm.of(data);
         var form = typed == null ? session.shown : typed;
         boolean figure = session.function == LobbyFunction.FIGURE_SLOT;
         var who = figure ? found(data.who(), ProfileLookup.of(player.level().getServer()).identifies())
@@ -121,7 +135,7 @@ final class StandDialog {
         var found = find(workshop, player, session);
         if (found == null) { gone(player, session); return; }
         var data = StandData.of(found.stand());
-        session.pageShown = PageForm.of(data.who().page());
+        if (typed == null) session.pageShown = PageForm.of(data.who().page());
         var title = Figure.title(data.who());
         show(player, StandPages.pageEditor(ACTIONS, "工坊", title.isEmpty() ? "这个假人" : "「" + title + "」",
                 typed == null ? session.pageShown : typed, error, "page-save", "settings"));
@@ -187,21 +201,34 @@ final class StandDialog {
     }
 
     /**
-     * Saves the settings page's boxes onto the marker. Returns whether they were kept: when not, the page is back with
-     * what was typed and the reason, or closed when the marker is gone.
+     * Saves the settings page's boxes onto the marker, as {@link StandForm#save} judges them. Returns whether the
+     * player may go on (nothing changed counts): when not, the page is back with what was typed and the reason, with
+     * what somebody else saved meanwhile, or closed when the marker is gone.
      */
     private static boolean save(Workshop workshop, ServerPlayer player, Session session, CompoundTag values) {
         var found = find(workshop, player, session);
         if (found == null) { gone(player, session); return false; }
         if (session.shown == null) { settings(workshop, player, session, null, null, null); return false; }
         var typed = StandForm.read(values, session.shown);
-        var before = StandData.of(found.stand());
+        var now = StandData.of(found.stand());
         boolean figure = session.function == LobbyFunction.FIGURE_SLOT;
-        var saved = typed.apply(before, session.shown, figure);
-        if (saved.refusal() != null) { settings(workshop, player, session, typed, null, saved.refusal()); return false; }
-        write(found, saved.data());
-        var who = saved.data().who();
-        if (figure && who.account() != null && (saved.newAccount() || who.id() == null)) identify(workshop, player, session, who.account(), saved.newAccount());
+        var saved = typed.save(now, session.shown, figure);
+        switch (saved.outcome()) {
+            case REFUSED -> { settings(workshop, player, session, typed, null, saved.refusal()); return false; }
+            case STALE -> { settings(workshop, player, session, null, null, saved.refusal()); return false; }
+            case UNCHANGED -> {
+                // The settings page says a player not found yet is looked for again on saving.
+                var who = now.who();
+                if (figure && who.account() != null && who.id() == null) identify(workshop, player, session, who.account(), false);
+                return true;
+            }
+            case SAVED -> {
+                write(found, saved.data());
+                var who = saved.data().who();
+                if (figure && who.account() != null && (saved.newAccount() || who.id() == null)) identify(workshop, player, session, who.account(), saved.newAccount());
+                return true;
+            }
+        }
         return true;
     }
 
@@ -245,11 +272,17 @@ final class StandDialog {
         var found = find(workshop, player, session);
         if (found == null) { gone(player, session); return; }
         var typed = PageForm.read(values, session.pageShown);
-        var read = typed.page();
-        if (read.refusal() != null) { page(workshop, player, session, typed, read.refusal()); return; }
         var data = StandData.of(found.stand());
-        write(found, data.withWho(data.who().withPage(read.page())));
-        settings(workshop, player, session, null, "说明页面已保存", null);
+        var read = typed.save(session.pageShown, data.who().page());
+        switch (read.outcome()) {
+            case UNCHANGED -> settings(workshop, player, session, null, null, null);
+            case REFUSED -> page(workshop, player, session, typed, read.refusal());
+            case STALE -> page(workshop, player, session, null, read.refusal());
+            case SAVED -> {
+                write(found, data.withWho(data.who().withPage(read.page())));
+                settings(workshop, player, session, null, "说明页面已保存", null);
+            }
+        }
     }
 
     // ---- Finding the figure's player -----------------------------------------------------------------------------
@@ -257,7 +290,9 @@ final class StandDialog {
     /**
      * Looks for the player {@code account} names and keeps their UUID on the session's marker, telling {@code player}
      * in chat what came of it. A participant of the draft is found at once; anybody else is asked of Mojang and the
-     * answer kept only while the marker still stands and still names {@code account}.
+     * answer kept only while the marker still stands and still names {@code account}. A name already being asked about
+     * for this marker is not asked again; no answer clears anything, as the UUID of a former name was cleared when the
+     * name was saved ({@link StandForm#apply}).
      */
     private static void identify(Workshop workshop, ServerPlayer player, Session session, String account, boolean newAccount) {
         var server = player.level().getServer();
@@ -277,28 +312,53 @@ final class StandDialog {
             Notices.personal(player, "游戏 ID " + Notices.key(account) + " 不是正版玩家名，会显示默认皮肤");
             return;
         }
+        var key = session.marker + "/" + account.toLowerCase(Locale.ROOT);
+        if (!ASKING.add(key)) return;
         var asker = player.getUUID();
-        lookup.byNames(List.of(account)).thenAccept(found -> server.execute(() -> {
-            var answer = found.get(account.toLowerCase(Locale.ROOT));
-            boolean kept = identified(workshop, session, account, answer == null ? null : answer.id());
+        lookup.byNames(List.of(account)).whenComplete((found, failed) -> server.execute(() -> {
+            ASKING.remove(key);
+            var answer = found == null ? null : found.get(account.toLowerCase(Locale.ROOT));
+            var id = answer == null || !ProfileLookup.isMojangId(answer.id()) ? null : answer.id();
+            boolean kept = id != null ? identified(workshop, session, account, id) : named(workshop, session, account) != null;
             var to = server.getPlayerList().getPlayer(asker);
             if (to == null || !kept) return;
-            Notices.personal(to, answer != null ? "找到了玩家 " + Notices.key(account)
+            Notices.personal(to, id != null ? "找到了玩家 " + Notices.key(account)
                     : "没找到正版玩家 " + Notices.key(account) + "，营地里会显示默认皮肤");
         }));
     }
 
     /**
-     * Keeps {@code id} (null: nobody found) as the player of the session's marker, when it still stands and still names
-     * {@code account}: a name changed meanwhile was looked for anew. Returns whether it did.
+     * Keeps {@code id} as the player of the session's marker, when it still stands and still names {@code account}
+     * (in any case): a name changed meanwhile was looked for anew. Returns whether it did.
      */
     private static boolean identified(Workshop workshop, Session session, String account, UUID id) {
-        var level = workshop.level(session.draftId).orElse(null);
-        if (level == null || !(level.getEntity(session.marker) instanceof ArmorStand stand) || stand.isRemoved()) return false;
+        var found = named(workshop, session, account);
+        if (found == null) return false;
+        var data = StandData.of(found.stand());
+        if (!id.equals(data.who().id())) write(found, data.withWho(data.who().withIdentity(id, null)));
+        return true;
+    }
+
+    /**
+     * Gives {@code entity}, when it is a custom figure's marker that names a player but knows none, the player one of
+     * {@code figures} on its spot was published as ({@link PublishIdentities#foundAt}). Returns whether it did.
+     */
+    static boolean rememberPublished(Entity entity, List<Figure> figures) {
+        if (figures.isEmpty() || !(entity instanceof ArmorStand stand) || stand.isRemoved() || !MarkerStands.is(stand)) return false;
         if (!(MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok) || ok.spec().function() != LobbyFunction.FIGURE_SLOT) return false;
         var data = StandData.of(stand);
-        if (!account.equals(data.who().account())) return false;
+        if (data.who().id() != null) return false;
+        var id = PublishIdentities.foundAt(figures, new Point(stand.getX(), stand.getY(), stand.getZ(), stand.getYRot()), data.who().account());
+        if (id == null) return false;
         write(new Found(stand, ok.spec()), data.withWho(data.who().withIdentity(id, null)));
         return true;
+    }
+
+    /** The session's marker, when it still stands as a custom figure naming {@code account} in any case; null otherwise. */
+    private static Found named(Workshop workshop, Session session, String account) {
+        var level = workshop.level(session.draftId).orElse(null);
+        if (level == null || !(level.getEntity(session.marker) instanceof ArmorStand stand) || stand.isRemoved()) return null;
+        if (!(MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok) || ok.spec().function() != LobbyFunction.FIGURE_SLOT) return null;
+        return account.equalsIgnoreCase(StandData.of(stand).who().account()) ? new Found(stand, ok.spec()) : null;
     }
 }

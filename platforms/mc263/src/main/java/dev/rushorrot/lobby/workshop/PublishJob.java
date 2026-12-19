@@ -123,6 +123,9 @@ final class PublishJob {
     /** Who the written pack shows without a player found for them ({@link PublishIdentities#unfound}): they show the default skin. */
     List<String> unfound() { return identities == null ? List.of() : identities.unfound(); }
 
+    /** The custom figures the pack was written with, the players found for them included; final once the job is {@link Stage#WRITING}. */
+    List<dev.rushorrot.core.lobby.plan.Figure> figures() { return identities == null ? List.of() : identities.figures(); }
+
     /** The web addresses the written pack's pages open ({@link ExternalLinks}); empty until it is written. */
     List<String> links() { return links; }
     private List<String> links = List.of();

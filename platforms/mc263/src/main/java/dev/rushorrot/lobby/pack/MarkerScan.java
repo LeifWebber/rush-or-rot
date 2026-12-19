@@ -167,6 +167,8 @@ public final class MarkerScan {
         /** The person stands' settings from their markers ({@link StandData}): non-default styles, and who each figure shows. */
         final Map<Point, StandStyle> standStyles = new HashMap<>();
         final List<Figure> figures = new ArrayList<>();
+        /** The person stands whose marker's settings were read, by function and point ({@link #stand}). */
+        final Set<Map.Entry<LobbyFunction, Point>> stands = new HashSet<>();
         /** Which function each bed seat went to, by head: a bed is one seat, whichever half its marker names. */
         final Map<Cell, LobbyFunction> beds = new HashMap<>();
         Box bounds;
@@ -335,13 +337,14 @@ public final class MarkerScan {
         }
 
         /**
-         * A person stand's settings from its marker. Two markers on one spot are one stand: the first one's settings
-         * count, as the plan keeps one style and one figure per point.
+         * A person stand's settings from its marker. The plan keeps one style and one figure per point, so of two markers
+         * of one function on exactly the same point only the first's settings count, style and figure alike; the second's
+         * are ignored whole rather than mixed in. The point itself is still listed twice, as for any other function.
          */
         void stand(LobbyFunction f, Point at, StandData data) {
+            if (!stands.add(Map.entry(f, at))) return;
             if (!data.style().isDefault()) standStyles.putIfAbsent(at, data.style());
-            if (f == LobbyFunction.FIGURE_SLOT && data.givesSomebody() && figures.stream().noneMatch(figure -> figure.point().equals(at)))
-                figures.add(data.figure(at));
+            if (f == LobbyFunction.FIGURE_SLOT && data.givesSomebody()) figures.add(data.figure(at));
         }
 
         void boundBlock(MarkerSpec spec, Point at) {

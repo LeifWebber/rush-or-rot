@@ -152,7 +152,8 @@ final class LobbyInfoDialog {
         var who = session.editing;
         var credits = workshop.draft(session.draftId).map(Draft::credited).orElse(null);
         if (who == null || credits == null || !credits.all().contains(who)) { credits(workshop, player, session, CreditsEdit.GONE); return; }
-        session.pageShown = PageForm.of(who.page());
+        // A page brought back refused keeps what it was opened over, the base its save is judged against.
+        if (typed == null) session.pageShown = PageForm.of(who.page());
         show(player, StandPages.pageEditor(LobbyInfoPages.ACTIONS, "大厅信息", "「" + who.name() + "」的展位",
                 typed == null ? session.pageShown : typed, error, "person-page-save", "person-back"));
     }
@@ -289,22 +290,37 @@ final class LobbyInfoDialog {
         return null;
     }
 
-    /** Saves the page editor onto {@code session.editing}; their person page comes back, or the editor with the reason. */
+    /**
+     * Saves the page editor onto {@code session.editing}, as {@link PageForm#save} judges it against the page the editor
+     * was opened over: their person page comes back, or the editor with the reason, or with the page somebody else
+     * saved meanwhile.
+     */
     private static void savePersonPage(Workshop workshop, ServerPlayer player, Session session, CompoundTag values) {
         var who = session.editing;
-        if (who == null || session.pageShown == null) { credits(workshop, player, session, null); return; }
-        var typed = PageForm.read(values, session.pageShown);
-        var read = typed.page();
-        if (read.refusal() != null) { personPage(workshop, player, session, typed, read.refusal()); return; }
+        var base = session.pageShown;
+        if (who == null || base == null) { credits(workshop, player, session, null); return; }
+        var typed = PageForm.read(values, base);
         var put = new Credit[1];
+        var stale = new boolean[1];
         var refusal = workshop.editCredits(player, session.draftId, credits -> {
-            var outcome = CreditsEdit.page(credits, who, read.page());
+            // Found by their line: a player found for them meanwhile changes nothing typed here.
+            var now = credits.all().stream().filter(c -> c.sameLine(who)).findFirst().orElse(null);
+            if (now == null) return new CreditsEdit.Outcome(credits, CreditsEdit.GONE);
+            put[0] = now;
+            var read = typed.save(base, now.page());
+            stale[0] = read.outcome() == SaveOutcome.STALE;
+            if (read.outcome() == SaveOutcome.UNCHANGED) return new CreditsEdit.Outcome(credits, null, now);
+            if (read.outcome() != SaveOutcome.SAVED) return new CreditsEdit.Outcome(credits, read.refusal());
+            var outcome = CreditsEdit.page(credits, now, read.page());
             put[0] = outcome.person();
             return outcome;
         }).orElse(null);
         if (refusal != null) {
             if (refusal.equals(CreditsEdit.GONE) || refusal.equals(Workshop.NEEDS_ADMIN)) credits(workshop, player, session, refusal);
-            else personPage(workshop, player, session, typed, refusal);
+            else if (stale[0]) {
+                session.editing = put[0];
+                personPage(workshop, player, session, null, refusal);
+            } else personPage(workshop, player, session, typed, refusal);
             return;
         }
         var saved = current(workshop, session, put[0]);

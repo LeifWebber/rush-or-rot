@@ -51,6 +51,19 @@ class PublishIdentitiesTest {
                 "the figure without a player name chose the default skin and is not listed");
     }
 
+    @Test void aMarkerRemembersThePlayerItsSpotWasPublishedAs() {
+        var mojang = new UUID(0x4000L, 0x8000000000000002L);
+        var offline = UUID.nameUUIDFromBytes("OfflinePlayer:Friend".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var figures = List.of(figure(A, "Friend", mojang), figure(B, "Builder", offline), figure(C, "Other", null));
+        // A pack's points went through doubles: a hair off is still the spot.
+        assertEquals(mojang, PublishIdentities.foundAt(figures, new Point(0.5 + 1e-9, 64, 0.5, 90), "friend"), "the name in any case");
+        assertNull(PublishIdentities.foundAt(figures, A, "Someone"), "a marker naming somebody else since");
+        assertNull(PublishIdentities.foundAt(figures, new Point(1.5, 64, 0.5, 0), "Friend"), "another spot");
+        assertNull(PublishIdentities.foundAt(figures, B, "Builder"), "an offline server's UUID says nothing elsewhere");
+        assertNull(PublishIdentities.foundAt(figures, C, "Other"), "nobody found");
+        assertNull(PublishIdentities.foundAt(figures, A, null));
+    }
+
     @Test void aBatchAsksEachNameAndUuidOnceWithinOneTimeLimit() throws Exception {
         var asked = Collections.synchronizedList(new ArrayList<String>());
         var lookup = ProfileLookup.using(new ProfileLookup.Resolver(
