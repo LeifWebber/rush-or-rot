@@ -6,6 +6,7 @@ import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import dev.rushorrot.core.lobby.workshop.DraftCommandRules;
+import dev.rushorrot.notice.Notices;
 import dev.rushorrot.permission.mixin.CommandSourceStackAccessor;
 import dev.rushorrot.world.LobbyDimension;
 import java.util.ArrayList;
@@ -20,7 +21,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.rcon.RconConsoleSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.portal.TeleportTransition;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What a builder's 2 draft levels ({@link WorkshopGrant}) may reach (issue 145): the draft and nothing else. A command
@@ -35,7 +39,8 @@ import net.minecraft.world.level.portal.TeleportTransition;
  * </ul>
  * Besides commands: no entity but a player crosses a draft's edge (players are {@code ProtectionRuntime.rejectMove}'s),
  * nothing in a draft uses a portal, and entities loaded in a draft join no scoreboard team. Structure templates saved in
- * a draft stay the draft's own ({@code world/DraftTemplates}). The mixins in this package only ask here.
+ * a draft stay the draft's own ({@code world/DraftTemplates}). What the draft's command blocks report stays in the draft
+ * too ({@link #unattended}). The mixins in this package only ask here.
  */
 public final class DraftCommandScope {
     /** What a refused command says, in the command's own failure colour. */
@@ -128,6 +133,37 @@ public final class DraftCommandScope {
 
     private static String token(CommandNode<?> node) {
         return node instanceof LiteralCommandNode<?> ? node.getName() : DraftCommandRules.argument(node.getName());
+    }
+
+    // ---- Command blocks ------------------------------------------------------------------------------------------
+
+    /** Told to whoever places a command block in a draft: installing a pack removes it ({@code TileSanitizer}). */
+    public static final String COMMAND_BLOCK_STAYS = "**命令方块**只在草稿里生效 · 发布后不会随大厅保留";
+
+    /** A command block was put down in {@code level} by {@code by}, real operators included: no pack keeps it. */
+    public static void placedCommandBlock(Level level, @Nullable LivingEntity by) {
+        if (by instanceof ServerPlayer player && level instanceof ServerLevel server && LobbyDimension.isWorkshop(server))
+            Notices.hint(player, COMMAND_BLOCK_STAYS);
+    }
+
+    /**
+     * Whether what {@code source} reports to operators ({@code CommandSourceStack.broadcastToAdmins}) stays in its
+     * draft: it runs in one and no person sent it, so a command block, a command block minecart, or whatever they run
+     * {@code execute as}. A repeating command block reports twenty times a second; vanilla would put each line in the
+     * chat of every operator on the server, those in a round included, and in the server log. Operators in the same
+     * draft still see it and the block keeps its last output. Commands people send keep vanilla's audit trail.
+     */
+    public static boolean unattended(CommandSourceStack source) {
+        var level = source.getLevel();
+        if (level == null || !LobbyDimension.isWorkshop(level)) return false;
+        var origin = ((CommandSourceStackAccessor) source).ror$source();
+        return origin != source.getServer() && !(origin instanceof RconConsoleSource) && originPlayer(source).isEmpty();
+    }
+
+    /** The {@code players} in the level {@code source} runs in. */
+    public static List<ServerPlayer> inSameLevel(CommandSourceStack source, List<ServerPlayer> players) {
+        var level = source.getLevel();
+        return players.stream().filter(player -> player.level() == level).toList();
     }
 
     // ---- Entities and dimensions --------------------------------------------------------------------------------
