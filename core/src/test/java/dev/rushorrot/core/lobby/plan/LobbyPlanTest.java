@@ -40,6 +40,14 @@ class LobbyPlanTest {
             for (var f : List.of(ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT)) models.add(new Model(f, new Point(17 + 4 * models.size(), 65, -4, 0)));
             // Beside the altar pad, facing it.
             models.add(new Model(TRADER, new Point(24.5, 65, -14.5, 90)));
+            // The honours corner, away from everything else: the podium, the archive's three stands and its
+            // buttons, and the mod author's stand.
+            point(PODIUM, -20.5, 66, 20.5);
+            for (int i = 0; i < 3; i++) point(ARCHIVE_SLOT, -30.5 + 3 * i, 65, 20.5);
+            point(MOD_AUTHOR_SLOT, -15.5, 65, 20.5);
+            block(ARCHIVE_PREV, -16, "minecraft:stone_button");
+            block(ARCHIVE_NEXT, -17, "minecraft:stone_button");
+            block(ARCHIVE_INDEX, -18, "minecraft:lectern");
         }
         /** Moves the one trader to {@code (x, y, z)}, for an altar moved away from the draft's own. */
         void trader(double x, double y, double z) {
@@ -470,6 +478,7 @@ class LobbyPlanTest {
     /** Design 4.6: a rank two stands share blocks publishing at the second; one no stand can reach only warns. */
     @Test void archiveRanks() {
         var draft = new Draft();
+        draft.points.remove(ARCHIVE_SLOT);
         for (int i = 0; i < 3; i++) draft.point(ARCHIVE_SLOT, -20.5 + 3 * i, 65, 10.5);
         var stands = draft.points.get(ARCHIVE_SLOT);
         draft.archiveRanks.put(stands.get(2), 1);
@@ -503,7 +512,8 @@ class LobbyPlanTest {
         assertEquals("【档案展位】有 2 对相邻的挨得不到 2 格（最近的在（2 65 30）），头顶的文字会挤在一起，建议拉开或错开一格高度",
                 problems.getFirst().message(), "The stand a block higher is no neighbour");
         assertEquals("【档案展位】摆得太密", PublishBlockers.label(problems.getFirst()));
-        draft.points.put(ARCHIVE_SLOT, new ArrayList<>(List.of(new Point(0.5, 65, 30.5, 0), new Point(2.5, 65, 30.5, 0))));
+        draft.points.put(ARCHIVE_SLOT, new ArrayList<>(List.of(new Point(0.5, 65, 30.5, 0), new Point(2.5, 65, 30.5, 0),
+                new Point(4.5, 65, 30.5, 0))));
         assertEquals(List.of(), draft.problems(), "Two blocks apart is room enough");
     }
 }

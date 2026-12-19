@@ -729,6 +729,17 @@ public final class PackRoundTripGameTest {
         MarkerStands.spawn(level, MarkerSpec.simple(DISPLAY_SLOT, Binding.POINT), 7.5, STAND, 4.5, 0);
         MarkerStands.spawn(level, MarkerSpec.simple(RULES, Binding.CLICK), LECTERN.x() + .5, STAND + 1, LECTERN.z() + .5, 0);
         MarkerStands.spawn(level, MarkerSpec.simple(STATUS, Binding.TEXT), SIGN.x() + .5, STAND, SIGN.z() + .5, 0);
+        // The honours in the north-west corner: the podium, the archive's three stands and its three lecterns, and the
+        // mod author's stand.
+        MarkerStands.spawn(level, MarkerSpec.simple(PODIUM, Binding.POINT), -6.5, STAND, 4.5, 0);
+        for (double x : new double[]{-7.5, -5.5, -3.5}) MarkerStands.spawn(level, MarkerSpec.simple(ARCHIVE_SLOT, Binding.POINT), x, STAND, 7.5, 0);
+        MarkerStands.spawn(level, MarkerSpec.simple(MOD_AUTHOR_SLOT, Binding.POINT), -3.5, STAND, 4.5, 0);
+        var archiveButtons = List.of(ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX);
+        for (int i = 0; i < archiveButtons.size(); i++) {
+            var lectern = new BlockPos(-7 + 2 * i, STAND, 2);
+            level.setBlock(lectern, Blocks.LECTERN.defaultBlockState(), 3);
+            MarkerStands.spawnOn(level, MarkerSpec.simple(archiveButtons.get(i), Binding.CLICK), lectern, 0);
+        }
     }
 
     private static void roundTrip(GameTestHelper test, ServerLevel source, ServerLevel target, Path directory)
@@ -798,7 +809,7 @@ public final class PackRoundTripGameTest {
             installed.put(entry.getKey(), tile);
         }
         TileSanitizer.checkTotals(installed.values());
-        test.assertValueEqual(report.removedEntities(), 15, "Exactly the fifteen markers are dropped on install");
+        test.assertValueEqual(report.removedEntities(), 23, "Exactly the twenty-three markers are dropped on install");
         test.assertTrue(report.removedIds().isEmpty() && report.clearedContainers() == 1, "Nothing unsafe; the chest is emptied: " + report);
         for (var entry : installed.entrySet()) PackPlacer.place(target, entry.getKey(), entry.getValue(), contents.manifest().bounds());
 

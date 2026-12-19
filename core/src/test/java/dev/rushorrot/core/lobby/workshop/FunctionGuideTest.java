@@ -68,8 +68,12 @@ class FunctionGuideTest {
         assertEquals("必需 · 3–16 个", FunctionGuide.count(LANDING_MONSTER));
         assertEquals("必需 · 至少 1 个", FunctionGuide.count(COURTYARD));
         assertEquals("必需 · 3–16 个", FunctionGuide.count(LANDING_ALTAR));
-        assertEquals("可选 · 最多 4 个", FunctionGuide.count(PODIUM));
-        assertEquals("可选", FunctionGuide.count(ARCHIVE_INDEX));
+        assertEquals("必需 · 1–4 个", FunctionGuide.count(PODIUM));
+        assertEquals("必需 · 3–60 个", FunctionGuide.count(ARCHIVE_SLOT));
+        assertEquals("必需 · 至少 1 个", FunctionGuide.count(ARCHIVE_INDEX));
+        assertEquals("必需 · 1–4 个", FunctionGuide.count(MOD_AUTHOR_SLOT));
+        assertEquals("可选 · 最多 8 个", FunctionGuide.count(ARCHIVE_TITLE));
+        assertEquals("可选 · 最多 8 个", FunctionGuide.count(AUTHOR_SLOT));
         assertEquals("必需 · 不放时安装会补一个临时讲台", FunctionGuide.count(RULES));
         assertEquals("必需 · 不放时安装会补一个临时宝库", FunctionGuide.count(OMINOUS_VAULT));
         assertEquals("必需 · 不放时安装会在宝库旁补一个临时寄存柜", FunctionGuide.count(LOCKER));

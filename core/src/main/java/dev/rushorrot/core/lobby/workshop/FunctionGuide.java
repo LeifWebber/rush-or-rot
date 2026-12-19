@@ -39,8 +39,8 @@ public final class FunctionGuide {
                         ROLE_ZOMBIE, ROLE_SKELETON, ROLE_CREEPER, MERCHANT, VAULT, OMINOUS_VAULT, LOCKER)),
         ALTAR("复生祭坛", "怪物带着命运图腾重返人间的地方", List.of(ALTAR_PAD, LANDING_ALTAR, ALTAR_LIGHT, TRADER)),
         NOTICES("告示", "规则、战绩和营地状态", List.of(RULES, HISTORY, STATUS)),
-        HONOURS("荣誉与档案", "冠军和历届成绩，全部可选", List.of(PODIUM, ARCHIVE_SLOT, ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX, ARCHIVE_TITLE)),
-        CREDITS("署名", "大厅和模组的作者，全部可选", List.of(LobbyFunction.CREDITS, AUTHOR_SLOT, COAUTHOR_SLOT, MOD_AUTHOR_SLOT));
+        HONOURS("荣誉与档案", "冠军和历届成绩", List.of(PODIUM, ARCHIVE_SLOT, ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX, ARCHIVE_TITLE)),
+        CREDITS("署名", "大厅和模组的作者", List.of(LobbyFunction.CREDITS, AUTHOR_SLOT, COAUTHOR_SLOT, MOD_AUTHOR_SLOT));
 
         public final String label, summary;
         public final List<LobbyFunction> functions;

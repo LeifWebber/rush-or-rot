@@ -309,7 +309,7 @@ public final class SampleFiles {
 
     /**
      * A 21×2×21 stone yard with everything a lobby needs to bind, local coordinates: two 3×3 wool patches for the
-     * assembly and the altar (the courtyard is a box over plain stone), a loose fence row, both vaults with the locker between them, lecterns and stone bricks to click, a sign for the status text.
+     * assembly and the altar (the courtyard is a box over plain stone), a loose fence row, both vaults with the locker between them, lecterns and stone bricks to click, a sign for the status text, and three more stone bricks for the archive's buttons.
      */
     public static CompoundTag lobbyBuilding() {
         var states = new LinkedHashMap<Cell, String>();
@@ -322,7 +322,7 @@ public final class SampleFiles {
         states.put(new Cell(18, 1, 16), "minecraft:vault[ominous=true]");
         states.put(new Cell(17, 1, 16), "minecraft:ender_chest");
         for (int x : new int[]{6, 8}) states.put(new Cell(x, 1, 18), "minecraft:lectern");
-        for (int x : new int[]{12, 14}) states.put(new Cell(x, 1, 18), "minecraft:stone_bricks");
+        for (int x : new int[]{12, 14, 16, 18, 20}) states.put(new Cell(x, 1, 18), "minecraft:stone_bricks");
         states.put(new Cell(10, 1, 20), SIGN);
         return spongeV2(21, 2, 21, states, Map.of());
     }
@@ -354,6 +354,13 @@ public final class SampleFiles {
         markers.add(marker("ominous_vault", "block", new Cell(18, 1, 16), ""));
         markers.add(marker("locker", "block", new Cell(17, 1, 16), ""));
         markers.add(marker("status", "text", new Cell(10, 1, 20), ""));
+        // The honours on the open ground south of the fence: the podium, the archive's three stands with its three
+        // buttons on the stone bricks, and the mod author's stand.
+        markers.add(marker("podium", "point", new Cell(10, 1, 4), ""));
+        for (int x : new int[]{14, 16, 18}) markers.add(marker("archive_slot", "point", new Cell(x, 1, 3), ""));
+        markers.add(marker("mod_author_slot", "point", new Cell(12, 1, 4), ""));
+        for (var click : List.of(Map.entry("archive_prev", 16), Map.entry("archive_next", 18), Map.entry("archive_index", 20)))
+            markers.add(marker(click.getKey(), "click", new Cell(click.getValue(), 1, 18), ""));
         return "{\"format\": 1, \"origin\": " + cell(LOBBY_ORIGIN) + ", \"update_shapes\": true,\n"
                 + (environment == null ? "" : " \"environment\": " + environment + ",\n")
                 + " \"markers\": [\n  " + String.join(",\n  ", markers) + "\n ],\n"
