@@ -8,6 +8,7 @@ import dev.rushorrot.RushOrRotProperties;
 import dev.rushorrot.core.lobby.plan.Severity;
 import dev.rushorrot.core.lobby.workshop.DraftCredits;
 import dev.rushorrot.core.lobby.workshop.CreditsEdit;
+import dev.rushorrot.lobby.ButtonMenu;
 import dev.rushorrot.lobby.pack.PackContents;
 import dev.rushorrot.lobby.pack.PackFile;
 import dev.rushorrot.lobby.pack.PackLimits;
@@ -46,6 +47,7 @@ final class WorkshopPublishBookSteps {
     private WorkshopPublishBookSteps() {}
 
     static void run(GameTestHelper test, HumanEntryGameTest.Fixture f, GameTestSequence sequence) {
+        long[] infoClicked = {0};
         var s = new State();
         sequence.thenWaitUntil(() -> f.await(!PlayerProfiles.building(f.a.player) && !PlayerProfiles.building(f.b.player), "Both builders are in camp"))
                 .thenExecute(() -> {
@@ -102,8 +104,12 @@ final class WorkshopPublishBookSteps {
                     var refusal = workshop(f).publishHere(f.a.player);
                     test.assertTrue(refusal.filter(r -> r.contains("挡着发布")).isPresent(), "Publishing with blocking problems is refused: " + refusal);
                     test.assertTrue(workshop(f).publishState("draft2").isEmpty(), "…and nothing is published");
+                    infoClicked[0] = System.nanoTime();
                 })
                 .thenIdle(10)
+                // Button menus drop a second click on the same button within their cooldown of wall time, and game
+                // tests tick far faster than that: wait it out before A opens the info page again.
+                .thenWaitUntil(() -> test.assertTrue(System.nanoTime() - infoClicked[0] > ButtonMenu.BUTTON_COOLDOWN_NANOS + 50_000_000L, "Button cooldown"))
                 .thenExecute(() -> {
                     // With problems left the checklist names them, and not even an administrator's publish book or info page publishes.
                     var checklist = f.a.player.getInventory().getItem(Toolkit.CHECKLIST_SLOT);

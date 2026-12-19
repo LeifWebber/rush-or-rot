@@ -241,10 +241,13 @@ final class WorkshopDraftScopeSteps {
                     var local = (CommandBlockEntity) s.draft.getBlockEntity(block.above());
                     test.assertTrue(escape != null && escape.getCommandBlock().getCommand().startsWith("execute in"), "B placed the escaping command block");
                     test.assertTrue(local != null, "B placed the local command block");
+                    int aChat = f.a.client.packets().size();
                     escape.getCommandBlock().performCommand(s.draft);
                     local.getCommandBlock().performCommand(s.draft);
                     test.assertTrue(s.draft.getBlockState(block.above(3)).is(Blocks.GOLD_BLOCK), "A command block works in the draft");
                     test.assertValueEqual(probes(s.lobby), 0, "…but cannot reach another dimension");
+                    test.assertTrue(chat(f.a, aChat).stream().anyMatch(line -> line.startsWith("[@: ")),
+                            "An operator in the same draft reads what its command blocks report: " + chat(f.a, aChat));
                     // A builder's structure block saves into the draft's own templates, never the server's.
                     var structure = block.above(5);
                     test.assertTrue(s.draft.getBlockEntity(structure) instanceof StructureBlockEntity, "B placed a structure block");
@@ -354,6 +357,25 @@ final class WorkshopDraftScopeSteps {
                             || draft.getGameRules().get(GameRules.GLOBAL_SOUND_EVENTS), "A lost rules file brings back the draft's own rules, not vanilla's");
                     test.assertTrue(draft.getGameRules().get(GameRules.MOB_GRIEFING), "…mob griefing on as vanilla has it");
                     packet(f.b.player, "gamerule mob_griefing false");
+                    // A command block B puts down says at once that publishing will not keep it. What it reports reaches
+                    // no operator outside the draft (A, back in camp) and no server log; the block keeps its last output.
+                    var block = f.b.player.blockPosition().above(4);
+                    draft.setBlockAndUpdate(block, Blocks.COMMAND_BLOCK.defaultBlockState());
+                    Blocks.COMMAND_BLOCK.setPlacedBy(draft, block, draft.getBlockState(block), f.b.player,
+                            new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COMMAND_BLOCK));
+                    var commandBlock = ((CommandBlockEntity) draft.getBlockEntity(block)).getCommandBlock();
+                    commandBlock.setCommand("setblock " + coords(block.above(2)) + " minecraft:gold_block");
+                    test.assertTrue(DraftCommandScope.unattended(commandBlock.createCommandSourceStack(draft, net.minecraft.commands.CommandSource.NULL)), "A draft's command block reports to the draft only");
+                    test.assertFalse(DraftCommandScope.unattended(f.b.player.createCommandSourceStack()), "…while what B types keeps the audit trail");
+                    int aChat = f.a.client.packets().size();
+                    commandBlock.performCommand(draft);
+                    test.assertTrue(draft.getBlockState(block.above(2)).is(Blocks.GOLD_BLOCK), "B's new command block ran");
+                    test.assertTrue(chat(f.a, aChat).stream().noneMatch(line -> line.startsWith("[@: ")),
+                            "An operator in camp is not told what a draft's command block reports: " + chat(f.a, aChat));
+                    test.assertTrue(commandBlock.getLastOutput().getString().contains("Changed the block"),
+                            "…which the block keeps as its last output: " + commandBlock.getLastOutput().getString());
+                    draft.setBlockAndUpdate(block, Blocks.AIR.defaultBlockState());
+                    draft.setBlockAndUpdate(block.above(2), Blocks.AIR.defaultBlockState());
                     // The template B saved is read back from the draft's folder; the one only kept in memory is gone.
                     test.assertTrue(draft.getStructureTemplateManager().get(TEMPLATE).isPresent(), "The draft's saved template is kept");
                     test.assertValueEqual(draft.getStructureTemplateManager().get(VANILLA_TEMPLATE).orElseThrow().getSize(),
@@ -362,6 +384,10 @@ final class WorkshopDraftScopeSteps {
                 })
                 .thenIdle(2)
                 .thenExecute(() -> {
+                    // The hint waits a tick for the action bar, like every one-shot line.
+                    var hint = dev.rushorrot.lobby.LobbyInteractions.get(f.server).orElseThrow().hints(f.b.player)
+                            .offered("notice", System.nanoTime() / 1_000_000);
+                    test.assertValueEqual(hint.orElse(""), DraftCommandScope.COMMAND_BLOCK_STAYS, "Placing a command block in a draft tells B it stays there");
                     var draft = (DraftLevel) f.b.player.level();
                     var placed = f.b.player.blockPosition().above(10);
                     test.assertTrue(draft.getBlockState(placed).is(Blocks.COMMAND_BLOCK), "/place template puts down the draft's own template");
