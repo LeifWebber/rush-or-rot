@@ -2,6 +2,7 @@ package dev.rushorrot.lobby.workshop;
 
 import dev.rushorrot.core.lobby.plan.Cell;
 import dev.rushorrot.core.lobby.plan.CreditStands;
+import dev.rushorrot.core.lobby.plan.ExternalLinks;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.Problem;
 import dev.rushorrot.core.lobby.plan.Severity;
@@ -40,10 +41,11 @@ final class WorkshopChecks {
 
     /**
      * {@code flagged}: cells problems point at, for colouring markers. {@code counts}: how many of each function the
-     * loaded part of the draft binds, so the checklist knows how many markers are still missing.
+     * loaded part of the draft binds, so the checklist knows how many markers are still missing. {@code links}: the web
+     * addresses the credits' and the loaded figures' pages open ({@link ExternalLinks}), for the publish confirmation.
      */
-    record Result(List<Problem> problems, Set<Cell> flagged, Map<LobbyFunction, Integer> counts) {
-        Result { problems = List.copyOf(problems); flagged = Set.copyOf(flagged); counts = Map.copyOf(counts); }
+    record Result(List<Problem> problems, Set<Cell> flagged, Map<LobbyFunction, Integer> counts, List<String> links) {
+        Result { problems = List.copyOf(problems); flagged = Set.copyOf(flagged); counts = Map.copyOf(counts); links = List.copyOf(links); }
         long errors() { return problems.stream().filter(p -> p.severity() == Severity.ERROR).count(); }
         long warnings() { return problems.size() - errors(); }
         List<Problem> blocking() { return problems.stream().filter(p -> p.severity() == Severity.ERROR).toList(); }
@@ -130,7 +132,7 @@ final class WorkshopChecks {
         // The credit stands against who the next publish credits (design 作者展位 4): warnings, never blocking.
         var problems = new java.util.ArrayList<>(scan.problems());
         problems.addAll(CreditStands.warnings(draft.credited(), counts.get(LobbyFunction.AUTHOR_SLOT), counts.get(LobbyFunction.COAUTHOR_SLOT)));
-        var result = new Result(problems, flagged, counts);
+        var result = new Result(problems, flagged, counts, ExternalLinks.of(draft.credited(), scan.plan()));
         var before = results.put(draft.id(), result);
         // Turning publishable is worth a word to everybody building it; the bar alone turns green quietly.
         if (before != null && before.errors() > 0 && result.errors() == 0)

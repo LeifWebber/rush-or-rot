@@ -50,12 +50,16 @@ final class PersonSkins {
     }
 
     /**
-     * Who the server asks about for a person's skin (design 2.1): on an online server one with a UUID by it; otherwise
-     * by player name, as written; null for nobody to ask.
+     * Who the server asks about for a person's skin (design 2.1): on an online server one with a Mojang UUID by it;
+     * otherwise by player name, as written; null for nobody to ask. Only a version 4 UUID is Mojang's: a pack published
+     * on an offline server carries the version 3 UUIDs vanilla derives from names there, which no session service knows.
      */
     record Key(UUID id, String account) {
+        /** The version of the random UUIDs Mojang gives accounts. */
+        static final int MOJANG_VERSION = 4;
+
         static Key of(Credit who, boolean onlineMode) {
-            if (onlineMode && who.id() != null) return new Key(who.id(), null);
+            if (onlineMode && who.id() != null && who.id().version() == MOJANG_VERSION) return new Key(who.id(), null);
             return Credit.isPlayerName(who.account()) ? new Key(null, who.account()) : null;
         }
     }

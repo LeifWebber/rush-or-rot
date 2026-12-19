@@ -232,6 +232,31 @@ class PersonStandsTest {
         assertEquals(List.of(), ExternalLinks.of(PackCredits.EMPTY, new LobbyPlanTest.Draft().build()));
     }
 
+    @Test void installingNamesAtMostTenLinksThenHowManyInAll() {
+        assertNull(ExternalLinks.notice(List.of()), "no links, nothing to tell");
+        assertEquals("这个大厅带 2 个外部链接：https://a.com、https://b.com", ExternalLinks.notice(List.of("https://a.com", "https://b.com")));
+        var ten = new ArrayList<String>();
+        for (int i = 1; i <= 10; i++) ten.add("https://" + i + ".com");
+        assertEquals("这个大厅带 10 个外部链接：" + String.join("、", ten), ExternalLinks.notice(ten), "ten are all listed");
+        var twelve = new ArrayList<>(ten);
+        twelve.add("https://11.com");
+        twelve.add("https://12.com");
+        var told = ExternalLinks.notice(twelve);
+        assertEquals("这个大厅带 12 个外部链接：" + String.join("、", ten) + " 等 12 个", told);
+        assertFalse(told.contains("https://11.com"), "past ten only the count");
+    }
+
+    @Test void aPlansFiguresCanBeReplaced() {
+        var draft = new LobbyPlanTest.Draft();
+        var a = new Point(-10.5, 65, 30.5, 0);
+        draft.points.put(FIGURE_SLOT, new ArrayList<>(List.of(a)));
+        draft.figures.add(new Figure(a, new Credit("", "Leaf", null, null), ""));
+        var plan = draft.build();
+        var found = new Figure(a, new Credit("", "Leaf", new java.util.UUID(1, 2), null), "");
+        assertEquals(List.of(found), plan.withFigures(List.of(found)).figures());
+        assertEquals(plan.points(FIGURE_SLOT), plan.withFigures(List.of(found)).points(FIGURE_SLOT));
+    }
+
     // ---- BuildManifest ----
 
     @Test void manifestMarkersCarryPersonStandSettings() {

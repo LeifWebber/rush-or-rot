@@ -112,7 +112,7 @@ public final class FunctionGuide {
             case PODIUM -> List.of("还没有冠军时站着一枚龙蛋");
             case ARCHIVE_SLOT -> List.of("潜行右键标记，可以指定第 1–5 名站哪里");
             case ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX -> List.of("全营地看到的是同一轮");
-            case AUTHOR_SLOT, COAUTHOR_SLOT -> List.of("按署名顺序依次站人，多出的展位空着");
+            case AUTHOR_SLOT, COAUTHOR_SLOT -> List.of("按署名顺序依次站人，多出的展位空着", "潜行右键标记，设置姿势、看人方式和装备");
             case MOD_AUTHOR_SLOT -> List.of("和大厅署名无关，每个展位都站着模组作者");
             case FIGURE_SLOT -> List.of("潜行右键标记，设置站谁、姿势和说明页面", "发布后认准这位玩家，改名也不会换人");
             case ROLE_ZOMBIE, ROLE_SKELETON, MERCHANT, RULES, HISTORY -> List.of();

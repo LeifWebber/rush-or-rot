@@ -371,7 +371,7 @@ public final class Workshop {
     }
 
     /** A player left the server: the dialog they had open answers nothing any more. */
-    public static void disconnected(ServerPlayer player) { LobbyInfoDialog.forget(player); }
+    public static void disconnected(ServerPlayer player) { LobbyInfoDialog.forget(player); StandDialog.forget(player); }
 
     /** Sends a builder back to the lobby; {@code reason} is told to them when not null. */
     public void leave(ServerPlayer player, String reason) {
@@ -767,8 +767,10 @@ public final class Workshop {
                         message.append(Notices.format("提醒（不影响发布）：\n· " + String.join("\n· ", PublishJob.shown(job.warnings())) + "\n"));
                     var unfound = job.unfound();
                     if (!unfound.isEmpty())
-                        message.append(Notices.format("这些署名没找到对应的玩家，会显示默认皮肤：" + String.join("、", unfound) + "\n"));
-                    message.append(Notices.format("草稿 " + Notices.key(name) + " 已发布为 " + Notices.key(file) + " ")).append(installLink(file));
+                        message.append(Notices.format("这些署名和假人没找到对应的玩家，会显示默认皮肤：" + String.join("、", unfound) + "\n"));
+                    var links = job.links().size();
+                    message.append(Notices.format("草稿 " + Notices.key(name) + " 已发布为 " + Notices.key(file)
+                            + (links > 0 ? "，带 " + links + " 个外部链接" : "") + " ")).append(installLink(file));
                     publisher.sendSystemMessage(message);
                 }
             } else if (publisher != null) {

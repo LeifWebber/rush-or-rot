@@ -16,6 +16,8 @@ import dev.rushorrot.lobby.ButtonMenu.Button;
 import dev.rushorrot.lobby.pack.EntityBindings;
 import dev.rushorrot.lobby.pack.MarkerScan;
 import dev.rushorrot.lobby.pack.MarkerStands;
+import dev.rushorrot.lobby.pack.StandData;
+import dev.rushorrot.player.ProfileLookup;
 import dev.rushorrot.notice.ItemText;
 import dev.rushorrot.notice.Notices;
 import dev.rushorrot.player.PlayerProfiles;
@@ -279,13 +281,25 @@ public final class Toolkit {
 
     /**
      * Design 4.4 item 4: a block in hand toggles a zone's materials, an empty hand sizes a box, sneaking turns an archive
-     * stand's rank (4.6), a description for the rest.
+     * stand's rank (4.6) or opens a person stand's settings (自定义假人 6.2), a description for the rest.
      */
     static void markerClick(ServerPlayer player, ArmorStand stand) {
         var parsed = MarkerTags.parseMarker(stand.entityTags());
         if (parsed instanceof MarkerTags.Ok ok && ArchiveStands.ranked(ok.spec().function()) && player.isShiftKeyDown()) {
             turnRank(player, stand, ok.spec());
             return;
+        }
+        if (parsed instanceof MarkerTags.Ok ok && player.isShiftKeyDown()) {
+            var function = ok.spec().function();
+            if (function == LobbyFunction.MOD_AUTHOR_SLOT) {
+                Notices.refuse(player, "这里固定站着模组作者 " + CreditStands.MOD_AUTHOR.name() + "，不能设置");
+                return;
+            }
+            var workshop = Workshop.get(player.level().getServer()).orElse(null);
+            if (CreditStands.STYLED_FUNCTIONS.contains(function) && workshop != null) {
+                StandDialog.open(workshop, player, stand, ok.spec());
+                return;
+            }
         }
         if (parsed instanceof MarkerTags.Ok ok && ok.spec().binding() == Binding.ZONE) {
             var spec = ok.spec();
@@ -401,6 +415,21 @@ public final class Toolkit {
         return credit == null ? "按当前署名，这里空着" : "按当前署名，这里会站：" + credit.name() + "（" + CreditStands.role(function) + "）";
     }
 
+    /**
+     * A marker armor stand {@code placer} is placing with a toolbox item, called by {@code WorkshopMarkerPlacementMixin}
+     * before it joins the world: a custom figure nobody was given to yet shows its placer (design 自定义假人 6.1),
+     * with their UUID where the server can vouch for it ({@link ProfileLookup#identifies}).
+     */
+    public static void placing(Player placer, ArmorStand stand) {
+        if (!(placer instanceof ServerPlayer player) || !MarkerStands.is(stand)) return;
+        if (!(MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok) || ok.spec().function() != LobbyFunction.FIGURE_SLOT) return;
+        var data = StandData.of(stand);
+        if (!data.who().equals(dev.rushorrot.core.lobby.plan.Figure.NOBODY)) return;
+        var id = ProfileLookup.of(player.level().getServer()).identifies() ? player.getUUID() : null;
+        data.withWho(new dev.rushorrot.core.lobby.plan.Credit("", player.getScoreboardName(), id, null)).writeTo(stand);
+        MarkerStands.restyle(stand, ok.spec());
+    }
+
     /** Sets a box zone marker's size tag. */
     static void resizeBox(ArmorStand stand, int x, int y, int z) {
         for (var tag : Set.copyOf(stand.entityTags())) if (tag.startsWith(MarkerTags.BOX)) stand.removeTag(tag);
@@ -443,6 +472,11 @@ public final class Toolkit {
                             var credit = creditText(player, stand, spec.function());
                             if (credit != null) lines.add(credit);
                         }
+                        if (CreditStands.STYLED_FUNCTIONS.contains(spec.function())) {
+                            lines.addAll(StandForm.describe(StandData.of(stand), spec.function(), ProfileLookup.of(level.getServer()).identifies()));
+                            lines.add("潜行右键标记可以设置" + (spec.function() == LobbyFunction.FIGURE_SLOT ? "站谁、样式和说明页面" : "样式"));
+                        }
+                        if (spec.function() == LobbyFunction.MOD_AUTHOR_SLOT) lines.add("样式固定：头和身子都转 · 不能击打 · 站立");
                     }
                 }
             }

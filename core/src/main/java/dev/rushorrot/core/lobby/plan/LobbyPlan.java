@@ -131,6 +131,10 @@ public record LobbyPlan(Box bounds, List<Trigger> triggers, List<Model> models,
         var m = new ArrayList<>(models); m.addAll(moreModels);
         return new LobbyPlan(bounds, t, m, points, zones, altarLights, texts, seats, archiveRanks, standStyles, figures);
     }
+    /** This plan with its custom figures replaced, as a publish identifies them. */
+    public LobbyPlan withFigures(List<Figure> replaced) {
+        return new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, seats, archiveRanks, standStyles, replaced);
+    }
     /** This plan with {@code f}'s seats replaced. */
     public LobbyPlan withSeats(LobbyFunction f, List<Seat> replaced) {
         var s = new EnumMap<LobbyFunction, List<Seat>>(LobbyFunction.class);

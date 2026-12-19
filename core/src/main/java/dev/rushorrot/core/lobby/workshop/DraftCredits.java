@@ -127,12 +127,17 @@ public record DraftCredits(PackCredits credits, Set<UUID> known) {
 
     private static List<Credit> match(List<Credit> credits, List<Contributor> participants) {
         var out = new ArrayList<Credit>(credits.size());
-        for (var credit : credits) {
-            var participant = participants.stream().filter(p -> is(credit, p)).findFirst().orElse(null);
-            if (participant == null) out.add(credit);
-            else out.add(credit.withIdentity(participant.id(), participant.skin() != null ? participant.skin() : credit.skin()));
-        }
+        for (var credit : credits) out.add(matchParticipant(credit, participants));
         return out;
+    }
+
+    /**
+     * {@code credit} found among {@code participants} as {@link #matchParticipants} finds a credit, or as it was: also how
+     * a published custom figure is found (design 自定义假人 3).
+     */
+    public static Credit matchParticipant(Credit credit, List<Contributor> participants) {
+        var participant = participants.stream().filter(p -> is(credit, p)).findFirst().orElse(null);
+        return participant == null ? credit : credit.withIdentity(participant.id(), participant.skin() != null ? participant.skin() : credit.skin());
     }
 
     /**

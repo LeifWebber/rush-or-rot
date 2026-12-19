@@ -75,6 +75,9 @@ public final class ProfileLookup {
         return new ProfileLookup(overridden != null ? overridden : vanilla(server));
     }
 
+    /** A lookup asking {@code resolver}, never the server's; for tests of what is built on lookups. */
+    public static ProfileLookup using(Resolver resolver) { return new ProfileLookup(Objects.requireNonNull(resolver)); }
+
     /** Replaces the resolver of every lookup made from now on; null restores vanilla's. Tests only. */
     public static void override(Resolver resolver) { override = resolver; }
 
@@ -103,6 +106,12 @@ public final class ProfileLookup {
         return new Resolver(null, null, account -> repository.findProfileByName(account).flatMap(found -> byId.apply(found.id())));
     }
 
+    /**
+     * Whether a player name can be found as the Mojang player it names, so a found UUID is somebody's identity: true
+     * on an online server (and wherever a test answers), false on an offline one, whose UUIDs are its own.
+     */
+    public boolean identifies() { return resolver.byName() != null; }
+
     /** Whether anybody can be asked by UUID: false on an offline server, where every such lookup finds nobody at once. */
     public boolean asksById() { return resolver.byId() != null; }
 
@@ -127,27 +136,69 @@ public final class ProfileLookup {
     }
 
     /**
+     * What a batch found ({@link #find}): by lower-cased account name, and by UUID. Whoever is in neither was not found
+     * in time.
+     */
+    public record Answers(Map<String, Found> byName, Map<UUID, Found> byId) {
+        public static final Answers NONE = new Answers(Map.of(), Map.of());
+
+        public Answers { byName = Map.copyOf(byName); byId = Map.copyOf(byId); }
+
+        /** Who the account {@code account} turned out to be; null when nobody was found. */
+        public Found named(String account) { return account == null ? null : byName.get(account.toLowerCase(Locale.ROOT)); }
+    }
+
+    /**
      * Looks {@code accounts} up one after another, each given {@link #EACH_SECONDS} and all together
      * {@link #TOTAL_SECONDS}: by lower-cased account, whoever was found in time. Once the time is up no further name
      * is asked; one already being asked cannot be stopped, and its answer is ignored. Never completes exceptionally.
      */
     public CompletableFuture<Map<String, Found>> byNames(List<String> accounts) {
-        var question = resolver.byName();
-        if (question == null || accounts.isEmpty()) return CompletableFuture.completedFuture(Map.of());
-        var found = new HashMap<String, Found>();
+        return find(accounts, List.of()).thenApply(Answers::byName);
+    }
+
+    /**
+     * One batch of questions, as a publish asks them for its credits and figures together: {@code accounts} by name,
+     * then {@code ids} by UUID, one after another, each asked once however often it is listed (names regardless of
+     * case), each given {@link #EACH_SECONDS} and all together {@link #TOTAL_SECONDS}. Once the time is up nothing more
+     * is asked; a question already being asked cannot be stopped, and its answer is ignored. A way nobody can be asked
+     * ({@link Resolver}) finds nobody that way. Never completes exceptionally.
+     */
+    public CompletableFuture<Answers> find(List<String> accounts, List<UUID> ids) {
+        var nameQuestion = resolver.byName();
+        var idQuestion = resolver.byId();
+        var names = nameQuestion == null ? List.<String>of() : distinctNames(accounts);
+        var uuids = idQuestion == null ? List.<UUID>of() : ids.stream().distinct().toList();
+        if (names.isEmpty() && uuids.isEmpty()) return CompletableFuture.completedFuture(Answers.NONE);
+        var byName = new HashMap<String, Found>();
+        var byId = new HashMap<UUID, Found>();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TOTAL_SECONDS);
-        var result = new CompletableFuture<Map<String, Found>>();
+        var result = new CompletableFuture<Answers>();
+        Supplier<Answers> sofar = () -> { synchronized (byName) { return new Answers(byName, byId); } };
         CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
-        for (var account : accounts.stream().distinct().toList()) {
+        for (var account : names) {
             chain = chain.thenCompose(ignored -> {
                 if (result.isDone() || System.nanoTime() >= deadline) return CompletableFuture.completedFuture(null);
-                return ask(() -> question.apply(account), account)
-                        .thenAccept(answer -> answer.ifPresent(f -> { synchronized (found) { found.put(account.toLowerCase(Locale.ROOT), f); } }));
+                return ask(() -> nameQuestion.apply(account), account)
+                        .thenAccept(answer -> answer.ifPresent(f -> { synchronized (byName) { byName.put(account.toLowerCase(Locale.ROOT), f); } }));
             });
         }
-        chain.whenComplete((ignored, error) -> { synchronized (found) { result.complete(Map.copyOf(found)); } });
+        for (var id : uuids) {
+            chain = chain.thenCompose(ignored -> {
+                if (result.isDone() || System.nanoTime() >= deadline) return CompletableFuture.completedFuture(null);
+                return ask(() -> idQuestion.apply(id), id)
+                        .thenAccept(answer -> answer.ifPresent(f -> { synchronized (byName) { byId.put(id, f); } }));
+            });
+        }
+        chain.whenComplete((ignored, error) -> result.complete(sofar.get()));
         return result.completeOnTimeout(null, TOTAL_SECONDS, TimeUnit.SECONDS)
-                .handle((done, error) -> { synchronized (found) { return done != null ? done : Map.copyOf(found); } });
+                .handle((done, error) -> done != null ? done : sofar.get());
+    }
+
+    /** {@code accounts} once each regardless of case, the first spelling kept. */
+    private static List<String> distinctNames(List<String> accounts) {
+        var seen = new java.util.HashSet<String>();
+        return accounts.stream().filter(a -> a != null && seen.add(a.toLowerCase(Locale.ROOT))).toList();
     }
 
     /**

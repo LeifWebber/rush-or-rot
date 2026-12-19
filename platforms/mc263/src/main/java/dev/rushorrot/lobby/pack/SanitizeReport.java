@@ -32,11 +32,16 @@ public record SanitizeReport(int removedBlocks, int clearedContainers, int strip
      * What publishing warns about, one line per kind (design 8): the unsafe content installing removes, the blocks
      * and entities whose items it empties (only those holding some), the texts it strips.
      */
-    public List<String> installWarnings() {
+    public List<String> installWarnings() { return lines("安装时将被", "安装时将"); }
+
+    /** The same lines once an install did it, for the workshop's administrators: what it removed, emptied and stripped. */
+    public List<String> installed() { return lines("安装时已", "安装时已"); }
+
+    private List<String> lines(String removed, String when) {
         var lines = new ArrayList<String>();
-        if (!removedIds.isEmpty()) lines.add("安装时将被移除：" + String.join("、", removedIds));
-        if (clearedContainers > 0) lines.add("安装时将清空 " + clearedContainers + " 个容器的物品：" + String.join("、", clearedIds));
-        if (strippedTexts > 0) lines.add("安装时将去掉 " + strippedTexts + " 处文字里的点击命令或选择器");
+        if (!removedIds.isEmpty()) lines.add(removed + "移除：" + String.join("、", removedIds));
+        if (clearedContainers > 0) lines.add(when + "清空 " + clearedContainers + " 个容器的物品：" + String.join("、", clearedIds));
+        if (strippedTexts > 0) lines.add(when + "去掉 " + strippedTexts + " 处文字里的点击命令或选择器");
         return List.copyOf(lines);
     }
 

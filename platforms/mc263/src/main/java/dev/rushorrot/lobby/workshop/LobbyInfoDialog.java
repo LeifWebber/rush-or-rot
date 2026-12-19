@@ -58,6 +58,8 @@ final class LobbyInfoDialog {
         List<Credit> listed = List.of();
         /** Whom the person page edits; null while it adds somebody. */
         Credit editing;
+        /** What the page editor's boxes showed for {@link #editing}'s page. */
+        PageForm pageShown;
 
         Session(String draftId, boolean fromMenu) { this.draftId = draftId; this.fromMenu = fromMenu; }
     }
@@ -136,13 +138,29 @@ final class LobbyInfoDialog {
     private static void person(Workshop workshop, ServerPlayer player, Session session, LobbyInfoPages.Person typed) {
         if (typed != null) { show(player, typed); return; }
         var who = session.editing;
-        if (who == null) { show(player, LobbyInfoPages.person(new LobbyInfoPages.Person(true, "", "", false, null))); return; }
+        if (who == null) { show(player, LobbyInfoPages.person(new LobbyInfoPages.Person(true, "", "", false, null, null))); return; }
         var credits = workshop.draft(session.draftId).map(Draft::credited).orElse(null);
         if (credits == null || !credits.all().contains(who)) { credits(workshop, player, session, CreditsEdit.GONE); return; }
         // A name that only repeats the player name was never typed as a nickname: its box stays empty.
         var nickname = who.name().equals(who.account()) ? "" : who.name();
         show(player, LobbyInfoPages.person(new LobbyInfoPages.Person(false, nickname, who.account() == null ? "" : who.account(),
-                CreditsEdit.author(credits, who), null)));
+                CreditsEdit.author(credits, who), who.page(), null)));
+    }
+
+    /** The page editor for {@code session.editing}'s page (design 自定义假人 4); {@code typed} is what a refused save typed. */
+    private static void personPage(Workshop workshop, ServerPlayer player, Session session, PageForm typed, String error) {
+        var who = session.editing;
+        var credits = workshop.draft(session.draftId).map(Draft::credited).orElse(null);
+        if (who == null || credits == null || !credits.all().contains(who)) { credits(workshop, player, session, CreditsEdit.GONE); return; }
+        session.pageShown = PageForm.of(who.page());
+        show(player, StandPages.pageEditor(LobbyInfoPages.ACTIONS, "大厅信息", "「" + who.name() + "」的展位",
+                typed == null ? session.pageShown : typed, error, "person-page-save", "person-back"));
+    }
+
+    /** {@code person}, as the draft credits them now: identified as the credits do, found by their line. */
+    private static Credit current(Workshop workshop, Session session, Credit person) {
+        if (person == null) return null;
+        return workshop.draft(session.draftId).flatMap(d -> d.credited().all().stream().filter(c -> c.sameLine(person)).findFirst()).orElse(null);
     }
 
     private static void show(ServerPlayer player, LobbyInfoPages.Person typed) { show(player, LobbyInfoPages.person(typed)); }
@@ -151,8 +169,10 @@ final class LobbyInfoDialog {
         var draft = workshop.draft(session.draftId).orElse(null);
         var publishAs = draft == null ? Optional.<String>empty() : publishAs(workshop, player, draft);
         if (publishAs.isEmpty()) { info(workshop, player, session, null, draft == null ? null : "现在不能发布了"); return; }
-        long warnings = workshop.checks().result(draft.id()).map(WorkshopChecks.Result::warnings).orElse(0L);
-        show(player, LobbyInfoPages.confirm(draft.name(), draft.look(), draft.credited(), publishAs.get(), warnings));
+        var result = workshop.checks().result(draft.id());
+        long warnings = result.map(WorkshopChecks.Result::warnings).orElse(0L);
+        int links = result.map(r -> r.links().size()).orElse(0);
+        show(player, LobbyInfoPages.confirm(draft.name(), draft.look(), draft.credited(), publishAs.get(), warnings, links));
     }
 
     private static void show(ServerPlayer player, MultiActionDialog dialog) {
@@ -205,7 +225,17 @@ final class LobbyInfoDialog {
                 }
                 person(workshop, player, session, null);
             }
-            case "person-save" -> savePerson(workshop, player, session, values);
+            case "person-save" -> { if (savePerson(workshop, player, session, values) != null) credits(workshop, player, session, null); }
+            case "person-page" -> {
+                // Leaving the person page saves it first, as every page but the lists does.
+                if (session.editing == null) { credits(workshop, player, session, null); return; }
+                var saved = savePerson(workshop, player, session, values);
+                if (saved == null) return;
+                session.editing = saved;
+                personPage(workshop, player, session, null, null);
+            }
+            case "person-page-save" -> savePersonPage(workshop, player, session, values);
+            case "person-back" -> person(workshop, player, session, null);
             case "person-forward", "person-remove" -> {
                 var who = session.editing;
                 if (who == null) { credits(workshop, player, session, null); return; }
@@ -235,16 +265,52 @@ final class LobbyInfoDialog {
         return false;
     }
 
-    private static void savePerson(Workshop workshop, ServerPlayer player, Session session, CompoundTag values) {
+    /**
+     * Saves the person page. Returns whom it saved, as the draft credits them now; null when it did not, the page then
+     * back with what was typed and the reason, or the list when there is nothing to show again.
+     */
+    private static Credit savePerson(Workshop workshop, ServerPlayer player, Session session, CompoundTag values) {
         var who = session.editing;
         var nickname = values.getStringOr(LobbyInfoPages.NICKNAME, "");
         var account = values.getStringOr(LobbyInfoPages.ACCOUNT, "");
         boolean author = values.getStringOr(LobbyInfoPages.ROLE, LobbyInfoPages.ROLE_COAUTHOR).equals(LobbyInfoPages.ROLE_AUTHOR);
-        var refusal = workshop.editCredits(player, session.draftId, credits -> who == null ? CreditsEdit.add(credits, nickname, account, author)
-                : CreditsEdit.change(credits, who, nickname, account, author)).orElse(null);
+        var put = new Credit[1];
+        var refusal = workshop.editCredits(player, session.draftId, credits -> {
+            var outcome = who == null ? CreditsEdit.add(credits, nickname, account, author) : CreditsEdit.change(credits, who, nickname, account, author);
+            put[0] = outcome.person();
+            return outcome;
+        }).orElse(null);
+        var saved = refusal == null ? current(workshop, session, put[0]) : null;
+        if (saved != null) return saved;
         // Whoever the page edited is gone, or the viewer may not edit: nothing typed is worth showing again.
         if (refusal == null || refusal.equals(CreditsEdit.GONE) || refusal.equals(Workshop.NEEDS_ADMIN)) credits(workshop, player, session, refusal);
-        else person(workshop, player, session, new LobbyInfoPages.Person(who == null, InfoText.line(nickname), InfoText.line(account), author, refusal));
+        else person(workshop, player, session, new LobbyInfoPages.Person(who == null, InfoText.line(nickname), InfoText.line(account), author,
+                who == null ? null : who.page(), refusal));
+        return null;
+    }
+
+    /** Saves the page editor onto {@code session.editing}; their person page comes back, or the editor with the reason. */
+    private static void savePersonPage(Workshop workshop, ServerPlayer player, Session session, CompoundTag values) {
+        var who = session.editing;
+        if (who == null || session.pageShown == null) { credits(workshop, player, session, null); return; }
+        var typed = PageForm.read(values, session.pageShown);
+        var read = typed.page();
+        if (read.refusal() != null) { personPage(workshop, player, session, typed, read.refusal()); return; }
+        var put = new Credit[1];
+        var refusal = workshop.editCredits(player, session.draftId, credits -> {
+            var outcome = CreditsEdit.page(credits, who, read.page());
+            put[0] = outcome.person();
+            return outcome;
+        }).orElse(null);
+        if (refusal != null) {
+            if (refusal.equals(CreditsEdit.GONE) || refusal.equals(Workshop.NEEDS_ADMIN)) credits(workshop, player, session, refusal);
+            else personPage(workshop, player, session, typed, refusal);
+            return;
+        }
+        var saved = current(workshop, session, put[0]);
+        if (saved == null) { credits(workshop, player, session, CreditsEdit.GONE); return; }
+        session.editing = saved;
+        person(workshop, player, session, null);
     }
 
     private static void publish(Workshop workshop, ServerPlayer player, Session session) {

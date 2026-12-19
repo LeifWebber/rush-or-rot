@@ -258,8 +258,8 @@ public final class MarkerStands {
             case COAUTHOR_SLOT -> Items.PAPER;
             // The mod is the enchantment every lobby is cast with.
             case MOD_AUTHOR_SLOT -> Items.ENCHANTED_BOOK;
-            // Anybody at all, dressed as the builder likes: what vanilla shows people with.
-            case FIGURE_SLOT -> Items.ARMOR_STAND;
+            // A scarecrow: anybody at all, dressed as the builder likes. The armor stand is the display slot's.
+            case FIGURE_SLOT -> Items.CARVED_PUMPKIN;
         };
     }
 }

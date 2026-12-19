@@ -50,6 +50,17 @@ class PersonBoothsTest {
         assertNull(PersonSkins.Key.of(new Credit("小叶", "小叶", null, null), false), "no name Mojang could know");
     }
 
+    @Test void onlyAMojangUuidIsAskedAboutByUuid() {
+        var offline = UUID.nameUUIDFromBytes("OfflinePlayer:Leaf".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(3, offline.version());
+        assertEquals(new PersonSkins.Key(null, "Leaf"), PersonSkins.Key.of(new Credit("小叶", "Leaf", offline, null), true),
+                "an offline server's UUID, from a pack published there: by name even online");
+        assertNull(PersonSkins.Key.of(new Credit("小叶", null, offline, null), true), "…and without a name nobody is asked");
+        var mojang = UUID.fromString("ea28bfd2-7312-44eb-b95d-836259fb0d49");
+        assertEquals(4, mojang.version());
+        assertEquals(new PersonSkins.Key(mojang, null), PersonSkins.Key.of(new Credit("3Leaves", "3Leaves", mojang, null), true));
+    }
+
     // ---- Turning the head alone ----------------------------------------------------------------------------------
 
     /** A stand facing south (yaw 0) at the origin; a viewer's eyes {@code degrees} round from straight ahead, 4 blocks out. */
