@@ -173,13 +173,15 @@ public final class StabilizationGameTest {
             }
             test.assertValueEqual(((Map<?,?>)field(projections,"pages")).size(),20,"Exactly one page per native observer");
             for(var page:((Map<?,?>)field(projections,"pages")).values())test.assertValueEqual(((Map<?,?>)field(page,"models")).size(),20,"Only current page models retained");
-            // Each recording connection receives matching removals; these models never join a native world.
+            // Each recording connection receives matching removals; these models never join a native world. Only the
+            // projections' own models count: the camp's other figures (the mod author's stand) are mannequins too.
             for(var peer:peers){
                 var active=new HashSet<Integer>();
                 for(var packet:peer.client.packets()){
                     if(packet instanceof ClientboundAddEntityPacket add&&add.getType()==net.minecraft.world.entity.EntityTypes.MANNEQUIN)active.add(add.getId());
                     if(packet instanceof ClientboundRemoveEntitiesPacket remove)for(int id:remove.entityIds())active.remove(id);
                 }
+                active.retainAll(ids);
                 test.assertValueEqual(active.size(),20,"Wire removals leave exactly one page per observer");
             }
         }

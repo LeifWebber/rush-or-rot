@@ -36,11 +36,11 @@ import net.minecraft.world.phys.AABB;
 public final class LobbyInstallGameTest {
     private static final int MAX_SIZE = 256;
     /**
-     * Every marker of the default pack: 3 zones, 35 points (three of each landing, the podium and the five archive stands among them), 5 models
+     * Every marker of the default pack: 3 zones, 36 points (three of each landing, the podium, the five archive stands and the mod author's stand among them), 5 models
      * (the trader beside the altar among them), 10 triggers (the locker between the vaults among them), the altar light, the status sign
      * and the archive's title sign.
      */
-    private static final int DEFAULT_MARKERS = 56;
+    private static final int DEFAULT_MARKERS = 57;
 
     /** GameTests tick unthrottled; chunk generation and entity IO run on worker threads by wall clock. */
     @GameTest(maxTicks = 60000)

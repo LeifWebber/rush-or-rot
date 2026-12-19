@@ -8,7 +8,9 @@ import java.util.*;
 /**
  * Every lobby function a pack can bind. A draft missing a required function cannot be published. A pack already
  * published without one still installs only if the function declares a {@link Fallback}, the stand-in placed for
- * it; so a required function added later must declare one, or packs built for older mod versions stop installing.
+ * it. A required function added later without one makes every older pack lacking it uninstallable: the podium, the
+ * archive's stands and buttons and the mod author's stand were made required that way on purpose, so every lobby
+ * shows the champion, the archive and the mod's author.
  */
 public enum LobbyFunction {
     /** Standing in one of its zones or occupying one of its seats (issue #160) is being at the assembly. */
@@ -61,22 +63,22 @@ public enum LobbyFunction {
     /** Same block rule as {@link #STATUS}. */
     CREDITS("credits", "署名牌", Set.of(TEXT), 0, 8, false, Fallback.NONE, null),
     /**
-     * Optional: where the reigning champion's model stands, facing the point's yaw. Every podium shows the same
-     * champion; a pack without one simply has no podium, and the record desk still names the champion.
+     * Where the reigning champion's model stands, facing the point's yaw. Every podium shows the same champion; before
+     * anyone has cleared, a dragon egg.
      */
-    PODIUM("podium", "颁奖台", Set.of(POINT), 0, 4, false, Fallback.NONE, null),
+    PODIUM("podium", "颁奖台", Set.of(POINT), 1, 4, true, Fallback.NONE, null),
     /**
-     * Optional, like everything of the archive (档案区): a stand facing the point's yaw. All stands together show one
-     * page for the whole camp, by default the head of the fastest-clear board; a pack without any has no archive.
+     * A stand of the archive (档案区), facing the point's yaw. All stands together show one page for the whole camp, by
+     * default the head of the fastest-clear board; at least {@code 3}, so a page always shows a round's first three.
      */
-    ARCHIVE_SLOT("archive_slot", "档案展位", Set.of(POINT), 0, 60, false, Fallback.NONE, null),
+    ARCHIVE_SLOT("archive_slot", "档案展位", Set.of(POINT), 3, 60, true, Fallback.NONE, null),
     /** Turns the archive one round further back (from the board, to the latest round). */
-    ARCHIVE_PREV("archive_prev", "档案上一轮", Set.of(CLICK), 0, Integer.MAX_VALUE, false, Fallback.NONE, null),
+    ARCHIVE_PREV("archive_prev", "档案上一轮", Set.of(CLICK), 1, Integer.MAX_VALUE, true, Fallback.NONE, null),
     /** Turns the archive one round forward, and past the latest round back to the board. */
-    ARCHIVE_NEXT("archive_next", "档案下一轮", Set.of(CLICK), 0, Integer.MAX_VALUE, false, Fallback.NONE, null),
+    ARCHIVE_NEXT("archive_next", "档案下一轮", Set.of(CLICK), 1, Integer.MAX_VALUE, true, Fallback.NONE, null),
     /** Opens the list of settled rounds; picking one puts it on the archive's stands. */
-    ARCHIVE_INDEX("archive_index", "档案目录", Set.of(CLICK), 0, Integer.MAX_VALUE, false, Fallback.NONE, null),
-    /** Same block rule as {@link #STATUS}: says what the archive's stands show. */
+    ARCHIVE_INDEX("archive_index", "档案目录", Set.of(CLICK), 1, Integer.MAX_VALUE, true, Fallback.NONE, null),
+    /** Optional, unlike the rest of the archive. Same block rule as {@link #STATUS}: says what the archive's stands show. */
     ARCHIVE_TITLE("archive_title", "档案标题牌", Set.of(TEXT), 0, 8, false, Fallback.NONE, null),
     /**
      * Optional: where the pack's authors stand as figures, facing the point's yaw, filled in {@link CreditStands#order}
@@ -86,10 +88,10 @@ public enum LobbyFunction {
     /** Like {@link #AUTHOR_SLOT}, for the co-authors. */
     COAUTHOR_SLOT("coauthor_slot", "共同作者展位", Set.of(POINT), 0, 32, false, Fallback.NONE, null),
     /**
-     * Optional: where the mod's own author ({@link CreditStands#MOD_AUTHOR}) stands, facing the point's yaw, whatever
-     * the pack credits. Every stand shows them.
+     * Where the mod's own author ({@link CreditStands#MOD_AUTHOR}) stands, facing the point's yaw, whatever the pack
+     * credits. Every stand shows them.
      */
-    MOD_AUTHOR_SLOT("mod_author_slot", "模组作者展位", Set.of(POINT), 0, 4, false, Fallback.NONE, null);
+    MOD_AUTHOR_SLOT("mod_author_slot", "模组作者展位", Set.of(POINT), 1, 4, true, Fallback.NONE, null);
 
     private static final Map<String, LobbyFunction> BY_ID = new HashMap<>();
     static { for (var f : values()) BY_ID.put(f.id, f); }

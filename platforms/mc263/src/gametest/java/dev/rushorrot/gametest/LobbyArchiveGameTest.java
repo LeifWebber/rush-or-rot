@@ -77,9 +77,9 @@ import xyz.nucleoid.fantasy.RuntimeLevelConfig;
  * the title saying all eight; one more turn shows the failed round without any winner; thirty seconds later the board is
  * back, its first read failing and retried well before another thirty seconds; the round list jumps to round 3; a right click on a statue opens that player's career and a left click does
  * nothing. Rolling back to the built-in pack installs as usual and puts the archive back on the built-in camp's own five
- * stands. Then the same test pack without any archive binding: no statue for anyone and no read of the records. Rolling
- * back from there is the built-in camp again. The test pack leaves the built-in camp's archive blocks in place but
- * drops their bindings, so only its own stands and controls count.
+ * stands. Then the same test pack without any archive binding is refused: the archive is required and has no
+ * stand-in, so the built-in camp and its archive stay. The test pack leaves the built-in camp's archive blocks in place
+ * but drops their bindings, so only its own stands and controls count.
  */
 public final class LobbyArchiveGameTest {
     private static final String PACK_NAME = "档案测试营地";
@@ -216,29 +216,25 @@ public final class LobbyArchiveGameTest {
                 .thenExecute(f::leftClickStatue);
         // ---- Rolling back to the built-in camp and its own archive ----
         rollBack(test, f, sequence);
-        // ---- A pack without any archive: nothing shown, nothing read ----
+        // ---- A pack without any archive does not install: the archive is required, with no stand-in ----
         sequence.thenExecute(() -> {
                     f.before = LobbyWorld.open(f.server).installation().orElseThrow().seq();
-                    var install = LobbyAdmin.install(f.server, f.bare, null);
-                    test.assertTrue(install.accepted(), install.message());
+                    LobbyAdmin.install(f.server, f.bare, null);
                 })
-                .thenWaitUntil(() -> f.await(LobbyAdmin.progress(f.server).isEmpty()
-                        && LobbyWorld.open(f.server).installation().orElseThrow().seq() != f.before, "Switched to the pack without an archive"))
-                .thenExecute(() -> f.reads = f.records.reads)
+                .thenWaitUntil(() -> f.await(LobbyAdmin.progress(f.server).isEmpty(), "The install of the pack without an archive ended"))
                 .thenIdle(40)
                 .thenExecute(() -> {
-                    test.assertFalse(f.archive().active(), "No stands, no archive");
-                    for (var peer : f.peers()) test.assertTrue(f.archive().view(peer.player).isEmpty(), "No statues for " + peer.profile.name());
-                    test.assertValueEqual(f.records.reads, f.reads, "A lobby without stands reads nothing");
+                    var installation = LobbyWorld.open(f.server).installation().orElseThrow();
+                    test.assertTrue(installation.seq() == f.before && installation.pack().id().equals("default"),
+                            "The pack without an archive is refused; the built-in camp stays: " + installation.pack().id());
+                    test.assertTrue(f.archive().active(), "The built-in camp's archive stays up");
                 });
-        // ---- And back: the roll-back from there is the built-in camp again ----
-        rollBack(test, f, sequence);
         sequence.thenExecute(() -> f.archive().useSource(null))
                 .thenWaitUntil(() -> f.await(f.server.getLevel(f.oldKey) == null, "Archive lobby dimension deleted"))
                 .thenExecute(() -> {
                     f.a.disconnect(); f.b.disconnect();
                     try { Files.deleteIfExists(f.pack); Files.deleteIfExists(f.bare); } catch (IOException ignored) {}
-                    System.out.println("LOBBY_ARCHIVE_PASS: board, shared turns, failed round, idle return, round list, career, rollback, no stands");
+                    System.out.println("LOBBY_ARCHIVE_PASS: board, shared turns, failed round, idle return, round list, career, rollback, no stands refused");
                 })
                 .thenSucceed();
     }
@@ -265,22 +261,19 @@ public final class LobbyArchiveGameTest {
                 });
     }
 
-    /** The records as the archive reads them, made up for the test; reads are counted. */
+    /** The records as the archive reads them, made up for the test. */
     static final class Records implements LobbyArchive.Source {
         final List<LeaderboardEntry> board = new ArrayList<>();
         /** Newest first. */
         final List<ArchiveRound> rounds = new ArrayList<>();
-        int reads;
         /** Reads of the board still to fail. */
         int failBoard;
 
         @Override public CompletionStage<List<LeaderboardEntry>> fastest(int limit) {
-            reads++;
             if (failBoard > 0) { failBoard--; return CompletableFuture.failedFuture(new IllegalStateException("archive test: board unavailable")); }
             return CompletableFuture.completedFuture(List.copyOf(board.subList(0, Math.min(limit, board.size()))));
         }
         @Override public CompletionStage<Optional<ArchiveRound>> round(ArchivePages.Seek seek) {
-            reads++;
             var oldestFirst = rounds.reversed();
             Optional<ArchiveRound> found = switch (seek.kind()) {
                 case LATEST -> rounds.stream().findFirst();
@@ -295,19 +288,18 @@ public final class LobbyArchiveGameTest {
         final List<LeaderboardEntry> pastBoard = new ArrayList<>();
         final Map<Integer, dev.rushorrot.core.record.SeasonEdition> editions = new HashMap<>();
         @Override public CompletionStage<List<dev.rushorrot.core.record.Season>> pastSeasons() {
-            reads++; return CompletableFuture.completedFuture(List.copyOf(past));
+            return CompletableFuture.completedFuture(List.copyOf(past));
         }
         @Override public CompletionStage<Map<Integer, dev.rushorrot.core.record.SeasonEdition>> seasonEditions() {
-            reads++; return CompletableFuture.completedFuture(Map.copyOf(editions));
+            return CompletableFuture.completedFuture(Map.copyOf(editions));
         }
         @Override public CompletionStage<List<LeaderboardEntry>> fastest(int season, int limit) {
-            reads++; return CompletableFuture.completedFuture(List.copyOf(pastBoard.subList(0, Math.min(limit, pastBoard.size()))));
+            return CompletableFuture.completedFuture(List.copyOf(pastBoard.subList(0, Math.min(limit, pastBoard.size()))));
         }
         @Override public CompletionStage<List<RoundListing>> rounds(int season, int limit, int offset) {
-            reads++; return CompletableFuture.completedFuture(List.of());
+            return CompletableFuture.completedFuture(List.of());
         }
         @Override public CompletionStage<List<RoundListing>> rounds(int limit, int offset) {
-            reads++;
             return CompletableFuture.completedFuture(rounds.stream().skip(offset).limit(limit).map(r -> new RoundListing(r.round(),
                     r.participants().stream().filter(p -> r.round().effectiveWinner().map(p.playerId()::equals).orElse(false)).findFirst())).toList());
         }
@@ -335,7 +327,6 @@ public final class LobbyArchiveGameTest {
         BlockPos titleSign;
         int lastTurn;
         long deskAnswers;
-        int reads;
 
         Fixture(GameTestHelper test) {
             this.test = test; server = test.getLevel().getServer();

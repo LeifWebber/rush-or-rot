@@ -31,8 +31,6 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.OptionalInt;
@@ -68,48 +66,34 @@ public final class DefaultLobbyEditGameTest {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     /**
-     * The middle of the altar pad (design 流浪商人与绿宝石 6): its floor is x 20–22, z -16..-14 at y 65, the beacon in
-     * the middle. The trader faces it.
+     * Where the mod author's stand may go, in order: on the lawn south of the path, in the row of the record desk's
+     * lectern (x -22) and the podium (x -19), three blocks east of the podium, then a block nearer or farther. The
+     * first with solid ground below and two blocks of air wins.
      */
-    static final Point ALTAR = new Point(21.5, 65, -14.5, 0);
-    /**
-     * Where the trader may stand, in order: in line with the pad's middle row, 3, 2 then 4 blocks out from its east
-     * edge and its west one, then the same a row north and a row south; each at ground level (feet at y 65) or a step
-     * up. The first with solid ground below and two blocks of air wins.
-     */
-    static final List<BlockPos> TRADER_SPOTS = traderSpots();
-    private static List<BlockPos> traderSpots() {
-        var spots = new ArrayList<BlockPos>();
-        for (int z : new int[]{-15, -16, -14})
-            for (int x : new int[]{25, 17, 24, 18, 26, 16})
-                for (int y : new int[]{65, 66}) spots.add(new BlockPos(x, y, z));
-        return List.copyOf(spots);
-    }
+    static final List<BlockPos> MOD_AUTHOR_SPOTS = List.of(new BlockPos(-16, 65, 3), new BlockPos(-15, 65, 3), new BlockPos(-17, 65, 3));
 
     /**
      * The change itself, in the draft's world: returns the plan the scan must then find. Replace this for the next
-     * edit of the default lobby. This one adds the wandering trader beside the revival altar (design 流浪商人与绿宝石 6),
-     * which the pack predates: a model marker on free ground next to the pad, facing it; no block is placed.
+     * edit of the default lobby. This one adds the mod author's stand, which became required after the pack was made:
+     * a point marker on the lawn east of the podium, facing the path north of it like the podium; no block is placed.
      */
     static LobbyPlan edit(ServerLevel level, LobbyPlan before) {
-        if (before.count(LobbyFunction.TRADER) != 0) throw new IllegalStateException("默认大厅已经有【流浪商人】了：这一步编辑已经做过");
+        if (before.count(LobbyFunction.MOD_AUTHOR_SLOT) != 0) throw new IllegalStateException("默认大厅已经有【模组作者展位】了：这一步编辑已经做过");
         var taken = new java.util.HashSet<>(dev.rushorrot.core.lobby.plan.FallbackSites.occupied(before));
-        var spot = TRADER_SPOTS.stream().filter(pos -> !taken.contains(cell(pos))
+        var spot = MOD_AUTHOR_SPOTS.stream().filter(pos -> !taken.contains(cell(pos))
                         && before.zones().values().stream().flatMap(List::stream).noneMatch(z -> z.contains(pos.getX() + .5, pos.getY(), pos.getZ() + .5, false))
                         && level.getBlockState(pos).isAir() && level.getBlockState(pos.above()).isAir()
                         && level.getBlockState(pos.below()).isCollisionShapeFullBlock(level, pos.below()))
-                .findFirst().orElseThrow(() -> new IllegalStateException("复生祭坛旁放不了流浪商人：默认大厅的布局变了，检查过的位置 "
-                        + TRADER_SPOTS.stream().map(BlockPos::toShortString).toList()));
-        // Whole degrees, so the marker's yaw reads back exactly as written.
-        float yaw = Math.round(dev.rushorrot.core.lobby.plan.FallbackSites.facing(cell(spot), ALTAR));
+                .findFirst().orElseThrow(() -> new IllegalStateException("颁奖台东边放不了模组作者展位：默认大厅的布局变了，检查过的位置 "
+                        + MOD_AUTHOR_SPOTS.stream().map(BlockPos::toShortString).toList()));
+        // Facing north like the podium; whole degrees, so the marker's yaw reads back exactly as written.
+        float yaw = 180;
         var at = new Point(spot.getX() + .5, spot.getY(), spot.getZ() + .5, yaw);
-        MarkerStands.spawn(level, MarkerSpec.simple(LobbyFunction.TRADER, Binding.MODEL), at.x(), at.y(), at.z(), yaw);
-        // The scan lists markers by position (y, z, x), models as well as triggers.
-        var models = new ArrayList<>(before.models());
-        models.add(new Model(LobbyFunction.TRADER, at));
-        models.sort(Comparator.<Model>comparingDouble(m -> m.point().y()).thenComparingDouble(m -> m.point().z())
-                .thenComparingDouble(m -> m.point().x()));
-        return new LobbyPlan(before.bounds(), before.triggers(), models, before.points(), before.zones(), before.altarLights(), before.texts(), before.seats(),
+        MarkerStands.spawn(level, MarkerSpec.simple(LobbyFunction.MOD_AUTHOR_SLOT, Binding.POINT), at.x(), at.y(), at.z(), yaw);
+        var points = new EnumMap<LobbyFunction, List<Point>>(LobbyFunction.class);
+        points.putAll(before.points());
+        points.put(LobbyFunction.MOD_AUTHOR_SLOT, List.of(at));
+        return new LobbyPlan(before.bounds(), before.triggers(), before.models(), points, before.zones(), before.altarLights(), before.texts(), before.seats(),
                 before.archiveRanks());
     }
 

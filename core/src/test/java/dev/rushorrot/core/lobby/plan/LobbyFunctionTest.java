@@ -7,9 +7,11 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 
 class LobbyFunctionTest {
-    @Test void onlyTheOriginalRequiredFunctionsLackAStandIn() {
-        var withoutStandIn = EnumSet.of(ASSEMBLY, COURTYARD, ALTAR_PAD, LANDING_CENTRAL, LANDING_MONSTER, LANDING_ALTAR, DISPLAY_SLOT);
-        // A pack missing one of these does not install; every required function added since declares a stand-in.
+    @Test void requiredFunctionsWithoutAStandIn() {
+        // A pack missing one of these does not install: the original ones, and the honours made required on purpose
+        // so every lobby shows the champion, the archive and the mod's author.
+        var withoutStandIn = EnumSet.of(ASSEMBLY, COURTYARD, ALTAR_PAD, LANDING_CENTRAL, LANDING_MONSTER, LANDING_ALTAR, DISPLAY_SLOT,
+                PODIUM, ARCHIVE_SLOT, ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX, MOD_AUTHOR_SLOT);
         assertEquals(withoutStandIn, EnumSet.copyOf(Arrays.stream(values())
                 .filter(f -> f.required() && f.fallback() == Fallback.NONE).toList()));
         assertEquals(31, values().length);
@@ -41,20 +43,24 @@ class LobbyFunctionTest {
         assertEquals(1, TRADER.min());
         assertEquals(Integer.MAX_VALUE, TRADER.max());
         assertTrue(LANDING_ALTAR.required() && LANDING_ALTAR.fallback() == Fallback.NONE);
-        assertFalse(PODIUM.required());
+        assertTrue(PODIUM.required());
+        assertEquals(1, PODIUM.min());
         assertEquals(Set.of(Binding.POINT), PODIUM.bindings());
-        for (var archive : List.of(ARCHIVE_SLOT, ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX, ARCHIVE_TITLE)) {
-            assertFalse(archive.required(), archive.id());
-            assertEquals(0, archive.min(), archive.id());
+        for (var archive : List.of(ARCHIVE_SLOT, ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX)) {
+            assertTrue(archive.required(), archive.id());
             assertEquals(Fallback.NONE, archive.fallback(), archive.id());
         }
+        assertEquals(3, ARCHIVE_SLOT.min());
+        assertEquals(1, ARCHIVE_INDEX.min());
+        assertFalse(ARCHIVE_TITLE.required());
+        assertEquals(0, ARCHIVE_TITLE.min());
         assertEquals(60, ARCHIVE_SLOT.max());
         assertEquals(Set.of(Binding.POINT), ARCHIVE_SLOT.bindings());
         assertEquals(Set.of(Binding.TEXT), ARCHIVE_TITLE.bindings());
         assertEquals(Integer.MAX_VALUE, RULES.max());
         for (var stand : List.of(AUTHOR_SLOT, COAUTHOR_SLOT, MOD_AUTHOR_SLOT)) {
-            assertFalse(stand.required(), stand.id());
-            assertEquals(0, stand.min(), stand.id());
+            assertEquals(stand == MOD_AUTHOR_SLOT, stand.required(), stand.id());
+            assertEquals(stand == MOD_AUTHOR_SLOT ? 1 : 0, stand.min(), stand.id());
             assertEquals(Set.of(Binding.POINT), stand.bindings());
             assertTrue(BoothSpacing.FUNCTIONS.contains(stand), stand.id());
         }
