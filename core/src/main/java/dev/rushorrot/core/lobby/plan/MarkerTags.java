@@ -16,7 +16,7 @@ public final class MarkerTags {
      * {@code ror.*} tag belongs to the mod's own match-world bookkeeping (monster forms, summons, shots), which no
      * pack may bring in.
      */
-    private static final List<String> BINDING_PREFIXES = List.of(FUNCTION, BINDING, SHAPE, MATERIAL, BOX);
+    private static final List<String> BINDING_PREFIXES = List.of(FUNCTION, BINDING, SHAPE, MATERIAL, BOX, RANK);
 
     /** Whether {@code tag} is one of ours, a {@code ror.*} tag of any kind. */
     public static boolean ours(String tag) { return tag.startsWith(PREFIX); }

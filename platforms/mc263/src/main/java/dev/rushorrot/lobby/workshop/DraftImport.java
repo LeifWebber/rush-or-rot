@@ -3,6 +3,7 @@ package dev.rushorrot.lobby.workshop;
 import dev.rushorrot.core.lobby.plan.Box;
 import dev.rushorrot.core.lobby.plan.BuildManifest;
 import dev.rushorrot.core.lobby.plan.Cell;
+import dev.rushorrot.core.lobby.plan.Figure;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.PackBiomes;
 import dev.rushorrot.core.lobby.plan.PackEnvironment;
@@ -104,7 +105,8 @@ final class DraftImport {
             var central = pack.plan().points(LobbyFunction.LANDING_CENTRAL);
             var bounds = pack.manifest().bounds();
             // Packs keep absolute coordinates, so the range follows the lobby rather than the origin.
-            var blocks = tiles(new ArrayList<>(pack.tiles().entrySet()), bounds, central.isEmpty() ? null : central.getFirst(), horizontalCenter(bounds), List.of(), List.of(), pack.manifest());
+            var blocks = tiles(new ArrayList<>(pack.tiles().entrySet()), bounds, central.isEmpty() ? null : central.getFirst(), horizontalCenter(bounds), List.of(), List.of(), pack.manifest(),
+                    pack.plan().figures());
             return withEnvironment(withMaps(blocks, pack.maps(), pack.tiles().values()), pack.environment(), level -> pack.biomes());
         };
     }
@@ -145,7 +147,7 @@ final class DraftImport {
             var remarks = new ArrayList<>(structure.notes());
             remarks.addAll(FileEntities.remarks(entitiesBefore, FileEntities.census(tiles.stream().map(Map.Entry::getValue).toList())));
             var bounds = new Box(at, at.offset(structure.sizeX() - 1, structure.sizeY() - 1, structure.sizeZ() - 1));
-            var blocks = tiles(tiles, bounds, null, null, remarks, unknown, null);
+            var blocks = tiles(tiles, bounds, null, null, remarks, unknown, null, List.of());
             if (manifest == null) return blocks;
             var declared = manifest.environment();
             var content = manifested(blocks, tiles, manifest, at, mistake, environment);
@@ -288,13 +290,14 @@ final class DraftImport {
     }
 
     private static Content tiles(List<Map.Entry<TileKey, CompoundTag>> tiles, Box bounds, Point entry, Cell center, List<String> remarks, List<ImportIssue> issues,
-                                 PackManifest manifest) {
+                                 PackManifest manifest, List<Figure> figures) {
         return new Content() {
             public Box bounds() { return bounds; }
             public int steps() { return tiles.size(); }
             public void place(ServerLevel level, int index) {
                 var tile = tiles.get(index);
-                PackPlacer.place(level, tile.getKey(), tile.getValue(), bounds);
+                // A figure the pack's publish found only then keeps that player, as the pack shows it (design 自定义假人 3).
+                for (var entity : PackPlacer.place(level, tile.getKey(), tile.getValue(), bounds)) StandDialog.rememberPublished(entity, figures);
             }
             public Point entry() { return entry; }
             public Cell center() { return center; }

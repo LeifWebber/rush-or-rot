@@ -4,9 +4,13 @@ import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import io.netty.buffer.Unpooled;
+import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.world.item.ItemStack;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -62,14 +66,44 @@ public final class ItemLooks {
         return null;
     }
 
-    /** What {@link #encode} wrote; an empty stack for {@code null} or anything unreadable, never an exception. */
+    /**
+     * What {@link #encode} wrote; an empty stack for {@code null} or anything unreadable, never an exception, nor a stack
+     * overflow from a text nested too deep.
+     */
     public static ItemStack decode(String text, HolderLookup.Provider registries) {
         if (text == null || text.isEmpty()) return ItemStack.EMPTY;
         try {
             return ItemStack.CODEC.parse(registries.createSerializationContext(JsonOps.INSTANCE), JsonParser.parseString(text))
                     .result().orElse(ItemStack.EMPTY);
-        } catch (RuntimeException unreadable) {
+        } catch (RuntimeException | StackOverflowError unreadable) {
             return ItemStack.EMPTY;
+        }
+    }
+
+    /**
+     * {@code stack} as every viewer can be sent it, for an item from someone else's hands (a pack, a marker): without
+     * a trim that defines its material or pattern inline rather than naming the registry's (an inline one carries its
+     * own description, a full text component a click event could hide in), and only if vanilla's own network codec
+     * for an item ({@link ItemStack#OPTIONAL_STREAM_CODEC}, which the equipment packet writes with) writes it and reads
+     * it back whole. The item codec stores what the network refuses (a {@code custom_model_data} string over 32767
+     * characters, a {@code profile} with more than 16 properties under one name, ...), and a packet that fails to
+     * write drops every viewer it is sent to. An empty stack for one that cannot be sent; never an exception.
+     */
+    public static ItemStack sendable(ItemStack stack, RegistryAccess registries) {
+        if (stack.isEmpty()) return ItemStack.EMPTY;
+        var sent = stack.copy();
+        var trim = sent.get(DataComponents.TRIM);
+        if (trim != null && !(trim.material() instanceof Holder.Reference<?> && trim.pattern() instanceof Holder.Reference<?>))
+            sent.remove(DataComponents.TRIM);
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
+        try {
+            ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, sent);
+            ItemStack.OPTIONAL_STREAM_CODEC.decode(buffer);
+            return buffer.isReadable() ? ItemStack.EMPTY : sent;
+        } catch (RuntimeException | StackOverflowError unsendable) {
+            return ItemStack.EMPTY;
+        } finally {
+            buffer.release();
         }
     }
 

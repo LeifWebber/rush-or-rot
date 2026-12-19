@@ -14,7 +14,7 @@ class LobbyFunctionTest {
                 PODIUM, ARCHIVE_SLOT, ARCHIVE_PREV, ARCHIVE_NEXT, ARCHIVE_INDEX, MOD_AUTHOR_SLOT);
         assertEquals(withoutStandIn, EnumSet.copyOf(Arrays.stream(values())
                 .filter(f -> f.required() && f.fallback() == Fallback.NONE).toList()));
-        assertEquals(31, values().length);
+        assertEquals(32, values().length);
     }
     @Test void idsAreUniqueAndRoundTrip() {
         var ids = new HashSet<String>();

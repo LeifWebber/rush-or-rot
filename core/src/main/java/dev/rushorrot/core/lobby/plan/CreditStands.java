@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * The credit stands (design 作者展位 3.1, 4): the pack's authors ({@link LobbyFunction#AUTHOR_SLOT}) and co-authors
@@ -18,10 +19,22 @@ public final class CreditStands {
             LobbyFunction.MOD_AUTHOR_SLOT);
 
     /**
-     * The mod's author, on every {@link LobbyFunction#MOD_AUTHOR_SLOT} whatever the pack credits. Known by account
-     * alone, never by a stored UUID or skin: the camp looks the account up for the skin it has now.
+     * The person stands a builder styles one by one ({@link StandStyle}, {@link LobbyPlan#standStyles}); the mod
+     * author's stand is styled in code and takes no settings.
      */
-    public static final Credit MOD_AUTHOR = new Credit("3Leaves", "3Leaves", null, null);
+    public static final List<LobbyFunction> STYLED_FUNCTIONS = List.of(LobbyFunction.AUTHOR_SLOT, LobbyFunction.COAUTHOR_SLOT,
+            LobbyFunction.FIGURE_SLOT);
+
+    /**
+     * The mod's author, on every {@link LobbyFunction#MOD_AUTHOR_SLOT} whatever the pack credits, fixed in code (design
+     * 自定义假人 5): found by UUID like anyone a pack credits, never with a stored skin, so the camp always looks up the
+     * one they have now. Their page's text follows the mod's introduction, and its buttons lead to them.
+     */
+    public static final Credit MOD_AUTHOR = new Credit("3Leaves", "3Leaves", UUID.fromString("ea28bfd2-7312-44eb-b95d-836259fb0d49"), null,
+            new PersonPage("感谢游玩，喜欢的话可以关注一下作者 B 站，或者给 Github 项目点个 Star 嘞", List.of(
+                    PageButton.url("个人网站", "https://oksanye.com"),
+                    PageButton.url("B 站主页", "https://space.bilibili.com/515054976"),
+                    PageButton.url("GitHub", "https://github.com/LeifWebber/rush-or-rot"))));
 
     /**
      * {@code stands} of one function in the order the credits fill them: the archive's order without ranks

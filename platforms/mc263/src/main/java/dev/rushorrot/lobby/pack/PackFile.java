@@ -154,6 +154,16 @@ public final class PackFile {
     }
 
     /**
+     * Why a {@code pack.json} of {@code bytes} cannot be written, as a failed publish says it; null when it fits what
+     * {@link #read} accepts ({@link #MAX_MANIFEST_BYTES}).
+     */
+    static String manifestTooBig(long bytes) {
+        if (bytes <= MAX_MANIFEST_BYTES) return null;
+        return "pack.json 有 " + (bytes + 1023) / 1024 + " KB，超过上限 " + MAX_MANIFEST_BYTES / 1024 + " KB（1 MB），装的时候会读不出来；"
+                + "请减少假人和作者展位照抄的装备，或者说明页面里的文字";
+    }
+
+    /**
      * Writes atomically: a temporary file in the target's directory, forced to disk, then moved over the target.
      * Entry order, timestamps and compression are fixed, so equal content gives byte-identical files.
      */
@@ -173,6 +183,9 @@ public final class PackFile {
         var directory = target.getParent();
         Files.createDirectories(directory);
         byte[] manifestBytes = LobbyPlanJson.write(LobbyPlanJson.packToJson(manifest, plan, environment)).getBytes(StandardCharsets.UTF_8);
+        // A pack that reading would refuse is never written: the stands' gear and pages are what make pack.json grow.
+        var tooBig = manifestTooBig(manifestBytes.length);
+        if (tooBig != null) throw new IOException(tooBig);
         Path temporary = Files.createTempFile(directory, target.getFileName().toString(), ".tmp");
         boolean moved = false;
         try {

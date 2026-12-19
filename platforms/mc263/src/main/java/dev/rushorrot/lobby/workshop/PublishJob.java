@@ -1,6 +1,6 @@
 package dev.rushorrot.lobby.workshop;
 
-import dev.rushorrot.core.lobby.plan.Credit;
+import dev.rushorrot.core.lobby.plan.ExternalLinks;
 import dev.rushorrot.core.lobby.plan.PackCredits;
 import dev.rushorrot.core.lobby.plan.PackIds;
 import dev.rushorrot.core.lobby.plan.PackLook;
@@ -18,7 +18,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -37,11 +36,11 @@ import net.minecraft.world.BossEvent;
  * its name at version 1. Any failure, or the draft being deleted, ends the job and drops its chunk tickets. A finished
  * job keeps only its outcome (the problems as text and the file written), not the build and its captured blocks.
  *
- * <p>Credits (design 作者展位 2.3): the draft's participants are found among them at once
- * ({@link DraftCredits#matchParticipants}); whoever is left without a UUID but has a player name is looked up
- * ({@link ProfileLookup#byNames}) while the draft loads and is scanned, and the write waits for that, at most
- * {@link ProfileLookup#TOTAL_SECONDS}. Anybody still not found is credited all the same, without a skin
- * ({@link #unfound}); a player found under two lines keeps only the first, authors first ({@link DraftCredits#published}).
+ * <p>Credits and custom figures (design 作者展位 2.3, 自定义假人 3): once the scan has read the figures off their
+ * markers, both are found among the draft's participants and whoever is left is looked up in one batch
+ * ({@link PublishIdentities}, {@link ProfileLookup#find}) while the tiles are captured; the write waits for that, at
+ * most {@link ProfileLookup#TOTAL_SECONDS}. Anybody still not found is published all the same, without a skin
+ * ({@link #unfound}); a player credited under two lines keeps only the first, authors first ({@link DraftCredits#published}).
  */
 final class PublishJob {
     enum Stage { LOADING, SCANNING, CAPTURING, WRITING, DONE, FAILED }
@@ -68,10 +67,17 @@ final class PublishJob {
     /** What the manifest says, as the draft was when the job started. */
     private final String name, packId;
     private final PackLook look;
-    /** The credits as the draft's participants identify them, then as the lookup found the rest ({@link #write}). */
+    /** The credits as the draft had them when the job started, then as published ({@link #write}). */
     private PackCredits credits;
-    /** The lookup of every credit {@link #credits} could not identify, by lower-cased account. */
-    private final CompletableFuture<Map<String, ProfileLookup.Found>> lookups;
+    /** Who took part in the draft, found among the credits and the figures first. */
+    private final List<DraftCredits.Contributor> participants;
+    private final ProfileLookup lookup;
+    /** The credits and figures as the participants identify them, once the scan read the figures; then as published. */
+    private PublishIdentities identities;
+    /** The figures as the scan read them off their markers; empty until it has. */
+    private List<dev.rushorrot.core.lobby.plan.Figure> scannedFigures = List.of();
+    /** The batch looking up whoever {@link #identities} could not identify; null until the scan is done. */
+    private CompletableFuture<ProfileLookup.Answers> lookups;
     /** The version to try first; a version the library already holds is skipped. */
     private final int firstVersion;
     /** The pack library, where the ids and versions already taken are read from. */
@@ -84,9 +90,9 @@ final class PublishJob {
         this.draftId = draft.id();
         this.publisher = publisher;
         this.name = draft.name();
-        this.credits = DraftCredits.matchParticipants(draft.credited(), draft.contributors());
-        this.lookups = lookup.byNames(credits.all().stream()
-                .filter(c -> c.id() == null && Credit.isPlayerName(c.account())).map(Credit::account).toList());
+        this.credits = draft.credited();
+        this.participants = draft.contributors();
+        this.lookup = lookup;
         this.look = draft.look();
         var continued = draft.continuedPackId();
         this.packId = continued != null ? continued : freshId(draft.name(), packs);
@@ -116,11 +122,21 @@ final class PublishJob {
     /** The credits the pack was written with, ids and skins found; final once the job is {@link Stage#WRITING}. */
     PackCredits credits() { return credits; }
 
-    /** Who the written pack credits without a player found for them, as {@code 阿明（@AMing2024）}: they show the default skin. */
-    List<String> unfound() {
-        return credits.all().stream().filter(c -> c.id() == null)
-                .map(c -> c.account() == null ? c.name() : c.name() + "（@" + c.account() + "）").toList();
-    }
+    /** Who the written pack shows without a player found for them ({@link PublishIdentities#unfound}): they show the default skin. */
+    List<String> unfound() { return identities == null ? List.of() : identities.unfound(); }
+
+    /** The custom figures the pack was written with, the players found for them included; final once the job is {@link Stage#WRITING}. */
+    List<dev.rushorrot.core.lobby.plan.Figure> figures() { return identities == null ? List.of() : identities.figures(); }
+
+    /**
+     * Those of {@link #figures} whose markers knew no player and the publish found one for
+     * ({@link PublishIdentities#foundSince}); final once the job is {@link Stage#WRITING}.
+     */
+    List<dev.rushorrot.core.lobby.plan.Figure> figuresFound() { return PublishIdentities.foundSince(scannedFigures, figures()); }
+
+    /** The web addresses the written pack's pages open ({@link ExternalLinks}); empty until it is written. */
+    List<String> links() { return links; }
+    private List<String> links = List.of();
 
     /**
      * The file the draft's next publish writes when it continues a pack: {@link Draft#continuedPackId} at the first
@@ -172,12 +188,14 @@ final class PublishJob {
                     return;
                 }
                 build.tick();
+                // Who the figures are is known once the scan is done; the lookup runs while the tiles are captured.
+                if (lookups == null && build.scan() != null && build.stage() != PackBuild.Stage.FAILED) startLookups(build.scan().plan().figures());
                 switch (build.stage()) {
                     case LOADING -> { }
                     case SCANNING -> stage = Stage.SCANNING;
                     case CAPTURING -> stage = Stage.CAPTURING;
-                    // The credits' lookup has its own time limit, so this waits at most that long.
-                    case CAPTURED -> { if (lookups.isDone()) write(); }
+                    // The lookup has its own time limit, so this waits at most that long.
+                    case CAPTURED -> { if (lookups != null && lookups.isDone()) write(); }
                     case FAILED -> fail(null);
                 }
             }
@@ -195,11 +213,21 @@ final class PublishJob {
         }
     }
 
+    /** Finds the credits and {@code figures} among the participants and starts looking up the rest, all in one batch. */
+    private void startLookups(List<dev.rushorrot.core.lobby.plan.Figure> figures) {
+        scannedFigures = figures;
+        identities = PublishIdentities.of(credits, figures, participants);
+        lookups = lookup.find(identities.names(), identities.ids());
+    }
+
     /** Writes the captured pack on the IO thread. */
     private void write() {
-        var found = lookups.join();
-        credits = DraftCredits.published(new PackCredits(identify(credits.authors(), found), identify(credits.coauthors(), found)));
-        var captured = build.captured();
+        identities = identities.identified(lookups.join());
+        credits = identities.credits();
+        var scanned = build.captured();
+        var captured = new PackBuild.Captured(scanned.plan().withFigures(identities.figures()), scanned.bounds(), scanned.environment(),
+                scanned.biomes(), scanned.maps(), scanned.tiles());
+        links = ExternalLinks.of(credits, captured.plan());
         var created = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
         next(Stage.WRITING);
         writing = CompletableFuture.supplyAsync(() -> {
@@ -220,14 +248,6 @@ final class PublishJob {
         }, io);
     }
 
-    /** {@code credits} with whom the lookup found filled in. */
-    private static List<Credit> identify(List<Credit> credits, Map<String, ProfileLookup.Found> found) {
-        return credits.stream().map(c -> {
-            var player = c.id() != null || c.account() == null ? null : found.get(c.account().toLowerCase(java.util.Locale.ROOT));
-            return player == null ? c : c.withIdentity(player.id(), player.skin() != null ? player.skin() : c.skin());
-        }).toList();
-    }
-
     void cancel() {
         if (!finished()) finish(Stage.FAILED);
     }
@@ -235,7 +255,7 @@ final class PublishJob {
     /** For the bar and the menu. */
     String progress() {
         return switch (stage) {
-            case LOADING, SCANNING, CAPTURING -> build.stage() == PackBuild.Stage.CAPTURED ? "查找署名的玩家" : build.progress();
+            case LOADING, SCANNING, CAPTURING -> build.stage() == PackBuild.Stage.CAPTURED ? "查找署名和假人的玩家" : build.progress();
             case WRITING -> "写入文件";
             case DONE -> "完成";
             case FAILED -> "失败";

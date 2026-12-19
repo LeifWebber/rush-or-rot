@@ -164,6 +164,11 @@ public final class MarkerScan {
         final List<TextSlot> texts = new ArrayList<>();
         final Map<LobbyFunction, List<Seat>> seats = new EnumMap<>(LobbyFunction.class);
         final Map<Point, Integer> archiveRanks = new HashMap<>();
+        /** The person stands' settings from their markers ({@link StandData}): non-default styles, and who each figure shows. */
+        final Map<Point, StandStyle> standStyles = new HashMap<>();
+        final List<Figure> figures = new ArrayList<>();
+        /** The person stands whose marker's settings were read, by function and point ({@link #stand}). */
+        final Set<Map.Entry<LobbyFunction, Point>> stands = new HashSet<>();
         /** Which function each bed seat went to, by head: a bed is one seat, whichever half its marker names. */
         final Map<Cell, LobbyFunction> beds = new HashMap<>();
         Box bounds;
@@ -219,7 +224,7 @@ public final class MarkerScan {
             current = null;
             // zone() reports empty floors where their markers stand; the validator need not repeat them unplaced.
             if (preview) {
-                var plan = new LobbyPlan(bounds == null ? new Box(area.min(), area.min()) : bounds, triggers, models, points, zones, altarLights, texts, seats, archiveRanks);
+                var plan = new LobbyPlan(bounds == null ? new Box(area.min(), area.min()) : bounds, triggers, models, points, zones, altarLights, texts, seats, archiveRanks, standStyles, figures);
                 problems.addAll(LobbyPlanValidator.validate(plan, Integer.MAX_VALUE, true));
                 problems.removeIf(p -> p.kind() == ProblemKind.BOUNDS);
                 return new ScanResult(plan, problems, null);
@@ -228,7 +233,7 @@ public final class MarkerScan {
                 problems.add(Problem.error(ProblemKind.BOUNDS, null, null, "范围内什么都没有：没有方块，也没有标记"));
                 return new ScanResult(null, problems, null);
             }
-            var plan = new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, seats, archiveRanks);
+            var plan = new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, seats, archiveRanks, standStyles, figures);
             problems.addAll(LobbyPlanValidator.validate(plan, maxHorizontalSize, true));
             return new ScanResult(plan, problems, bounds);
         }
@@ -278,7 +283,7 @@ public final class MarkerScan {
                 include(at.cell());
                 switch (MarkerTags.parseMarker(tags)) {
                     case MarkerTags.Failed failed -> markerError(null, at.cell(), failed.errors());
-                    case MarkerTags.Ok ok -> marker(ok.spec(), at);
+                    case MarkerTags.Ok ok -> marker(ok.spec(), at, entity);
                 }
                 return;
             }
@@ -312,13 +317,14 @@ public final class MarkerScan {
             }
         }
 
-        void marker(MarkerSpec spec, Point at) {
+        void marker(MarkerSpec spec, Point at, Entity entity) {
             var f = spec.function();
             switch (spec.binding()) {
                 case POINT -> {
                     PlanWorldChecks.standing(level, f, at, Severity.ERROR).ifPresent(problems::add);
                     points.computeIfAbsent(f, k -> new ArrayList<>()).add(at);
                     if (spec.rank() != 0) archiveRanks.put(at, spec.rank());
+                    if (CreditStands.STYLED_FUNCTIONS.contains(f)) stand(f, at, StandData.of(entity));
                 }
                 case MODEL -> {
                     // Models are packet entities and show even when blocked, so a bad spot only looks wrong.
@@ -328,6 +334,17 @@ public final class MarkerScan {
                 case CLICK, BLOCK, TEXT, SEAT -> boundBlock(spec, at);
                 case ZONE -> zone(spec, at);
             }
+        }
+
+        /**
+         * A person stand's settings from its marker. The plan keeps one style and one figure per point, so of two markers
+         * of one function on exactly the same point only the first's settings count, style and figure alike; the second's
+         * are ignored whole rather than mixed in. The point itself is still listed twice, as for any other function.
+         */
+        void stand(LobbyFunction f, Point at, StandData data) {
+            if (!stands.add(Map.entry(f, at))) return;
+            if (!data.style().isDefault()) standStyles.putIfAbsent(at, data.style());
+            if (f == LobbyFunction.FIGURE_SLOT && data.givesSomebody()) figures.add(data.figure(at));
         }
 
         void boundBlock(MarkerSpec spec, Point at) {

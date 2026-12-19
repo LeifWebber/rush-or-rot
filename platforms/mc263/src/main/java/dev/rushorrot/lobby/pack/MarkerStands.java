@@ -1,6 +1,7 @@
 package dev.rushorrot.lobby.pack;
 
 import dev.rushorrot.core.lobby.plan.Binding;
+import dev.rushorrot.core.lobby.plan.Figure;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.MarkerSpec;
 import dev.rushorrot.core.lobby.plan.MarkerTags;
@@ -124,19 +125,34 @@ public final class MarkerStands {
      */
     public static String title(MarkerSpec spec) { return name(spec) + FunctionGuide.formLabel(spec); }
 
-    /** Gives {@code stand} the name and head item {@code spec} calls for, after its tags changed (a rank, design 4.6). */
+    /**
+     * What {@code stand}, a marker of {@code spec}, is called: its {@link #title}, and for a custom figure the title of
+     * who it shows ({@link StandData}, design 自定义假人 6.1): {@code 【自定义假人】小叶}.
+     */
+    public static String title(ArmorStand stand, MarkerSpec spec) {
+        if (spec.function() != LobbyFunction.FIGURE_SLOT) return title(spec);
+        return title(spec) + Figure.title(StandData.of(stand).who());
+    }
+
+    /**
+     * Gives {@code stand} the name and head item {@code spec} calls for, after its tags changed (a rank, design 4.6) or,
+     * on a custom figure, after who it shows changed.
+     */
     public static void restyle(ArmorStand stand, MarkerSpec spec) {
-        stand.setCustomName(Component.literal(title(spec)));
+        stand.setCustomName(Component.literal(title(stand, spec)));
         stand.setItemSlot(EquipmentSlot.HEAD, new ItemStack(icon(spec)));
     }
 
     /**
      * {@link #restyle}s {@code stand} when its name or head is not what {@code spec} calls for now: a marker placed
-     * before the look of its function or form changed.
+     * before the look of its function or form changed. Called every tick, so a custom figure's name is only checked to
+     * start as its function's: reading who it shows means copying its data, and whatever changes that restyles it.
      */
     public static void refresh(ArmorStand stand, MarkerSpec spec) {
         var name = stand.getCustomName();
-        if (name == null || !name.getString().equals(title(spec)) || !stand.getItemBySlot(EquipmentSlot.HEAD).is(icon(spec))) restyle(stand, spec);
+        var title = title(spec);
+        boolean named = name != null && (spec.function() == LobbyFunction.FIGURE_SLOT ? name.getString().startsWith(title) : name.getString().equals(title));
+        if (!named || !stand.getItemBySlot(EquipmentSlot.HEAD).is(icon(spec))) restyle(stand, spec);
     }
 
     /** The marker's entity data without {@code id}; {@link TypedEntityData} carries the type separately. */
@@ -242,6 +258,8 @@ public final class MarkerStands {
             case COAUTHOR_SLOT -> Items.PAPER;
             // The mod is the enchantment every lobby is cast with.
             case MOD_AUTHOR_SLOT -> Items.ENCHANTED_BOOK;
+            // A scarecrow: anybody at all, dressed as the builder likes. The armor stand is the display slot's.
+            case FIGURE_SLOT -> Items.CARVED_PUMPKIN;
         };
     }
 }

@@ -119,7 +119,7 @@ class MarkerTagsTest {
         assertTrue(MarkerTags.trigger(tags("ror.fn.assembly", "ror.native-body"), true).isEmpty());
     }
     @Test void lobbyBindingTagsAreTheMarkersAndTheirPrefixes() {
-        for (var tag : List.of("ror.marker", "ror.fn.assembly", "ror.as.click", "ror.shape.box", "ror.mat.minecraft+stone", "ror.box.1.1.1"))
+        for (var tag : List.of("ror.marker", "ror.fn.assembly", "ror.as.click", "ror.shape.box", "ror.mat.minecraft+stone", "ror.box.1.1.1", "ror.rank.2"))
             assertTrue(MarkerTags.lobbyBinding(tag), tag);
         for (var tag : List.of("ror.native-body", "ror.summon-owner=abc", "ror.foo", "ror.markers", "fn.assembly", "ror"))
             assertFalse(MarkerTags.lobbyBinding(tag), tag);

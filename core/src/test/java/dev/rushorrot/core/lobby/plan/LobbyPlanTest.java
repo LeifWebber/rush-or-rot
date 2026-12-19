@@ -20,6 +20,8 @@ class LobbyPlanTest {
         final List<TextSlot> texts = new ArrayList<>();
         final Map<LobbyFunction, List<Seat>> seats = new EnumMap<>(LobbyFunction.class);
         final Map<Point, Integer> archiveRanks = new HashMap<>();
+        final Map<Point, StandStyle> standStyles = new HashMap<>();
+        final List<Figure> figures = new ArrayList<>();
 
         Draft() {
             zone(ASSEMBLY, Zone.box(new Cell(0, 64, -16), 3, 2, 3));
@@ -60,7 +62,7 @@ class LobbyPlanTest {
             var cell = new Cell(x, 65, 1);
             triggers.add(new Trigger(f, cell, id, new Point(x + .5, 65, 1.5, 0)));
         }
-        LobbyPlan build() { return new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, seats, archiveRanks); }
+        LobbyPlan build() { return new LobbyPlan(bounds, triggers, models, points, zones, altarLights, texts, seats, archiveRanks, standStyles, figures); }
         List<Problem> problems() { return LobbyPlanValidator.validate(build(), 256); }
     }
 

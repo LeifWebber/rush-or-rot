@@ -4,6 +4,7 @@ import dev.rushorrot.core.lobby.plan.Credit;
 import dev.rushorrot.core.lobby.plan.PackCredits;
 import dev.rushorrot.core.lobby.plan.PackLook;
 import dev.rushorrot.core.lobby.plan.PackManifest;
+import dev.rushorrot.core.lobby.plan.PersonPage;
 import dev.rushorrot.dialog.DialogClicks;
 import dev.rushorrot.dialog.DialogText;
 import dev.rushorrot.lobby.pack.PackIcons;
@@ -117,14 +118,16 @@ final class LobbyInfoPages {
      * @param nickname in the nickname box
      * @param account  in the player name box
      * @param author   the role selected
+     * @param page     what right-clicking their stand adds (design 自定义假人 4); null while adding
      */
-    record Person(boolean adding, String nickname, String account, boolean author, String error) {}
+    record Person(boolean adding, String nickname, String account, boolean author, PersonPage page, String error) {}
 
     static MultiActionDialog person(Person state) {
         var lines = new ArrayList<Component>();
         if (state.error() != null) lines.add(refusal(state.error()));
         lines.add(note("示例：昵称填 ").append(value("三葉Leaves")).append(note("，游戏 ID 填 ")).append(value("3Leaves")));
         lines.add(note("游戏 ID 留空就用默认皮肤；昵称留空就显示游戏 ID。"));
+        if (state.page() != null) lines.add(note("说明页面（右键这位的展位时接在大厅介绍后面）：").append(value(StandPages.pageLine(state.page()))));
         var inputs = List.of(
                 new Input(NICKNAME, new TextInput(WIDTH, Component.literal("昵称（显示给玩家看的）"), true, clamp(state.nickname(), NICKNAME_LENGTH), NICKNAME_LENGTH, Optional.empty())),
                 new Input(ACCOUNT, new TextInput(WIDTH, Component.literal("游戏 ID，用于对应皮肤"), true, clamp(state.account(), ACCOUNT_LENGTH), ACCOUNT_LENGTH, Optional.empty())),
@@ -136,18 +139,20 @@ final class LobbyInfoPages {
         if (!state.adding()) {
             buttons.add(button("往前挪一位", "person-forward"));
             buttons.add(button("移除这位", "person-remove"));
+            buttons.add(button("说明页面…", "person-page"));
         }
         return dialog(state.adding() ? "添加署名" : "修改署名", List.of(text(lines)), inputs, buttons, button("返回", "list"), 2);
     }
 
     /** The last look before publishing: everything the pack will say about itself. */
-    static MultiActionDialog confirm(String name, PackLook look, PackCredits credits, String publishAs, long warnings) {
+    static MultiActionDialog confirm(String name, PackLook look, PackCredits credits, String publishAs, long warnings, int links) {
         var lines = new ArrayList<Component>();
         lines.add(note("大厅名 ").append(value(name)));
         lines.add(note("发布为 ").append(value(publishAs)));
         lines.addAll(creditLines(credits));
         var description = look.description() == null ? null : look.description().lines().filter(line -> !line.isBlank()).findFirst().orElse("").strip();
         lines.add(description == null ? reminder("还没写简介") : note("简介 ").append(value(cut(description, SHOWN_DESCRIPTION))));
+        if (links > 0) lines.add(note("说明页面里带 ").append(value(links + " 个外部链接")).append(note("，装这个大厅的服主会看到")));
         if (warnings > 0) lines.add(reminder("另有 " + warnings + " 条提醒，不影响发布"));
         lines.add(note("发布要花一点时间，完成后聊天栏会通知。"));
         return dialog("确认发布", List.of(icon(look, "图标：" + iconName(look)), text(lines)), List.of(),
@@ -182,7 +187,7 @@ final class LobbyInfoPages {
         return new ItemBody(ItemStackTemplate.fromNonEmptyStack(stack), Optional.of(DialogText.beside(note(caption), WIDTH - 24)), false, false, 16, 16);
     }
 
-    private static DialogBody text(List<Component> lines) {
+    static DialogBody text(List<Component> lines) {
         var body = Component.empty();
         for (int i = 0; i < lines.size(); i++) {
             if (i > 0) body.append("\n");
@@ -191,13 +196,13 @@ final class LobbyInfoPages {
         return new PlainMessage(body, WIDTH);
     }
 
-    private static MutableComponent note(String text) { return Component.literal(text).withStyle(ChatFormatting.GRAY); }
-    private static MutableComponent value(String text) { return Component.literal(text).withStyle(ChatFormatting.WHITE); }
-    private static MutableComponent reminder(String text) { return Component.literal(text).withStyle(ChatFormatting.YELLOW); }
-    private static MutableComponent refusal(String text) { return Component.literal(text).withStyle(ChatFormatting.RED); }
+    static MutableComponent note(String text) { return Component.literal(text).withStyle(ChatFormatting.GRAY); }
+    static MutableComponent value(String text) { return Component.literal(text).withStyle(ChatFormatting.WHITE); }
+    static MutableComponent reminder(String text) { return Component.literal(text).withStyle(ChatFormatting.YELLOW); }
+    static MutableComponent refusal(String text) { return Component.literal(text).withStyle(ChatFormatting.RED); }
 
     /** {@code text} cut to what a box of {@code length} UTF-16 units may start with: vanilla refuses a longer initial value. */
-    private static String clamp(String text, int length) {
+    static String clamp(String text, int length) {
         if (text.length() <= length) return text;
         return text.substring(0, Character.isHighSurrogate(text.charAt(length - 1)) ? length - 1 : length);
     }

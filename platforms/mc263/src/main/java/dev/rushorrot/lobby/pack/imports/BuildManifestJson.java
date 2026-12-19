@@ -8,11 +8,17 @@ import dev.rushorrot.core.lobby.plan.Binding;
 import dev.rushorrot.core.lobby.plan.BlockStateString;
 import dev.rushorrot.core.lobby.plan.BuildManifest;
 import dev.rushorrot.core.lobby.plan.Cell;
+import dev.rushorrot.core.lobby.plan.Credit;
+import dev.rushorrot.core.lobby.plan.CreditStands;
+import dev.rushorrot.core.lobby.plan.Figure;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.MarkerSpec;
 import dev.rushorrot.core.lobby.plan.MarkerTags;
 import dev.rushorrot.core.lobby.plan.PackBiomes;
 import dev.rushorrot.core.lobby.plan.PackEnvironment;
+import dev.rushorrot.core.lobby.plan.StandLook;
+import dev.rushorrot.core.lobby.plan.StandPose;
+import dev.rushorrot.core.lobby.plan.StandStyle;
 import dev.rushorrot.core.lobby.plan.ZoneShape;
 import dev.rushorrot.core.lobby.workshop.DraftDayCycle;
 import dev.rushorrot.lobby.pack.PackException;
@@ -184,7 +190,10 @@ public final class BuildManifestJson {
                     throw new Malformed("yaw 应当是数字");
                 yaw = e.getAsFloat();
             }
-            return new BuildManifest.Marker(spec(function, binding, o), at, yaw);
+            var spec = spec(function, binding, o);
+            var style = style(function, o);
+            var figure = figure(function, o);
+            return new BuildManifest.Marker(spec, at, yaw, style, figure == null ? null : figure.who(), figure == null ? "" : figure.detail());
         } catch (Malformed e) {
             throw new Malformed(where + "：" + e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -223,6 +232,54 @@ public final class BuildManifestJson {
             }
         };
     }
+
+    /**
+     * A person stand's optional {@code look}, {@code hittable} and {@code pose} (design 自定义假人 6.4); only the stands
+     * of {@link CreditStands#STYLED_FUNCTIONS} take them. Gear cannot be written here.
+     */
+    private static StandStyle style(LobbyFunction function, JsonObject o) throws Malformed {
+        if (!o.has("look") && !o.has("hittable") && !o.has("pose")) return StandStyle.DEFAULT;
+        if (!CreditStands.STYLED_FUNCTIONS.contains(function))
+            throw new Malformed("只有" + styledNames() + "才能带 look、hittable、pose");
+        var style = StandStyle.DEFAULT;
+        if (o.has("look")) {
+            var id = string(o.get("look"), "look");
+            style = style.withLook(StandLook.byId(id).orElseThrow(() -> new Malformed("look 应当是 "
+                    + String.join("、", Arrays.stream(StandLook.values()).map(l -> l.id).toList()) + " 之一：" + id)));
+        }
+        style = style.withHittable(bool(o, null, "hittable", style.hittable()));
+        if (o.has("pose")) {
+            var id = string(o.get("pose"), "pose");
+            style = style.withPose(StandPose.byId(id).orElseThrow(() -> new Malformed("pose 应当是 "
+                    + String.join("、", Arrays.stream(StandPose.values()).map(p -> p.id).toList()) + " 之一：" + id)));
+        }
+        return style;
+    }
+
+    private static String styledNames() {
+        return String.join("、", CreditStands.STYLED_FUNCTIONS.stream().map(f -> f.displayName() + "（" + f.id() + "）").toList());
+    }
+
+    /**
+     * A custom figure's optional {@code account}, {@code name} and {@code detail} (design 自定义假人 6.4); null when the
+     * manifest gives none of them. Its page cannot be written here.
+     */
+    private static Person figure(LobbyFunction function, JsonObject o) throws Malformed {
+        if (!o.has("account") && !o.has("name") && !o.has("detail")) return null;
+        if (function != LobbyFunction.FIGURE_SLOT)
+            throw new Malformed("只有自定义假人（" + LobbyFunction.FIGURE_SLOT.id() + "）才能带 account、name、detail");
+        var account = o.has("account") ? string(o.get("account"), "account") : null;
+        if (account != null && !Credit.isAccount(account))
+            throw new Malformed("account 应当是最多 " + Credit.MAX_ACCOUNT_LENGTH + " 个字符、不含空白的游戏 ID：" + account);
+        var who = new Credit(o.has("name") ? string(o.get("name"), "name") : "", account, null, null);
+        var detail = o.has("detail") ? string(o.get("detail"), "detail") : "";
+        var problems = Figure.problems(who, detail);
+        if (!problems.isEmpty()) throw new Malformed(String.join("；", problems));
+        return new Person(who, detail);
+    }
+
+    /** Who a figure's marker shows, before it stands anywhere. */
+    private record Person(Credit who, String detail) {}
 
     /** An archive stand's {@code rank} (design 4.6), 0 when left out. */
     private static int rank(LobbyFunction function, JsonObject o) throws Malformed {

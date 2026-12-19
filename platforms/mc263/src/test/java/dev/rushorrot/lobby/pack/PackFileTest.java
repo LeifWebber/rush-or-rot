@@ -208,6 +208,12 @@ final class PackFileTest {
         assertTrue(reject(zip(List.of(Map.entry("pack.json", big)))).contains("1 MB"));
     }
 
+    @Test void aManifestReadingWouldRefuseIsNeverWritten() {
+        assertNull(PackFile.manifestTooBig(PackFile.MAX_MANIFEST_BYTES), "what reading accepts is written");
+        var message = PackFile.manifestTooBig(PackFile.MAX_MANIFEST_BYTES + 1);
+        assertTrue(message.contains("1025 KB") && message.contains("1024 KB") && message.contains("照抄的装备"), message);
+    }
+
     @Test void oversizedTileIsRejected() throws Exception {
         var tile = tile();
         tile.putByteArray("padding", new byte[PackFile.MAX_TILE_BYTES + 1]);

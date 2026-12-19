@@ -28,8 +28,11 @@ class CreditStandsTest {
         assertEquals(List.of(high, low), CreditStands.filled(LobbyFunction.MOD_AUTHOR_SLOT, List.of(low, high), PackCredits.EMPTY));
         assertEquals(CreditStands.MOD_AUTHOR, CreditStands.at(LobbyFunction.MOD_AUTHOR_SLOT, List.of(low, high), low, CREDITS));
         assertEquals("3Leaves", CreditStands.MOD_AUTHOR.account());
-        assertNull(CreditStands.MOD_AUTHOR.id(), "never a stored UUID: the account is looked up");
+        assertEquals(java.util.UUID.fromString("ea28bfd2-7312-44eb-b95d-836259fb0d49"), CreditStands.MOD_AUTHOR.id(), "fixed in code");
         assertNull(CreditStands.MOD_AUTHOR.skin(), "never a stored skin: the one it has now is looked up");
+        assertTrue(CreditStands.MOD_AUTHOR.page().problems().isEmpty(), "a page every pack check accepts");
+        assertEquals(List.of("https://oksanye.com", "https://space.bilibili.com/515054976", "https://github.com/LeifWebber/rush-or-rot"),
+                CreditStands.MOD_AUTHOR.page().links().stream().map(PageButton::value).toList());
     }
 
     @Test void warningsWhenCreditsAndStandsDoNotMatch() {

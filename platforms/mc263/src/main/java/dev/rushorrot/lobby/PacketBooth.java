@@ -30,7 +30,7 @@ import net.minecraft.world.entity.decoration.Mannequin;
  * soon as the player may no longer see the booths or a respawn may have taken the entities from their client
  * ({@link #prune}); taking them down for one player or everyone ({@link #remove}, {@link #clear}, {@link #close});
  * bringing a few stale stands a tick up to date in one bundle ({@link #rebuild}); the right click, checked like any use
- * of the records, and the left click, swallowed; the crosshair on a statue; and the replay's restatement. Each kind
+ * of the records, and the left click, swallowed and handed to the kind ({@link #strike}); the crosshair on a statue; and the replay's restatement. Each kind
  * keeps what its stands show, when they go stale, what a click opens and what else it sends every tick.
  *
  * <p>Server thread only, like {@link LobbyInteractions}, which ticks the kinds and routes clicks, departures and
@@ -47,7 +47,7 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
      * one of each. {@code subject} names a kind's part of a replay snapshot for a log line.
      */
     public enum Kind {
-        PODIUM("营地颁奖台"), ARCHIVE("营地档案馆雕像"), CREDITS("营地作者展位"), STAND_INS("营地替身");
+        PODIUM("营地颁奖台"), ARCHIVE("营地档案馆雕像"), CREDITS("营地人物展位"), STAND_INS("营地替身");
 
         private final String subject;
         Kind(String subject) { this.subject = subject; }
@@ -77,11 +77,11 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
         /** Forgets every entity, once the client has been told to remove them. */
         void forget() { model = null; plaque = null; }
 
-        /** Shows {@code model} under {@code plaque}, spawning both. */
+        /** Shows {@code model} under {@code plaque} (null for none), spawning both. */
         final void show(Mannequin model, BoothPlaque plaque, Consumer<Packet<? super ClientGamePacketListener>> spawn) {
             this.model = model; this.plaque = plaque;
             CampMannequins.spawn(model, spawn);
-            plaque.spawn(spawn);
+            if (plaque != null) plaque.spawn(spawn);
         }
     }
 
@@ -130,8 +130,11 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
 
     final LobbyInteractions router;
     private final Map<UUID, V> viewers = new HashMap<>();
-    /** Set once the interaction service has closed: a read or lookup still running is ignored when it answers. */
-    boolean closed;
+    /**
+     * Set once the interaction service has closed: a read or lookup still running is ignored when it answers. Volatile:
+     * the person stands' lookups read it on their own thread before asking the next question.
+     */
+    volatile boolean closed;
 
     PacketBooth(LobbyInteractions router) { this.router = router; }
 
@@ -141,7 +144,10 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
     /** A right click on {@code stand}'s statue that passed every check. */
     abstract void open(ServerPlayer observer, V viewer, S stand);
 
-    /** A left click on {@code stand}'s statue, which is swallowed either way; most kinds do nothing more. */
+    /**
+     * A left click on {@code stand}'s statue, which is swallowed either way and not yet checked: a kind that answers it
+     * checks it first. Most kinds do nothing more.
+     */
     void strike(ServerPlayer observer, V viewer, S stand) {}
 
     /** What a client must be told after every stand's entities to show what {@code viewer} is shown beyond them. */

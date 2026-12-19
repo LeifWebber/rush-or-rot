@@ -371,7 +371,7 @@ public final class Workshop {
     }
 
     /** A player left the server: the dialog they had open answers nothing any more. */
-    public static void disconnected(ServerPlayer player) { LobbyInfoDialog.forget(player); }
+    public static void disconnected(ServerPlayer player) { LobbyInfoDialog.forget(player); StandDialog.forget(player); }
 
     /** Sends a builder back to the lobby; {@code reason} is told to them when not null. */
     public void leave(ServerPlayer player, String reason) {
@@ -758,6 +758,7 @@ public final class Workshop {
                     drafts.put(id, updated);
                     persist(updated);
                 });
+                rememberPublished(id, job.figuresFound());
                 LOGGER.info("草稿 {} 已发布为 {}", id, file);
                 if (publisher != null) {
                     // Reminders first and the outcome with its install link last, so the link sits at the bottom of
@@ -767,13 +768,33 @@ public final class Workshop {
                         message.append(Notices.format("提醒（不影响发布）：\n· " + String.join("\n· ", PublishJob.shown(job.warnings())) + "\n"));
                     var unfound = job.unfound();
                     if (!unfound.isEmpty())
-                        message.append(Notices.format("这些署名没找到对应的玩家，会显示默认皮肤：" + String.join("、", unfound) + "\n"));
-                    message.append(Notices.format("草稿 " + Notices.key(name) + " 已发布为 " + Notices.key(file) + " ")).append(installLink(file));
+                        message.append(Notices.format("这些署名和假人没找到对应的玩家，会显示默认皮肤：" + String.join("、", unfound) + "\n"));
+                    var links = job.links().size();
+                    message.append(Notices.format("草稿 " + Notices.key(name) + " 已发布为 " + Notices.key(file)
+                            + (links > 0 ? "，带 " + links + " 个外部链接" : "") + " ")).append(installLink(file));
                     publisher.sendSystemMessage(message);
                 }
             } else if (publisher != null) {
                 Notices.personal(publisher, "草稿 " + Notices.key(name) + " 没能发布：\n· " + String.join("\n· ", PublishJob.shown(job.errors())));
             }
+        }
+    }
+
+    /**
+     * Writes the players a publish found for the draft's custom figures back onto their markers, as the credits are
+     * (design 自定义假人 3): a figure found only at publish then follows that player, as its marker does once found on
+     * saving. {@code figures} are only those found at this publish ({@link PublishJob#figuresFound}). Only a marker
+     * still on the figure's spot, still naming the same player and knowing none yet takes one
+     * ({@link StandDialog#rememberPublished}); one changed meanwhile is left alone, as is one whose chunk is not loaded.
+     */
+    private void rememberPublished(String id, List<dev.rushorrot.core.lobby.plan.Figure> figures) {
+        var level = level(id).orElse(null);
+        if (level == null || figures.isEmpty()) return;
+        for (var figure : figures) {
+            var at = figure.point();
+            var near = new net.minecraft.world.phys.AABB(at.x() - .5, at.y() - .5, at.z() - .5, at.x() + .5, at.y() + .5, at.z() + .5);
+            for (var stand : level.getEntitiesOfClass(net.minecraft.world.entity.decoration.ArmorStand.class, near, e -> true))
+                StandDialog.rememberPublished(stand, figures);
         }
     }
 

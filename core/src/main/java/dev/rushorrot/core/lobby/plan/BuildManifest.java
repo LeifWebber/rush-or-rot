@@ -25,13 +25,34 @@ public record BuildManifest(Cell origin, boolean updateShapes, List<Marker> mark
     /** Replaces the building file's extension: {@code camp.schem} goes with {@code camp.ror.json}. */
     public static final String SUFFIX = ".ror.json";
 
-    /** A marker as {@code MarkerStands} spawns it; {@code at} is the cell the binding names (design 1.2). */
-    public record Marker(MarkerSpec spec, Cell at, float yaw) {
+    /**
+     * A marker as {@code MarkerStands} spawns it; {@code at} is the cell the binding names (design 1.2). A person stand
+     * of {@link CreditStands#STYLED_FUNCTIONS} may carry its {@code style} (design 自定义假人 6.4: how it looks at people,
+     * whether it can be hit, its pose; never gear), {@link StandStyle#DEFAULT} otherwise; a custom figure may carry
+     * {@code who} (a nickname and a player name, nothing found yet) and its {@code detail} line, null and empty when
+     * the manifest gives neither.
+     */
+    public record Marker(MarkerSpec spec, Cell at, float yaw, StandStyle style, Credit who, String detail) {
         public Marker {
             Objects.requireNonNull(spec, "spec");
             Objects.requireNonNull(at, "at");
             if (!Float.isFinite(yaw)) throw new IllegalArgumentException("yaw 应当是有限数字");
+            if (style == null) style = StandStyle.DEFAULT;
+            if (detail == null) detail = "";
+            var f = spec.function();
+            if (!style.isDefault() && !CreditStands.STYLED_FUNCTIONS.contains(f))
+                throw new IllegalArgumentException("只有作者展位、共同作者展位和自定义假人能带 look、hittable、pose");
+            if ((who != null || !detail.isEmpty()) && f != LobbyFunction.FIGURE_SLOT)
+                throw new IllegalArgumentException("只有自定义假人能带 account、name、detail");
+            var problems = Figure.problems(who == null ? Figure.NOBODY : who, detail);
+            if (!problems.isEmpty()) throw new IllegalArgumentException(String.join("；", problems));
         }
+
+        /** A marker without settings of its own. */
+        public Marker(MarkerSpec spec, Cell at, float yaw) { this(spec, at, yaw, StandStyle.DEFAULT, null, ""); }
+
+        /** Whether the marker carries anything beyond its tags: a style or a figure's person. */
+        public boolean configured() { return !style.isDefault() || who != null || !detail.isEmpty(); }
     }
 
     /** Plain text for an existing sign; a null side is left as the building file has it. */
