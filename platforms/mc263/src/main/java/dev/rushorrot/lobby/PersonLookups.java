@@ -32,6 +32,11 @@ final class PersonLookups {
     /** Whoever has been answered about at least once since the lobby was installed, found or not. */
     private final Set<PersonSkins.Key> answered = new HashSet<>();
     /**
+     * Whom the lookups moved on from, to whom they ask about instead ({@link #adopt}): an answer still on its way for
+     * the former when they moved on counts for the latter.
+     */
+    private final Map<PersonSkins.Key, PersonSkins.Key> moved = new HashMap<>();
+    /**
      * Bumped by every new lobby, so an answer for an older one is ignored and its questions not yet asked are never
      * asked; read on the lookups' thread too.
      */
@@ -42,7 +47,7 @@ final class PersonLookups {
 
     /** A new lobby: forgets everything and asks again at the next {@link #tick}. */
     void reset(int now) {
-        found.clear(); answered.clear();
+        found.clear(); answered.clear(); moved.clear();
         lobby++; running = false; nextAt = now; every = refreshTicks;
     }
 
@@ -73,21 +78,37 @@ final class PersonLookups {
         return key.id() != null ? lookup.byId(key.id()) : lookup.skinByName(key.account());
     }
 
-    /** An answer about {@code key} at tick {@code at}: {@code found}, or nobody when null, which keeps the last found. */
+    /**
+     * An answer about {@code key} at tick {@code at}: {@code found}, or nobody when null, which keeps the last found.
+     * One asked before {@code key} was {@link #adopt adopted} as somebody else is theirs too.
+     */
     void put(PersonSkins.Key key, ProfileLookup.Found found, int at) {
-        if (found != null) this.found.put(key, new Answer(found, at));
-        answered.add(key);
+        var answer = found == null ? null : new Answer(found, at);
+        keep(key, answer);
+        var now = moved.get(key);
+        if (now != null) keep(now, same(now, answer) ? answer : null);
     }
 
     /**
-     * {@code from} is asked about as {@code to} from now on: {@code to} starts with what was had about {@code from},
-     * unless it has its own.
+     * {@code from} is asked about as {@code to} from now on. What was had about {@code from} is {@code to}'s as well,
+     * and so is an answer about {@code from} still on its way, the later had of two skins staying: two stands may ask
+     * about one player, one by name and one by UUID. Only what names the same player counts when {@code to} is a UUID:
+     * the name may have turned out to be somebody else's.
      */
     void adopt(PersonSkins.Key from, PersonSkins.Key to) {
         if (from == null || from.equals(to)) return;
+        moved.put(from, to);
         var had = found.get(from);
-        if (had != null) found.putIfAbsent(to, had);
-        if (answered.contains(from)) answered.add(to);
+        if (answered.contains(from)) keep(to, same(to, had) ? had : null);
+    }
+
+    private void keep(PersonSkins.Key key, Answer answer) {
+        if (answer != null) found.merge(key, answer, (had, got) -> got.at() >= had.at() ? got : had);
+        answered.add(key);
+    }
+
+    private static boolean same(PersonSkins.Key key, Answer answer) {
+        return answer != null && (key.id() == null || key.id().equals(answer.found().id()));
     }
 
     /** The latest found about {@code key}; null before anything was. */

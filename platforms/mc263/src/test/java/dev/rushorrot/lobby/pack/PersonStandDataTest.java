@@ -134,8 +134,14 @@ final class PersonStandDataTest {
         assertEquals(StandPose.SLEEPING, style.pose());
         assertEquals(java.util.Arrays.asList(null, null, null, "{\"id\":\"minecraft:stone\"}", null, bracketed), style.gear(),
                 "only items' JSON stays, nested no deeper than the cap");
-        assertEquals(LobbyPlanJson.MAX_GEAR_NESTING + 1, LobbyPlanJson.nesting(deep));
-        assertEquals(1, LobbyPlanJson.nesting(bracketed));
+        assertNull(LobbyPlanJson.strictJson(deep, LobbyPlanJson.MAX_GEAR_NESTING), "one level too deep");
+        var deepest = "{\"id\":\"minecraft:stone\",\"x\":" + "[".repeat(LobbyPlanJson.MAX_GEAR_NESTING - 1) + "]".repeat(LobbyPlanJson.MAX_GEAR_NESTING - 1) + "}";
+        assertNotNull(LobbyPlanJson.strictJson(deepest, LobbyPlanJson.MAX_GEAR_NESTING), "as deep as the cap allows");
+        // What only a lenient reading takes is no item's JSON: a comment could otherwise hide a quote from a count of the depth.
+        assertNull(LobbyPlanJson.strictJson("{\"id\":\"minecraft:stone\",/*\"*/\"x\":" + "[".repeat(100) + "]".repeat(100) + "}", LobbyPlanJson.MAX_GEAR_NESTING));
+        assertNull(LobbyPlanJson.strictJson("{\"id\":\"minecraft:stone\"/* a comment */}", LobbyPlanJson.MAX_GEAR_NESTING));
+        assertNull(LobbyPlanJson.strictJson("{id:stone}", LobbyPlanJson.MAX_GEAR_NESTING), "unquoted");
+        assertNull(LobbyPlanJson.strictJson("{\"id\":\"minecraft:stone\"} {}", LobbyPlanJson.MAX_GEAR_NESTING), "more than one value");
         assertEquals(2, read.standStyles().size(), "entries for no stand go");
 
         assertEquals(1, read.figures().size());

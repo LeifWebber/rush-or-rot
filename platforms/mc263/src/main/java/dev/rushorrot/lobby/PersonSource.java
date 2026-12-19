@@ -148,7 +148,8 @@ abstract class PersonSource {
         @Override LobbyFunction function() { return LobbyFunction.FIGURE_SLOT; }
 
         @Override List<Placed> place(LobbyPlan plan, LobbyInstallation.Pack pack) {
-            var points = plan.points(LobbyFunction.FIGURE_SLOT);
+            // Two markers on exactly one point, facing the same way, are one figure: the plan keeps one figure a point.
+            var points = plan.points(LobbyFunction.FIGURE_SLOT).stream().distinct().toList();
             var widths = widths(points);
             return points.stream().map(point -> {
                 var figure = plan.figure(point).orElse(new Figure(point, Figure.NOBODY, ""));

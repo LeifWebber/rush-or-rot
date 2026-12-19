@@ -134,6 +134,11 @@ class PersonStandsTest {
         var sanitized = new Figure(at, new Credit("名".repeat(40) + "§", "a b", null, null, new PersonPage("x\u0000", List.of())), "说\n".repeat(20)).sanitized();
         assertEquals("名".repeat(32), sanitized.who().name());
         assertNull(sanitized.who().account());
+        var nameless = Figure.sanitized(new Credit("村长", null, new UUID(1, 2), new dev.rushorrot.core.round.PlayerSkin("v", "s")));
+        assertNull(nameless.id(), "without a player name nobody was found");
+        assertNull(nameless.skin());
+        var named = Figure.sanitized(new Credit("小叶", "Leaf", new UUID(1, 2), null));
+        assertEquals(new UUID(1, 2), named.id());
         assertEquals("x", sanitized.who().page().text());
         assertEquals("说".repeat(20), sanitized.detail());
         var skin = new dev.rushorrot.core.round.PlayerSkin("dGV4dHVyZXM=", null);

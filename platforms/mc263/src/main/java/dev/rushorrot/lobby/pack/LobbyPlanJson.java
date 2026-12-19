@@ -6,8 +6,13 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import dev.rushorrot.core.lobby.plan.*;
 import dev.rushorrot.core.round.PlayerSkin;
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.*;
 
 /**
@@ -529,33 +534,29 @@ public final class LobbyPlanJson {
         if (!(element instanceof JsonArray array) || array.size() != StandStyle.SLOTS) return out;
         for (int i = 0; i < StandStyle.SLOTS; i++) {
             var text = looseString(array.get(i));
-            if (text == null || !StandStyle.fits(text) || nesting(text) > MAX_GEAR_NESTING) continue;
-            try {
-                // Opaque to the pack, but it must at least be an item's JSON: an object naming its item.
-                var item = JsonParser.parseString(text);
-                if (item.isJsonObject() && looseString(item.getAsJsonObject().get("id")) != null) out.set(i, text);
-            } catch (RuntimeException notJson) {
-                // The slot stays empty.
-            }
+            if (text == null || !StandStyle.fits(text)) continue;
+            // Opaque to the pack, but it must at least be an item's JSON: an object naming its item.
+            var item = strictJson(text, MAX_GEAR_NESTING);
+            if (item != null && item.isJsonObject() && looseString(item.getAsJsonObject().get("id")) != null) out.set(i, text);
         }
         return out;
     }
 
-    /** How deep {@code json} nests objects and arrays, counted before parsing it: brackets inside strings do not count. */
-    static int nesting(String json) {
-        int depth = 0, deepest = 0;
-        boolean inString = false, escaped = false;
-        for (int i = 0; i < json.length(); i++) {
-            char c = json.charAt(i);
-            if (inString) {
-                if (escaped) escaped = false;
-                else if (c == '\\') escaped = true;
-                else if (c == '"') inString = false;
-            } else if (c == '"') inString = true;
-            else if (c == '{' || c == '[') deepest = Math.max(deepest, ++depth);
-            else if (c == '}' || c == ']') depth--;
+    /**
+     * {@code text} as the one JSON value it is, nested no deeper than {@code nesting}; null when it is not. Read
+     * strictly, with the reader itself counting the depth: Gson's usual lenient reading takes comments and unquoted
+     * text, which a count made beside it would have to read the same way to be worth anything.
+     */
+    static JsonElement strictJson(String text, int nesting) {
+        try {
+            var reader = new JsonReader(new StringReader(text));
+            reader.setStrictness(Strictness.STRICT);
+            reader.setNestingLimit(nesting);
+            var value = JsonParser.parseReader(reader);
+            return reader.peek() == JsonToken.END_DOCUMENT ? value : null;
+        } catch (RuntimeException | IOException | StackOverflowError notJson) {
+            return null;
         }
-        return deepest;
     }
 
     /**

@@ -130,8 +130,11 @@ public abstract class PacketBooth<S extends PacketBooth.Stand, V extends PacketB
 
     final LobbyInteractions router;
     private final Map<UUID, V> viewers = new HashMap<>();
-    /** Set once the interaction service has closed: a read or lookup still running is ignored when it answers. */
-    boolean closed;
+    /**
+     * Set once the interaction service has closed: a read or lookup still running is ignored when it answers. Volatile:
+     * the person stands' lookups read it on their own thread before asking the next question.
+     */
+    volatile boolean closed;
 
     PacketBooth(LobbyInteractions router) { this.router = router; }
 

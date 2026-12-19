@@ -111,6 +111,42 @@ class PersonBoothsTest {
         assertEquals(byId, identity.key(), "learning it again changes nothing");
     }
 
+    @Test void anAnswerStillOnItsWayWhenThePersonLoggedInIsTheirsToo() {
+        var mojang = UUID.fromString("ea28bfd2-7312-44eb-b95d-836259fb0d49");
+        var other = UUID.fromString("069a79f4-44e9-4726-a5be-fca90e38aaf5");
+        var lookups = new PersonLookups();
+        var identity = new PersonSkins.Identity(new Credit("小叶", "Leaf", null, null), true);
+        var byName = identity.key();
+        var byId = new PersonSkins.Key(mojang, null);
+        // The login is learnt before the lookup by name answers.
+        identity.learn(mojang, lookups);
+        assertEquals(byId, identity.key());
+        assertFalse(lookups.answered(byId), "nothing was had by name yet");
+        lookups.put(byName, new dev.rushorrot.player.ProfileLookup.Found(mojang, FETCHED), 40);
+        assertTrue(lookups.answered(byId));
+        assertEquals(at(FETCHED, 40), lookups.skin(byId), "the late answer names the same player: theirs");
+        // Another stand asked about the same player by UUID a moment earlier: the later had of the two stays.
+        lookups.put(byId, new dev.rushorrot.player.ProfileLookup.Found(mojang, SEEN), 30);
+        assertEquals(at(FETCHED, 40), lookups.skin(byId), "an older answer does not take a newer one back");
+        lookups.put(byId, new dev.rushorrot.player.ProfileLookup.Found(mojang, SEEN), 50);
+        assertEquals(at(SEEN, 50), lookups.skin(byId));
+        // The name turned out to be somebody else's by the time it answered: not this player's skin.
+        lookups.put(byName, new dev.rushorrot.player.ProfileLookup.Found(other, RECORDED), 60);
+        assertEquals(at(SEEN, 50), lookups.skin(byId));
+    }
+
+    @Test void whatWasFoundByNameForSomebodyElseIsNotAdopted() {
+        var mojang = UUID.fromString("ea28bfd2-7312-44eb-b95d-836259fb0d49");
+        var other = UUID.fromString("069a79f4-44e9-4726-a5be-fca90e38aaf5");
+        var lookups = new PersonLookups();
+        var byName = new PersonSkins.Key(null, "Leaf");
+        var byId = new PersonSkins.Key(mojang, null);
+        lookups.put(byName, new dev.rushorrot.player.ProfileLookup.Found(other, FETCHED), 40);
+        lookups.adopt(byName, byId);
+        assertNull(lookups.skin(byId));
+        assertTrue(lookups.answered(byId), "answered all the same: the client is not left waiting");
+    }
+
     // ---- Turning the head alone ----------------------------------------------------------------------------------
 
     /** A stand facing south (yaw 0) at the origin; a viewer's eyes {@code degrees} round from straight ahead, 4 blocks out. */

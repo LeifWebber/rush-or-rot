@@ -19,6 +19,7 @@ import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSwingAnimationPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
@@ -86,9 +87,14 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
         ResolvableProfile profile;
         /** Bumped whenever the profile changes, so each viewer's statue is rebuilt once. */
         long version;
-        /** The skin the person was last seen online with, dated, and the player body it was read from: read once a login. */
+        /**
+         * The skin the person was last seen online with, dated, and the connection it was read on: read once a login. A
+         * respawn makes a new {@code ServerPlayer} with the same profile on the same connection ({@code
+         * PlayerList.respawn}), so going by the player would date the login's skin anew at every death, and past a
+         * newer one looked up since.
+         */
         PersonSkins.Dated seenSkin;
-        ServerPlayer seenOn;
+        ServerGamePacketListenerImpl seenOn;
         /** Whether the person is online, anywhere: the plaque says so; null before the plaque was first written. */
         Boolean online;
         BoothPlaque.Text plaque;
@@ -264,8 +270,8 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
             if (found != null && identity.id() == null) identity.learn(found.id(), lookups);
             var online = recognise(players, person);
             if (online != null) identity.learn(online.getUUID(), lookups);
-            if (online != null && person.seenOn != online) {
-                person.seenOn = online;
+            if (online != null && person.seenOn != online.connection) {
+                person.seenOn = online.connection;
                 var own = PlayerSkins.sendable(PlayerSkins.of(online));
                 if (own != null) person.seenSkin = new PersonSkins.Dated(own, now);
             }
