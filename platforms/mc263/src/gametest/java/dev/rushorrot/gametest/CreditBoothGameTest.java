@@ -90,7 +90,8 @@ public final class CreditBoothGameTest {
                 && RoundRuntime.snapshot(f.server).filter(r -> r.phase() == RoundPhase.WAITING).isPresent(), "Lobby ready"));
         f.a.login(sequence); f.b.login(sequence);
         sequence.thenExecute(() -> {
-                    test.assertTrue(f.booths().occupants().isEmpty(), "The built-in camp has no credit stands");
+                    test.assertValueEqual(f.booths().occupants().stream().map(CreditBooths.Occupant::function).toList(), List.of(LobbyFunction.MOD_AUTHOR_SLOT),
+                            "The built-in camp has only the mod author's stand");
                     // Never Mojang: only the first co-author's UUID has a newer skin, and only the mod's author's account is known.
                     ProfileLookup.override(new ProfileLookup.Resolver(
                             account -> account.equals("3Leaves") ? Optional.of(new ProfileLookup.Found(MOD_AUTHOR_ID, MOD_AUTHOR_SKIN)) : Optional.empty(),
@@ -182,8 +183,9 @@ public final class CreditBoothGameTest {
                         && LobbyWorld.open(f.server).installation().orElseThrow().seq() != f.before, "Rolled back to the built-in camp"))
                 .thenIdle(20)
                 .thenExecute(() -> {
-                    test.assertTrue(f.booths().occupants().isEmpty(), "The built-in camp has no credit stands");
-                    test.assertTrue(f.booths().view(f.b.player).isEmpty(), "B is shown no credit statue");
+                    test.assertValueEqual(f.booths().occupants().stream().map(CreditBooths.Occupant::function).toList(), List.of(LobbyFunction.MOD_AUTHOR_SLOT),
+                            "The built-in camp has only the mod author's stand");
+                    test.assertValueEqual(f.booths().view(f.b.player).size(), 1, "B is shown only the mod author's statue");
                     f.b.disconnect();
                     try { Files.deleteIfExists(f.pack); } catch (IOException ignored) {}
                     System.out.println("CREDIT_BOOTHS_PASS: order, plaques, held books, skins, mod author, introduction, greeting, turning, mirroring, runes, replay, presence, rollback");

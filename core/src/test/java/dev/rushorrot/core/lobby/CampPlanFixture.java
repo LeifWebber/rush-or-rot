@@ -8,7 +8,8 @@ import java.util.*;
  * landing; floor below). The default lobby pack ({@code default.rorlobby}, anchor 0 65 0) was exported from exactly
  * this layout, except that its altar pad also holds the gold cell under the beacon; the podium was added later, on a
  * chiseled stone brick east of the record desk, and after it the archive on the lawn south of the record desk; the
- * second and third landing of each kind came next, and the trader beside the altar last. Kept as a realistic fixture for the core rules, which have no JSON
+ * second and third landing of each kind came next, then the trader beside the altar, and the mod author's stand on
+ * the lawn east of the podium last. Kept as a realistic fixture for the core rules, which have no JSON
  * reader for the pack itself.
  */
 public final class CampPlanFixture {
@@ -57,6 +58,8 @@ public final class CampPlanFixture {
         points.put(LobbyFunction.ARCHIVE_SLOT, List.of(new Point(ax - 24 + .5, ay, az + 9 + .5, 180),
                 new Point(ax - 21 + .5, ay + 1, az + 9 + .5, 180), new Point(ax - 19 + .5, ay + 2, az + 9 + .5, 180),
                 new Point(ax - 16 + .5, ay + 1, az + 9 + .5, 180), new Point(ax - 13 + .5, ay, az + 9 + .5, 180)));
+        // On the lawn east of the podium, as the record desk's lectern is west of it, facing the same path.
+        points.put(LobbyFunction.MOD_AUTHOR_SLOT, List.of(at.point(-16, 3, 180)));
 
         var zones = new EnumMap<LobbyFunction, List<Zone>>(LobbyFunction.class);
         // The wool circle of radius 7 around (0, -16): the floor cells whose centre lies within it.
