@@ -638,6 +638,11 @@ public final class CreditBoothGameTest {
             b.player.connection.handleAttack(new ServerboundAttackPacket(statue(b, index)));
         }
 
+        boolean actionBar(Peer peer, String text) {
+            return peer.client.packets(net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket.class).stream()
+                    .anyMatch(packet -> packet.text().getString().contains(text));
+        }
+
         long damageEvents(Peer peer, int index) {
             int id = statue(peer, index);
             return peer.client.packets(ClientboundDamageEventPacket.class).stream().filter(p -> p.entityId() == id).count();
@@ -764,7 +769,10 @@ public final class CreditBoothGameTest {
                                 "At the statue");
                         test.assertValueEqual(sounds(b, SoundEvents.PLAYER_ATTACK_STRONG), 1L, "A full blow on the ground sounds strong");
                         test.assertValueEqual(totems(b, FRIEND), 0L, "No totem yet");
-                    });
+                    })
+                    // An empty hand fully charged takes one point off.
+                    .thenWaitUntil(() -> await(actionBar(b, "伤害 1"), "B reads what the blow took off"))
+                    .thenExecute(() -> test.assertTrue(!actionBar(a, "伤害"), "Only the attacker is told"));
             for (int i = 1; i < 20; i++) sequence.thenIdle(BLOW_APART).thenExecute(() -> strike(FRIEND));
             sequence.thenWaitUntil(() -> await(totems(b, FRIEND) == 1, "The twentieth blow plays the totem"))
                     .thenExecute(() -> test.assertValueEqual(damageEvents(b, FRIEND), 20L, "Every blow but the one too soon was seen"));

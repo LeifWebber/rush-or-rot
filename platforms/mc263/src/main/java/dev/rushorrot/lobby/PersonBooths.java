@@ -1,6 +1,7 @@
 package dev.rushorrot.lobby;
 
 import dev.rushorrot.core.lobby.LobbyContext;
+import dev.rushorrot.core.lobby.LobbyHints;
 import dev.rushorrot.core.lobby.plan.Credit;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.lobby.plan.Point;
@@ -64,6 +65,8 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
     static final int SWING_TICKS = SwingAnimation.DEFAULT.duration() + 2;
     /** Ticks a statue that was hit keeps looking at whoever hit it. */
     static final int STRUCK_TICKS = 3 * 20;
+    /** The action bar line telling an attacker what their blow took off. */
+    private static final String STRIKE_HINT = "strike";
 
     /** Who stands where, for tests and status: whether the person is online now. */
     public record Occupant(LobbyFunction function, Point point, Credit credit, boolean online) {}
@@ -354,7 +357,8 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
     /**
      * A left click on a statue its style lets be hit, checked like a right click (design 自定义假人 2.5): the attacker's
      * charge is spent as vanilla's attack spends it, and unless the statue is still recovering every viewer within
-     * {@link #EFFECT_RANGE} sees and hears the same hit. A statue that cannot be hit only swallows the click.
+     * {@link #EFFECT_RANGE} sees and hears the same hit, and the attacker alone reads on their action bar what it took
+     * off ({@link PersonHits#said}). A statue that cannot be hit only swallows the click.
      */
     @Override
     void strike(ServerPlayer attacker, Viewer<PersonStand> viewer, PersonStand stand) {
@@ -369,6 +373,8 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
         if (outcome == PersonHits.Outcome.IGNORED) return;
         person.striker = attacker;
         person.struckAt = now;
+        // An ongoing line, not a flash: the same number twice running would not be sent again, and fade under the blows.
+        router.hints(attacker).offer(STRIKE_HINT, LobbyHints.Priority.NOTICE, PersonHits.said(blow), System.nanoTime() / 1_000_000 + PersonHits.SAID_MILLIS);
         long seed = random.nextLong();
         float pitch = (random.nextFloat() - random.nextFloat()) * .2f + 1;
         var feet = LobbyWorld.position(person.point());
