@@ -10,7 +10,6 @@ import dev.rushorrot.lobby.pack.LobbyInstallation;
 import dev.rushorrot.player.PlayerProfiles;
 import dev.rushorrot.record.PlayerSkins;
 import dev.rushorrot.world.LobbyWorld;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import net.minecraft.core.Holder;
 import net.minecraft.network.protocol.Packet;
@@ -76,10 +75,7 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
         final PersonSource.Placed placed;
         /** Who the person is, and who the lookups ask about for the skin. */
         final PersonSkins.Identity identity;
-        /**
-         * The profile's UUID: the one stored with the person, else one derived from the name so the default skin is
-         * stable. Only ever a profile's id beside the skin sent with it, never asked about, so any UUID will do.
-         */
+        /** The UUID and name of the profile the statue is sent ({@link PersonSkins#shownId}, {@link PersonSkins#profileName}). */
         final UUID shownId;
         final String profileName;
         final List<ItemStack> gear;
@@ -121,9 +117,8 @@ public final class PersonBooths extends PacketBooth<PersonBooths.PersonStand, Pa
             this.placed = placed; this.gear = gear; this.phase = phase;
             var who = placed.who();
             identity = new PersonSkins.Identity(who, onlineMode);
-            var named = !who.name().isEmpty() ? who.name() : who.account() != null ? who.account() : "figure@" + placed.point();
-            shownId = who.id() != null ? who.id() : UUID.nameUUIDFromBytes(("ror-credit:" + named).getBytes(StandardCharsets.UTF_8));
-            profileName = who.account() != null ? who.account() : who.name();
+            shownId = PersonSkins.shownId(who, placed.point());
+            profileName = PersonSkins.profileName(who);
         }
 
         PersonSource source() { return placed.source(); }

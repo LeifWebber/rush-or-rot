@@ -23,6 +23,22 @@ class CreditStandsTest {
         assertEquals(List.of(), CreditStands.filled(LobbyFunction.AUTHOR_SLOT, List.of(low, high), PackCredits.EMPTY), "nobody, no stand taken");
     }
 
+    /** The workshop's previews and descriptions place everybody at once, by marker: the same as {@code at} one by one. */
+    @Test void placedByMarkerIsAtForEveryStand() {
+        Point low = new Point(0, 64, 0, 0), high = new Point(5, 66, 5, 0), side = new Point(-10, 64, 0, 0);
+        var stands = new java.util.LinkedHashMap<String, Point>();
+        stands.put("low", low);
+        stands.put("high", high);
+        stands.put("side", side);
+        assertEquals(java.util.Map.of("high", Credit.named("小叶")), CreditStands.placed(LobbyFunction.AUTHOR_SLOT, stands, CREDITS),
+                "one author: only the stand filled first, the others left out");
+        var coauthors = CreditStands.placed(LobbyFunction.COAUTHOR_SLOT, stands, CREDITS);
+        assertEquals(List.of("low", "high", "side"), List.copyOf(coauthors.keySet()), "in the stands' order");
+        for (var entry : stands.entrySet())
+            assertEquals(CreditStands.at(LobbyFunction.COAUTHOR_SLOT, List.copyOf(stands.values()), entry.getValue(), CREDITS), coauthors.get(entry.getKey()));
+        assertEquals(java.util.Map.of(), CreditStands.placed(LobbyFunction.AUTHOR_SLOT, stands, PackCredits.EMPTY), "nobody credited, nobody placed");
+    }
+
     @Test void theModAuthorStandsOnEveryModAuthorStandWhateverThePackCredits() {
         Point low = new Point(0, 64, 0, 0), high = new Point(5, 66, 5, 0);
         assertEquals(List.of(high, low), CreditStands.filled(LobbyFunction.MOD_AUTHOR_SLOT, List.of(low, high), PackCredits.EMPTY));

@@ -68,6 +68,20 @@ final class PersonSkins {
     }
 
     /**
+     * The UUID of the profile a statue of {@code who} on {@code point} is sent: theirs when stored, else one derived from
+     * the name, so the default skin vanilla derives from it stays the same. Only ever a profile's id beside the skin
+     * sent with it, never asked about, so any UUID will do.
+     */
+    static UUID shownId(Credit who, dev.rushorrot.core.lobby.plan.Point point) {
+        if (who.id() != null) return who.id();
+        var named = !who.name().isEmpty() ? who.name() : who.account() != null ? who.account() : "figure@" + point;
+        return UUID.nameUUIDFromBytes(("ror-credit:" + named).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** The name of the profile a statue of {@code who} is sent: the player name, else the nickname. */
+    static String profileName(Credit who) { return who.account() != null ? who.account() : who.name(); }
+
+    /**
      * Who the server asks about for a person's skin (design 2.1): on an online server one with a Mojang UUID by it
      * ({@link ProfileLookup#isMojangId}); otherwise by player name, as written; null for nobody to ask.
      */
