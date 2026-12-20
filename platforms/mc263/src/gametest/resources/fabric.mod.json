@@ -109,6 +109,7 @@
       "dev.rushorrot.lobby.CampReplayGameTest",
       "dev.rushorrot.lobby.CampCeremonyGameTest",
       "dev.rushorrot.lobby.MerchantDialogGameTest",
+      "dev.rushorrot.lobby.BoothPlaqueGameTest",
       "dev.rushorrot.revival.RevivalTotemGameTest",
       "dev.rushorrot.revival.TotemDropGameTest",
       "dev.rushorrot.revival.TotemHeraldGameTest",

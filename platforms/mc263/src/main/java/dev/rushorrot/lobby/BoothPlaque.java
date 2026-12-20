@@ -5,6 +5,7 @@ import dev.rushorrot.core.lobby.PlaqueLayout;
 import dev.rushorrot.core.lobby.plan.BoothSpacing;
 import dev.rushorrot.core.lobby.plan.Point;
 import dev.rushorrot.world.LobbyWorld;
+import dev.rushorrot.world.PlaqueRoom;
 import dev.rushorrot.world.mixin.DisplayAccessor;
 import dev.rushorrot.world.mixin.TextDisplayAccessor;
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ import java.util.function.Consumer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.util.Brightness;
 import net.minecraft.world.entity.Display;
@@ -29,6 +31,10 @@ import org.joml.Vector3f;
  * room beside its stand, hides behind walls and nearer figures instead of showing through them, keeps its brightness
  * in the dark, and shows its details only to a viewer close by. Display entities take no clicks, so the figure under
  * it still does.
+ *
+ * <p>Under a block too low for it the plaque keeps less room free for its details, and with no room for its own lines
+ * it stands in front of the figure's feet instead, upright ({@link PlaqueLayout#place}). The room is measured once,
+ * when the plaque is made: the camp's blocks do not change under a viewer.
  *
  * <p>The lines are laid out on the server, phrase by phrase, as wide as the room beside the stand; the client never
  * breaks them again, so a phrase such as {@code 已守擂 4 轮} or a long name always stays whole.
@@ -103,8 +109,17 @@ public final class BoothPlaque {
     }
 
     private final Display.TextDisplay entity;
-    /** Where the plaque's foot rests with no room kept for details: just over the figure's head. */
+    /**
+     * Where the plaque's foot rests over the figure with no room kept for details: just over its head. A viewer's
+     * distance is taken to here wherever the plaque stands.
+     */
     private final Vec3 base;
+    /** Where its foot rests instead with no room up there: in front of the figure's feet, the way the stand faces. */
+    private final Vec3 feet;
+    /** The room free over {@link #base}; negative when a block reaches under it. */
+    private final double headroom;
+    /** The entity stands elsewhere than its viewer knows: the next {@link #flush} spawns it anew. */
+    private boolean moved;
     /** How wide, in font pixels, the lines are laid out: the room beside the stand. */
     private final int room;
     private Text text;
@@ -113,17 +128,20 @@ public final class BoothPlaque {
     private boolean near;
 
     /**
-     * A plaque {@code base} is the foot of, laid out {@code lineWidth} pixels wide, with {@code reserve} lines kept free
-     * for details under its headline; its details show at once to a viewer whose eyes are at {@code eye}.
+     * A plaque whose foot is {@code over} blocks above {@code stand}, laid out {@code lineWidth} pixels wide, with
+     * {@code reserve} lines kept free for details under its headline; its details show at once to a viewer whose eyes
+     * are at {@code eye}.
      */
-    BoothPlaque(Level level, Vec3 base, int lineWidth, Text text, int reserve, Vec3 eye) {
+    BoothPlaque(Level level, Point stand, double over, int lineWidth, Text text, int reserve, Vec3 eye) {
         if (reserve < 0) throw new IllegalArgumentException("Negative reserve");
         entity = new Display.TextDisplay(EntityTypes.TEXT_DISPLAY, level);
         CampMannequins.claim(entity);
-        this.base = base;
+        var foot = LobbyWorld.position(stand);
+        base = foot.add(0, over, 0);
+        feet = foot.add(Vec3.directionFromRotation(0, stand.yaw()).scale(PlaqueLayout.IN_FRONT)).add(0, PlaqueLayout.AT_FEET, 0);
+        headroom = PlaqueRoom.over(level, stand) - over;
         entity.setPos(base);
         var display = (DisplayAccessor) entity;
-        display.ror$setBillboardConstraints(Display.BillboardConstraints.CENTER);
         display.ror$setBrightnessOverride(Brightness.FULL_BRIGHT);
         // The lines are laid out here; the client must not break them again.
         ((TextDisplayAccessor) entity).ror$setLineWidth(PlaqueLayout.UNWRAPPED);
@@ -131,11 +149,12 @@ public final class BoothPlaque {
         this.text = Objects.requireNonNull(text); this.reserve = reserve;
         near = PlaqueLayout.near(false, eye.distanceTo(base));
         apply();
+        moved = false; // Not shown yet: the spawn says where it is.
     }
 
     /** The plaque over a figure standing on {@code stand}. */
     static BoothPlaque over(Level level, Point stand, int lineWidth, Text text, int reserve, Vec3 eye) {
-        return new BoothPlaque(level, LobbyWorld.position(stand).add(0, PlaqueLayout.OVER_HEAD, 0), lineWidth, text, reserve, eye);
+        return new BoothPlaque(level, stand, PlaqueLayout.OVER_HEAD, lineWidth, text, reserve, eye);
     }
 
     /** The line width of each stand's plaque, in {@code stands}' order: the room beside it on its level. */
@@ -151,6 +170,9 @@ public final class BoothPlaque {
     Display.TextDisplay entity() { return entity; }
 
     Text text() { return text; }
+
+    /** Whether the plaque stands at its figure's feet now, for want of room over its head. */
+    boolean atFeet() { return entity.position().equals(feet); }
 
     /** Everything a client needs to draw the plaque. */
     void spawn(Consumer<Packet<? super ClientGamePacketListener>> send) { CampMannequins.spawn(entity, send); }
@@ -189,13 +211,28 @@ public final class BoothPlaque {
             shown.append(lines.get(i));
         }
         ((TextDisplayAccessor) entity).ror$setText(shown);
-        float lift = (float) PlaqueLayout.lift(reserve, details.size(), near);
+        // By every line it has, shown or not, so it stands in one place whether its viewer is near or far.
+        var placement = PlaqueLayout.place(headroom, reserve, headline.size(), details.size());
+        var at = placement.atFeet() ? feet : base;
+        if (!at.equals(entity.position())) { entity.setPos(at); moved = true; }
+        // At the feet it stays upright: tilted up at a viewer looking down, its top lines would lean into the legs.
+        ((DisplayAccessor) entity).ror$setBillboardConstraints(placement.atFeet() ? Display.BillboardConstraints.VERTICAL : Display.BillboardConstraints.CENTER);
+        float lift = (float) PlaqueLayout.lift(placement.reserve(), details.size(), near);
         ((DisplayAccessor) entity).ror$setTransformation(new Transformation(new Vector3f(0, lift, 0),
                 new Quaternionf(), new Vector3f(1, 1, 1), new Quaternionf()));
     }
 
-    /** The text and the lift go in one packet, so the headline never jumps between them. */
+    /**
+     * The text and the lift go in one packet, so the headline never jumps between them. A plaque that changed places
+     * is removed and spawned anew under its ID, which no client glides or lags behind on as it may on a move.
+     */
     private void flush(Consumer<Packet<? super ClientGamePacketListener>> send) {
+        if (moved) {
+            moved = false;
+            send.accept(new ClientboundRemoveEntitiesPacket(entity.getId()));
+            spawn(send);
+            return;
+        }
         var data = entity.getEntityData().packDirty();
         if (data != null) send.accept(new ClientboundSetEntityDataPacket(entity.getId(), data));
     }

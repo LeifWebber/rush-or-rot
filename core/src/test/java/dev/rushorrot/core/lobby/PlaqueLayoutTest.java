@@ -26,6 +26,28 @@ class PlaqueLayoutTest {
         assertEquals(0, PlaqueLayout.lift(0, 0, false), 1e-9);
         assertThrows(IllegalArgumentException.class, () -> PlaqueLayout.lift(-1, 0, true));
     }
+    @Test void aPlaqueGivesUpItsReserveUnderALowCeilingAndStandsAtTheFeetUnderALowerOne() {
+        var open = PlaqueLayout.place(Double.POSITIVE_INFINITY, 2, 1, 1);
+        assertEquals(new PlaqueLayout.Placement(false, 2), open, "Open sky: over the head, the whole reserve");
+        // A person stand's plaque: a headline over two reserved lines needs the third block up free.
+        double third = 3 - PlaqueLayout.OVER_HEAD, slab = 2.5 - PlaqueLayout.OVER_HEAD, second = 2 - PlaqueLayout.OVER_HEAD;
+        assertEquals(open, PlaqueLayout.place(third, 2, 1, 2), "A ceiling three blocks up leaves all of it");
+        assertEquals(open, PlaqueLayout.place(PlaqueLayout.ROOMY - PlaqueLayout.OVER_HEAD, 2, 1, 2), "Exactly the room it takes");
+        assertEquals(new PlaqueLayout.Placement(false, 0), PlaqueLayout.place(slab, 2, 1, 0),
+                "A slab in the third block: the headline alone fits, right over the head");
+        assertEquals(new PlaqueLayout.Placement(true, 1), PlaqueLayout.place(slab, 2, 1, 1),
+                "The same slab over a headline and a detail: no room, so at the feet, the headline one line up");
+        assertEquals(new PlaqueLayout.Placement(false, 1), PlaqueLayout.place(2 * PlaqueLayout.LINE, 2, 1, 1),
+                "Room for two of three lines: the reserve shrinks to what the details take");
+        assertEquals(new PlaqueLayout.Placement(true, 2), PlaqueLayout.place(second, 2, 1, 2), "A block right over the head: at the feet");
+        assertEquals(new PlaqueLayout.Placement(true, 0), PlaqueLayout.place(-1, 1, 2, 0));
+        // Details beyond the reserve push the headline up, so they need their own room too.
+        assertEquals(new PlaqueLayout.Placement(false, 1), PlaqueLayout.place(4 * PlaqueLayout.LINE, 1, 1, 3));
+        assertEquals(new PlaqueLayout.Placement(true, 3), PlaqueLayout.place(3 * PlaqueLayout.LINE, 1, 1, 3));
+        assertThrows(IllegalArgumentException.class, () -> PlaqueLayout.place(1, -1, 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> PlaqueLayout.place(1, 0, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> PlaqueLayout.place(Double.NaN, 0, 1, 0));
+    }
     @Test void widthsAreThe263ClientsGlyphs() {
         assertEquals(6 * 3 + 4 + 9, PlaqueLayout.width("Abc 中"), "Most ASCII six pixels, a space four, a Chinese character nine");
         assertEquals(6 * 8 + 2 * 3, PlaqueLayout.width("1:23:45.678"), "Digits six, colon and point two");
