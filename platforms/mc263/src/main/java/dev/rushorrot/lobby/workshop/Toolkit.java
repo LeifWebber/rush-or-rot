@@ -38,6 +38,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ServerboundAttackPacket;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.server.level.ServerLevel;
@@ -255,6 +256,8 @@ public final class Toolkit {
     public static boolean interact(ServerPlayer player, ServerboundInteractPacket packet) {
         if (!PlayerProfiles.building(player)) return false;
         var entity = player.level().getEntity(packet.entityId());
+        // A person stand's preview stands for its marker, which the client cannot aim at inside it.
+        if (entity == null) entity = previewed(player, packet.entityId());
         if (entity == null || entity instanceof Player) return false;
         boolean marker = MarkerStands.is(entity);
         boolean wand = is(player.getMainHandItem(), WAND);
@@ -264,6 +267,31 @@ public final class Toolkit {
         else if (!EntityBindings.bindable(entity) && entity.entityTags().stream().noneMatch(MarkerTags::ours)) Notices.refuse(player, unbindable(entity));
         else WandMenus.entity(player, entity);
         return true;
+    }
+
+    /**
+     * A left click on a person stand's preview ({@link StandPreview}): an attack on its marker, which the client cannot
+     * aim at inside it, checked as vanilla's {@code ServerGamePacketListenerImpl.handleAttack} checks one; consumed
+     * whatever the checks say. Anything else is not consumed: an ID the world does not know does nothing in vanilla.
+     */
+    public static boolean attack(ServerPlayer player, ServerboundAttackPacket packet) {
+        if (!PlayerProfiles.building(player)) return false;
+        var marker = previewed(player, packet.entityId());
+        if (marker == null) return false;
+        if (!player.connection.hasClientLoaded() || player.isSpectator()) return true;
+        var level = player.level();
+        player.resetLastActionTime();
+        if (marker.isRemoved() || !level.getWorldBorder().isWithinBounds(marker.blockPosition())) return true;
+        var weapon = player.getMainHandItem();
+        if (!player.isWithinAttackRange(weapon, marker.getBoundingBox(), 3.0) || weapon.has(DataComponents.PIERCING_WEAPON)) return true;
+        if (weapon.isItemEnabled(level.enabledFeatures()) && !player.cannotAttackWithItem(weapon, 5)) player.attack(marker);
+        return true;
+    }
+
+    /** The marker whose preview {@code player}'s client shows as {@code entityId}, in the level they are in; null for none. */
+    private static Entity previewed(ServerPlayer player, int entityId) {
+        return Workshop.get(player.level().getServer()).flatMap(w -> w.standPreview().marker(player, entityId))
+                .filter(marker -> marker.level() == player.level()).orElse(null);
     }
 
     /**
@@ -372,8 +400,10 @@ public final class Toolkit {
                 + " · 潜行右键可指定第 1–" + ArchiveStands.MAX_RANK + " 名";
     }
 
-    private record StandMarker(ArmorStand stand, MarkerSpec spec) {
-        Point at() { return new Point(stand.getX(), stand.getY(), stand.getZ(), stand.getYRot()); }
+    record StandMarker(ArmorStand stand, MarkerSpec spec) {
+        /** Where the lobby will put the point this marker marks. */
+        Point at() { return at(stand); }
+        static Point at(ArmorStand stand) { return new Point(stand.getX(), stand.getY(), stand.getZ(), stand.getYRot()); }
     }
 
     /** The loaded archive stand markers of the draft {@code player} builds in, or of the area around them outside one. */
@@ -383,12 +413,18 @@ public final class Toolkit {
     private static List<StandMarker> markers(ServerPlayer player, java.util.function.Predicate<LobbyFunction> which) {
         var level = (ServerLevel) player.level();
         var draft = Workshop.get(level.getServer()).flatMap(w -> w.buildingIn(player)).orElse(null);
-        net.minecraft.world.phys.AABB box;
-        if (draft != null) {
-            var range = draft.range(level.getMinY(), level.getMinY() + level.getHeight() - 1);
-            box = new net.minecraft.world.phys.AABB(range.min().x(), range.min().y(), range.min().z(),
-                    range.max().x() + 1, range.max().y() + 1, range.max().z() + 1);
-        } else box = player.getBoundingBox().inflate(64);
+        return markers(level, draft != null ? inRange(level, draft) : player.getBoundingBox().inflate(64), which);
+    }
+
+    /** The whole build range of {@code draft}, from the bottom of {@code level} to its top. */
+    static net.minecraft.world.phys.AABB inRange(ServerLevel level, Draft draft) {
+        var range = draft.range(level.getMinY(), level.getMinY() + level.getHeight() - 1);
+        return new net.minecraft.world.phys.AABB(range.min().x(), range.min().y(), range.min().z(),
+                range.max().x() + 1, range.max().y() + 1, range.max().z() + 1);
+    }
+
+    /** The loaded markers in {@code box} of {@code level} of the functions {@code which} accepts. */
+    static List<StandMarker> markers(ServerLevel level, net.minecraft.world.phys.AABB box, java.util.function.Predicate<LobbyFunction> which) {
         var out = new ArrayList<StandMarker>();
         for (var stand : level.getEntitiesOfClass(ArmorStand.class, box, MarkerStands::is))
             if (MarkerTags.parseMarker(stand.entityTags()) instanceof MarkerTags.Ok ok && which.test(ok.spec().function()))
@@ -405,14 +441,19 @@ public final class Toolkit {
         if (function == LobbyFunction.MOD_AUTHOR_SLOT) return "这里站着模组作者 " + CreditStands.MOD_AUTHOR.name() + "，与署名无关";
         var draft = Workshop.get(player.level().getServer()).flatMap(w -> w.buildingIn(player)).orElse(null);
         if (draft == null) return null;
-        var points = new ArrayList<Point>();
-        Point self = null;
-        for (var m : markers(player, f -> f == function)) {
-            points.add(m.at());
-            if (m.stand() == stand) self = m.at();
-        }
-        var credit = self == null ? null : CreditStands.at(function, points, self, draft.credited());
+        var credit = credited((ServerLevel) player.level(), draft, function).get(stand);
         return credit == null ? "按当前署名，这里空着" : "按当前署名，这里会站：" + credit.name() + "（" + CreditStands.role(function) + "）";
+    }
+
+    /**
+     * Who stands on each loaded marker of the credit stand {@code function} (authors or co-authors) of {@code draft}, in
+     * {@code level}, by the draft's credits as they are now, placed among them as the lobby will place them
+     * ({@link CreditStands#placed}); a marker left empty is left out.
+     */
+    static java.util.Map<ArmorStand, dev.rushorrot.core.lobby.plan.Credit> credited(ServerLevel level, Draft draft, LobbyFunction function) {
+        var stands = new java.util.LinkedHashMap<ArmorStand, Point>();
+        for (var m : markers(level, inRange(level, draft), f -> f == function)) stands.put(m.stand(), m.at());
+        return CreditStands.placed(function, stands, draft.credited());
     }
 
     /**

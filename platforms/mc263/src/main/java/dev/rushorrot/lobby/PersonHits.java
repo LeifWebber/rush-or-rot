@@ -1,5 +1,6 @@
 package dev.rushorrot.lobby;
 
+import dev.rushorrot.notice.Notices;
 import java.util.function.Consumer;
 import net.minecraft.core.Holder;
 import net.minecraft.core.particles.ParticleTypes;
@@ -64,6 +65,22 @@ final class PersonHits {
     static float damage(double attackDamage, float charge, boolean critical) {
         float damage = (float) attackDamage * (.2f + charge * charge * .8f);
         return critical ? damage * 1.5f : damage;
+    }
+
+    /** How long a blow's line outranks the attacker's other action bar lines, in milliseconds. */
+    static final long SAID_MILLIS = 1_500;
+
+    /**
+     * What the attacker's action bar says of {@code blow} (design 自定义假人 2.5): what it took off, in the points a
+     * weapon's tooltip counts its attack damage in, a critical hit named. Only the attacker is told, on the bar that
+     * already tells them things: nothing is added to the scene, and nobody else's view of the statue changes.
+     */
+    static String said(Blow blow) { return (blow.critical() ? "暴击 · " : "") + "伤害 " + Notices.key(points(blow.damage())); }
+
+    /** {@code damage} to one decimal place, a whole number without it: 7, 10.5, 1.4. */
+    static String points(float damage) {
+        long tenths = Math.round(damage * 10.0);
+        return tenths % 10 == 0 ? Long.toString(tenths / 10) : tenths / 10 + "." + tenths % 10;
     }
 
     /** What a blow did to a stand. */

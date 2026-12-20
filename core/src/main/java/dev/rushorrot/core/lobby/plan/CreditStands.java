@@ -2,6 +2,7 @@ package dev.rushorrot.core.lobby.plan;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -70,6 +71,22 @@ public final class CreditStands {
         int place = order(stands).indexOf(stand);
         var group = group(function, credits, stands.size());
         return place >= 0 && place < group.size() ? group.get(place) : null;
+    }
+
+    /**
+     * Who stands on each of {@code stands} of {@code function}, keyed by whatever tells the stands apart (their markers in
+     * a draft): {@link #at} of every one, worked out at once, in {@code stands}' order; one left empty is left out.
+     */
+    public static <K> Map<K, Credit> placed(LobbyFunction function, Map<K, Point> stands, PackCredits credits) {
+        var points = List.copyOf(stands.values());
+        var ordered = order(points);
+        var group = group(function, credits, points.size());
+        var out = new LinkedHashMap<K, Credit>();
+        stands.forEach((key, point) -> {
+            int place = ordered.indexOf(point);
+            if (place >= 0 && place < group.size()) out.put(key, group.get(place));
+        });
+        return out;
     }
 
     /**

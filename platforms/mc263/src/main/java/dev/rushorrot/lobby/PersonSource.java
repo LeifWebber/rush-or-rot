@@ -60,6 +60,20 @@ abstract class PersonSource {
      */
     float runes() { return 0; }
 
+    /**
+     * The book a statue of {@code function} holds for {@code who} in its main hand, in a lobby named {@code lobby}; null
+     * for none: an author holds a written book titled with the lobby's name, a co-author a shimmering book and quill, the
+     * mod's author a written book titled with the mod's name, a custom figure nothing.
+     */
+    static ItemStack book(LobbyFunction function, String lobby, Credit who) {
+        return switch (function) {
+            case AUTHOR_SLOT -> PersonBodies.book(lobby, who.name());
+            case COAUTHOR_SLOT -> PersonBodies.quill();
+            case MOD_AUTHOR_SLOT -> PersonBodies.book(PersonPages.MOD_NAME, who.name());
+            default -> null;
+        };
+    }
+
     /** The plaque of somebody credited: the name in its role's colour, the role, and 当前在线 while they are online. */
     static BoothPlaque.Text credited(Credit who, ChatFormatting colour, String role, boolean online) {
         var name = Component.literal(who.name()).withStyle(colour);
@@ -108,9 +122,7 @@ abstract class PersonSource {
         @Override Dialog page(Placed placed, LobbyInstallation.Pack pack) { return pack == null ? null : PersonPages.introduction(pack, placed.who()); }
 
         /** An author holds a written book titled with the lobby's name, a co-author a shimmering book and quill. */
-        @Override ItemStack book(Placed placed, LobbyInstallation.Pack pack) {
-            return function == LobbyFunction.AUTHOR_SLOT ? PersonBodies.book(pack != null ? pack.name() : "", placed.who().name()) : PersonBodies.quill();
-        }
+        @Override ItemStack book(Placed placed, LobbyInstallation.Pack pack) { return book(function, pack != null ? pack.name() : "", placed.who()); }
 
         @Override float runes() { return function == LobbyFunction.AUTHOR_SLOT ? AUTHOR_RUNES : COAUTHOR_RUNES; }
     }
@@ -135,7 +147,7 @@ abstract class PersonSource {
 
         @Override Dialog page(Placed placed, LobbyInstallation.Pack pack) { return PersonPages.modIntroduction(ModVersion.current()); }
 
-        @Override ItemStack book(Placed placed, LobbyInstallation.Pack pack) { return PersonBodies.book(PersonPages.MOD_NAME, placed.who().name()); }
+        @Override ItemStack book(Placed placed, LobbyInstallation.Pack pack) { return book(LobbyFunction.MOD_AUTHOR_SLOT, "", placed.who()); }
 
         @Override float runes() { return AUTHOR_RUNES; }
     }

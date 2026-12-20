@@ -115,6 +115,7 @@ public final class Workshop {
     private final WorkshopChecks checks = new WorkshopChecks();
     private final MarkerView view = new MarkerView();
     private final MarkerPreview markerPreview = new MarkerPreview();
+    private final StandPreview standPreview = new StandPreview();
     private final Map<String, PublishJob> publishes = new HashMap<>();
     /** Building files being pasted into a draft, and who asked. */
     private final Map<String, DraftImport> pastes = new HashMap<>();
@@ -206,6 +207,9 @@ public final class Workshop {
     }
     MinecraftServer server() { return server; }
     WorkshopChecks checks() { return checks; }
+    StandPreview standPreview() { return standPreview; }
+    /** Test seam: every person stand preview entity {@code player}'s client shows now. */
+    public List<Integer> standPreviews(ServerPlayer player) { return standPreview.view(player); }
     /** What {@code rush_or_rot/workshop/import} holds right now. */
     List<ImportFolder.Entry> importEntries() { return importFolder.list(); }
     /** The library's {@code .rorlobby} files, by name. */
@@ -702,6 +706,7 @@ public final class Workshop {
         checks.tick(this, server.getTickCount());
         view.tick(this, server.getTickCount());
         markerPreview.tick(this, server.getTickCount());
+        standPreview.tick(this, server.getTickCount());
         tickDimensions();
     }
 
@@ -938,6 +943,7 @@ public final class Workshop {
             try { workshop.profiles.stopBuilding(player); }
             catch (RuntimeException error) { LOGGER.error("停服时送回建设者 {} 失败", player.getScoreboardName(), error); }
         }
+        workshop.standPreview.close();
         for (var job : workshop.imports.values()) job.cancel();
         for (var job : workshop.pastes.values()) job.cancel();
         for (var job : workshop.publishes.values()) { job.cancel(); StatusBars.hideEverywhere(server, job.bar); }

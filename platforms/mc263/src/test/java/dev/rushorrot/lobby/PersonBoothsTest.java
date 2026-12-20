@@ -205,6 +205,16 @@ class PersonBoothsTest {
 
     // ---- Being hit -----------------------------------------------------------------------------------------------
 
+    @Test void theAttackerIsToldWhatABlowTookOff() {
+        assertEquals("7", PersonHits.points(7));
+        assertEquals("10.5", PersonHits.points(10.5f));
+        assertEquals("1.4", PersonHits.points(7 * .2f), "a float's noise is rounded off");
+        assertEquals("0.2", PersonHits.points(.2f));
+        assertEquals("2", PersonHits.points(1.96f), "rounded to a whole number: no trailing zero");
+        assertEquals("伤害 **7**", PersonHits.said(new PersonHits.Blow(7, true, false, false, false)));
+        assertEquals("暴击 · 伤害 **10.5**", PersonHits.said(new PersonHits.Blow(10.5f, true, true, false, false)));
+    }
+
     @Test void aBlowTakesOffTheAttackDamageScaledByTheCharge() {
         assertEquals(1, PersonHits.damage(1, 1, false), 1e-6, "an empty hand, fully charged");
         assertEquals(7, PersonHits.damage(7, 1, false), 1e-6, "a diamond sword");

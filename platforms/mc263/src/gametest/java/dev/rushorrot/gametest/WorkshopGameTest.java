@@ -383,6 +383,7 @@ public final class WorkshopGameTest {
                 });
         WorkshopRotationSteps.run(test, f, sequence);
         WorkshopFigureSteps.run(test, f, sequence);
+        WorkshopPreviewSteps.run(test, f, sequence);
         sequence.thenExecute(() -> { f.a.disconnect(); f.b.disconnect(); })
                 .thenSucceed();
     }
