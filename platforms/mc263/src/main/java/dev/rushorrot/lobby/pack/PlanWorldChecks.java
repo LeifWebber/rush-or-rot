@@ -1,6 +1,8 @@
 package dev.rushorrot.lobby.pack;
 
+import dev.rushorrot.core.lobby.PlaqueLayout;
 import dev.rushorrot.core.lobby.plan.*;
+import dev.rushorrot.world.PlaqueRoom;
 import dev.rushorrot.world.RoundWorldBundle;
 import dev.rushorrot.world.SeatEntities;
 import java.util.*;
@@ -12,7 +14,8 @@ import net.minecraft.world.level.block.SignBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * The acceptance rules that need the world (design 9): bound blocks have the right type, points can be stood on.
+ * The acceptance rules that need the world (design 9): bound blocks have the right type, points can be stood on, and
+ * the stands that carry a plaque have the room for it overhead.
  * {@link MarkerScan} applies them while resolving markers; installing applies them to a pack's recorded plan after
  * placing it, since the markers are gone by then. Chunks must be loaded.
  */
@@ -49,6 +52,7 @@ public final class PlanWorldChecks {
             for (var p : points) standing(level, f, p, Severity.ERROR).ifPresent(problems::add);
         });
         for (var model : plan.models()) standing(level, model.function(), model.point(), Severity.WARNING).ifPresent(problems::add);
+        for (var f : BoothSpacing.FUNCTIONS) cramped(level, f, plan.points(f)).ifPresent(problems::add);
         return List.copyOf(problems);
     }
 
@@ -183,6 +187,28 @@ public final class PlanWorldChecks {
                         : "脚下要有实心方块，身体所在的两格要空着");
         return Optional.of(severity == Severity.ERROR ? Problem.error(ProblemKind.STANDING, f, c, message)
                 : Problem.warning(ProblemKind.STANDING, f, c, message));
+    }
+
+    /**
+     * Stands of {@code f} with a block so low over the figure's head that its plaque gives up room or moves to its
+     * feet ({@link PlaqueLayout#place}): publishable, with one warning a function, placed at the lowest.
+     */
+    static Optional<Problem> cramped(ServerLevel level, LobbyFunction f, List<Point> stands) {
+        Point lowest = null;
+        double least = Double.POSITIVE_INFINITY;
+        int count = 0;
+        for (var stand : stands) {
+            double room = PlaqueRoom.over(level, stand);
+            // A hair under, as PlaqueLayout#place takes a ceiling exactly a line away.
+            if (room >= PlaqueLayout.ROOMY - 1e-6) continue;
+            count++;
+            if (room < least) { lowest = stand; least = room; }
+        }
+        if (lowest == null) return Optional.empty();
+        var c = lowest.cell();
+        return Optional.of(Problem.warning(ProblemKind.LOW_CEILING, f, c, "【" + f.displayName() + "】有 " + count
+                + " 个头顶不到 3 格高（最矮的在（" + c.x() + " " + c.y() + " " + c.z()
+                + "）），铭牌在头顶放不下，会压低或挪到脚前；想让它留在头顶，就把上方空出 3 格"));
     }
 
     static String describe(BlockRequirement r) {

@@ -257,7 +257,7 @@ public final class LobbyPodium extends PacketBooth<LobbyPodium.PodiumStand, Lobb
                 ((DisplayAccessor) egg).ror$setTransformation(new Transformation(new Vector3f(-.5f, 0, -.5f),
                         new Quaternionf(), new Vector3f(1, 1, 1), new Quaternionf()));
                 stand.egg = egg;
-                stand.plaque = new BoothPlaque(level, at.add(0, LABEL_HEIGHT, 0), stand.lineWidth, WAITING, DETAIL_LINES, eye);
+                stand.plaque = new BoothPlaque(level, stand.point, LABEL_HEIGHT, stand.lineWidth, WAITING, DETAIL_LINES, eye);
             }
             stand.entities().forEach(entity -> CampMannequins.spawn(entity, send));
         }

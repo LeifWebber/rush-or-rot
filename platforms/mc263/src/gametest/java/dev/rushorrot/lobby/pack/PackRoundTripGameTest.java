@@ -471,6 +471,38 @@ public final class PackRoundTripGameTest {
     }
 
     /**
+     * Stands whose figure has a block low over its head get one reminder a function, placed at the lowest: their
+     * plaques give up room or move to the feet. Three free blocks are enough, and a stand between two blocks answers
+     * for both.
+     */
+    @GameTest
+    public void standsUnderALowCeilingAreAReminder(GameTestHelper test) {
+        var level = test.getLevel();
+        var floor = test.absolutePos(new BlockPos(1, 0, 1));
+        var stands = new ArrayList<Point>();
+        for (int dx = 0; dx <= 2; dx++) {
+            level.setBlockAndUpdate(floor.offset(dx, 0, 0), Blocks.STONE.defaultBlockState());
+            stands.add(new Point(floor.getX() + dx + .5, floor.getY() + 1, floor.getZ() + .5, 0));
+        }
+        test.assertValueEqual(PlanWorldChecks.cramped(level, FIGURE_SLOT, stands), Optional.<Problem>empty(), "Open sky");
+        level.setBlockAndUpdate(floor.offset(0, 4, 0), Blocks.STONE.defaultBlockState());
+        test.assertValueEqual(PlanWorldChecks.cramped(level, FIGURE_SLOT, stands), Optional.<Problem>empty(), "Three free blocks are room enough");
+        level.setBlockAndUpdate(floor.offset(1, 3, 0), Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, net.minecraft.world.level.block.state.properties.SlabType.TOP));
+        level.setBlockAndUpdate(floor.offset(2, 3, 0), Blocks.STONE.defaultBlockState());
+        var problem = PlanWorldChecks.cramped(level, FIGURE_SLOT, stands).orElseThrow();
+        var lowest = stands.get(2).cell();
+        test.assertTrue(problem.severity() == Severity.WARNING && problem.kind() == ProblemKind.LOW_CEILING && problem.function() == FIGURE_SLOT
+                && problem.where().equals(lowest), "A reminder, at the stand with the least room");
+        test.assertValueEqual(problem.message(), "【" + FIGURE_SLOT.displayName() + "】有 2 个头顶不到 3 格高（最矮的在（" + lowest.x() + " " + lowest.y() + " " + lowest.z()
+                + "）），铭牌在头顶放不下，会压低或挪到脚前；想让它留在头顶，就把上方空出 3 格", "One reminder for both");
+        test.assertValueEqual(PublishBlockers.label(problem), "【" + FIGURE_SLOT.displayName() + "】头顶太矮", "Its words on the status bar");
+        var between = new Point(floor.getX() + 1, floor.getY() + 1, floor.getZ() + .5, 0);
+        test.assertTrue(PlanWorldChecks.cramped(level, FIGURE_SLOT, List.of(between)).isPresent(), "Between an open column and a low one: the low one counts");
+        for (int dx = 0; dx <= 2; dx++) for (int dy = 0; dy <= 4; dy++) level.setBlockAndUpdate(floor.offset(dx, dy, 0), Blocks.AIR.defaultBlockState());
+        test.succeed();
+    }
+
+    /**
      * Point and model marker items follow the click on a block's top face to its centre, an edge or the corner of a
      * 2×2 plinth, where vanilla always takes the centre; block-bound markers, side faces and plain armor stands keep
      * vanilla's spot, a corner needs all four blocks above the plinth clear, and the standing check asks all four.

@@ -222,6 +222,7 @@ public final class MarkerScan {
                 entity(entity);
             }
             current = null;
+            for (var f : BoothSpacing.FUNCTIONS) PlanWorldChecks.cramped(level, f, points.getOrDefault(f, List.of())).ifPresent(problems::add);
             // zone() reports empty floors where their markers stand; the validator need not repeat them unplaced.
             if (preview) {
                 var plan = new LobbyPlan(bounds == null ? new Box(area.min(), area.min()) : bounds, triggers, models, points, zones, altarLights, texts, seats, archiveRanks, standStyles, figures);

@@ -12,6 +12,9 @@ import java.util.List;
  * never moves as a viewer walks up: the room for the details is kept free under it ({@code reserve} lines), and the
  * details fill it downwards. Details beyond that room push the headline up instead of falling onto the figure's head.
  *
+ * <p>A plaque needs the room over the figure's head. Where a block there leaves less, the plaque first gives up the
+ * empty lines it keeps for details, and stands at the figure's feet once even its text no longer fits ({@link #place}).
+ *
  * <p>A vanilla text display draws a line {@link #LINE} high, {@link #PIXEL} blocks a font pixel, and stands on its
  * entity's position: the last line's foot is there and the text grows upwards.
  *
@@ -27,6 +30,18 @@ public final class PlaqueLayout {
     public static final double LINE = 10 * PIXEL;
     /** The foot of a plaque over a standing figure, above the figure's feet: just clear of its head. */
     public static final double OVER_HEAD = 2.1;
+    /**
+     * The room over a stand, from the figure's feet up, that leaves a headline and two lines of details over its head:
+     * the third block up is free.
+     */
+    public static final double ROOMY = OVER_HEAD + 3 * LINE;
+    /** The foot of a plaque moved to its figure's feet, above them. */
+    public static final double AT_FEET = 0.1;
+    /**
+     * ...and this far in front of the figure, the way it faces: clear of its body, and never past the blocks the body
+     * stands in, which are free, since a stand is on a block's centre, edge or corner.
+     */
+    public static final double IN_FRONT = 0.45;
     /** Details show once a viewer comes this close to a plaque... */
     public static final double NEAR = 12;
     /** ...and go again only beyond this, so a viewer standing at the edge does not make them flicker. */
@@ -97,6 +112,31 @@ public final class PlaqueLayout {
     /** Whether the details show to a viewer {@code distance} blocks away, given whether they showed before. */
     public static boolean near(boolean before, double distance) {
         return distance <= (before ? FAR : NEAR);
+    }
+
+    /**
+     * Where a plaque stands and how many detail lines it keeps free under its headline.
+     *
+     * @param atFeet in front of the figure's feet rather than over its head
+     */
+    public record Placement(boolean atFeet, int reserve) {}
+
+    /**
+     * Where a plaque of {@code headline} and {@code details} lines goes when {@code room} blocks are free over its base
+     * ({@link Double#POSITIVE_INFINITY}: open sky). With room for everything it stands over the head and keeps its
+     * {@code reserve}. With less it keeps as much of the reserve as fits, never less than its details take, so the
+     * headline still does not move as a viewer walks up. Without room for its own lines it stands at the figure's feet,
+     * keeping just the room its details take.
+     */
+    public static Placement place(double room, int reserve, int headline, int details) {
+        if (reserve < 0 || details < 0) throw new IllegalArgumentException("Negative line count");
+        if (headline < 1) throw new IllegalArgumentException("A plaque has a headline");
+        if (Double.isNaN(room)) throw new IllegalArgumentException("Unknown room");
+        // A hair over, so a ceiling exactly a line away still holds that line.
+        long fits = room == Double.POSITIVE_INFINITY ? Long.MAX_VALUE : (long) Math.floor(room / LINE + 1e-6);
+        if (fits >= headline + Math.max(reserve, details)) return new Placement(false, reserve);
+        if (fits >= headline + details) return new Placement(false, (int) fits - headline);
+        return new Placement(true, details);
     }
 
     /**
