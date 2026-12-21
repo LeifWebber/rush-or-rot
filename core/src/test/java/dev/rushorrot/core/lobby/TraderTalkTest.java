@@ -4,6 +4,7 @@ import static dev.rushorrot.core.lobby.MerchantTalkFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.rushorrot.core.lobby.MerchantTalk.*;
+import dev.rushorrot.core.text.RichText.*;
 import dev.rushorrot.core.round.Claim;
 import dev.rushorrot.core.round.MerchantRecord;
 import dev.rushorrot.core.round.MerchantRecord.Memo;

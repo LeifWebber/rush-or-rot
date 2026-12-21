@@ -189,6 +189,12 @@ public final class RevivalTotems {
 
     private static final String OFFERED = "offered";
 
+    /**
+     * A totem drawn in a dialog (a merchant's talk, the rule book): the shelf copy, wearing what a totem does for a
+     * human ({@link TotemText#TIPS}), so hovering it says so. Display only: a dialog never hands it over.
+     */
+    public static ItemStack pictured() { return offered(TotemText.TIPS); }
+
     /** What a dropped totem's description says; also the gametest's reference. */
     static final List<String> DROP_USAGE = List.of("人类捡起将获得命运之力庇护", "怪物捡起将重返人间");
     private static final String DROP = "drop";

@@ -4,21 +4,17 @@ import dev.rushorrot.core.lobby.MerchantTalk;
 import dev.rushorrot.core.lobby.plan.LobbyFunction;
 import dev.rushorrot.core.round.Participant;
 import dev.rushorrot.dialog.DialogClicks;
-import dev.rushorrot.dialog.DialogText;
-import dev.rushorrot.disguise.MonsterSkin;
+import dev.rushorrot.dialog.RichDialogText;
 import dev.rushorrot.notice.Notices;
 import dev.rushorrot.notice.Replies;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Holder;
-import net.minecraft.data.AtlasIds;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.network.chat.Style;
-import net.minecraft.network.chat.contents.objects.AtlasSprite;
-import net.minecraft.network.chat.contents.objects.PlayerSprite;
 import net.minecraft.network.protocol.common.ClientboundClearDialogPacket;
 import net.minecraft.network.protocol.common.ClientboundShowDialogPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
@@ -30,14 +26,10 @@ import net.minecraft.server.dialog.DialogAction;
 import net.minecraft.server.dialog.MultiActionDialog;
 import net.minecraft.server.dialog.action.StaticAction;
 import net.minecraft.server.dialog.body.DialogBody;
-import net.minecraft.server.dialog.body.ItemBody;
-import net.minecraft.server.dialog.body.PlainMessage;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.item.ItemStackTemplate;
-import net.minecraft.world.item.Items;
 
 /**
  * The camp merchants' talks (docs/plan/复生补给解锁与商人对话.md 3, 5): core's {@link MerchantTalk} drawn as native
@@ -51,8 +43,6 @@ import net.minecraft.world.item.Items;
 public final class MerchantDialog {
     public static final String ACTIONS = "merchant_talk";
     private static final int WIDTH = 300;
-    private static final int RULE_SPACES = 40;
-    private static final int RULE_COLOR = 0xA48BC8;
     private static final FontDescription RUNES = new FontDescription.Resource(Identifier.withDefaultNamespace("illageralt"));
 
     /** Who speaks: where they stand, how they sound, and what they say to a refusal without a reason. */
@@ -207,12 +197,14 @@ public final class MerchantDialog {
         var reading = READING.get(player.getUUID());
         if (reading == null) return;
         reading.page = index;
-        player.connection.send(new ClientboundShowDialogPacket(Holder.direct(dialog(reading.talk, index, reading.claimed, reading.merchant))));
+        player.connection.send(new ClientboundShowDialogPacket(Holder.direct(dialog(reading.talk, index, reading.claimed, reading.merchant,
+                player.registryAccess()))));
         reading.talk.pages().get(index).cue().ifPresent(cue -> sound(player, switch (cue) { case GIGGLE -> reading.merchant.giggle; }));
     }
 
     /** Page {@code index} of {@code talk}, its 「上一页」 skipping the {@code claimed} pages. */
-    static MultiActionDialog dialog(MerchantTalk.Talk talk, int index, Set<Integer> claimed, Merchant merchant) {
+    static MultiActionDialog dialog(MerchantTalk.Talk talk, int index, Set<Integer> claimed, Merchant merchant,
+            HolderLookup.Provider registries) {
         var pages = talk.pages();
         var page = pages.get(index);
         var buttons = new ArrayList<ActionButton>();
@@ -225,12 +217,11 @@ public final class MerchantDialog {
         String text = talk.title() + (pages.size() > 1 ? "（" + (index + 1) + "/" + pages.size() + "）" : "");
         if (merchant == Merchant.WITCH) title.append(runes("hex ")).append(text).append(runes(" hex"));
         else title.append(text);
-        var body = new ArrayList<DialogBody>(page.blocks().stream().map(MerchantDialog::element).toList());
+        var body = new ArrayList<DialogBody>(page.blocks().stream().map(block -> RichDialogText.element(block, WIDTH, registries)).toList());
         page.payout().ifPresent(given -> {
-            body.add(element(new MerchantTalk.Divider()));
-            body.add(new ItemBody(item(given.icon()), Optional.of(DialogText.beside(Component.literal(given.count()), WIDTH - 18)),
-                    false, true, 16, 16));
-            body.add(element(new MerchantTalk.Divider()));
+            body.add(RichDialogText.rule(WIDTH));
+            body.add(RichDialogText.beside(given.icon(), Component.literal(given.count()), WIDTH, registries));
+            body.add(RichDialogText.rule(WIDTH));
         });
         // Every button is answered by the server (the next page, a clear, or a shop), so the page stays until then. Not
         // WAIT_FOR_RESPONSE: vanilla's waiting screen ignores a clear, so a claim that closes the talk (or is refused)
@@ -248,67 +239,6 @@ public final class MerchantDialog {
     /** Letters drawn in the vanilla illager rune font, framing the witch's title like a spell. */
     private static MutableComponent runes(String letters) {
         return Component.literal(letters).withStyle(style -> style.withFont(RUNES).withColor(ChatFormatting.DARK_PURPLE));
-    }
-
-    private static DialogBody element(MerchantTalk.Block block) {
-        return switch (block) {
-            // Strikethrough spaces draw a plain horizontal rule with the default font.
-            case MerchantTalk.Divider ignored -> new PlainMessage(Component.literal(" ".repeat(RULE_SPACES))
-                    .withStyle(style -> style.withStrikethrough(true).withColor(RULE_COLOR)), WIDTH);
-            case MerchantTalk.Paragraph paragraph -> paragraph.icon()
-                    .<DialogBody>map(icon -> new ItemBody(item(icon), Optional.of(DialogText.beside(lines(paragraph.lines()), WIDTH - 18)),
-                            false, true, 16, 16))
-                    .orElseGet(() -> new PlainMessage(lines(paragraph.lines()), WIDTH));
-        };
-    }
-
-    private static ItemStackTemplate item(MerchantTalk.Icon icon) {
-        return switch (icon) {
-            case TOTEM -> new ItemStackTemplate(Items.TOTEM_OF_UNDYING);
-            // The coin itself, so hovering it shows the same name the camp backpack and the shop use.
-            case MONSTER_COIN -> ItemStackTemplate.fromNonEmptyStack(CampKit.coin(1));
-            // The camp's own emerald, as the backpack shows it.
-            case EMERALD -> ItemStackTemplate.fromNonEmptyStack(CampKit.emerald(1));
-        };
-    }
-
-    /**
-     * An item drawn inline as a glyph: the item's own texture from the client's item atlas, through the text component's
-     * object contents (the same kind of contents that draws the heads). A monster coin is an amethyst shard.
-     */
-    static MutableComponent sprite(MerchantTalk.Icon icon) {
-        String texture = switch (icon) {
-            case TOTEM -> "item/totem_of_undying";
-            case MONSTER_COIN -> "item/amethyst_shard";
-            case EMERALD -> "item/emerald";
-        };
-        return Component.object(new AtlasSprite(AtlasIds.ITEMS, Identifier.withDefaultNamespace(texture)));
-    }
-
-    private static MutableComponent lines(List<MerchantTalk.Line> lines) {
-        var out = Component.empty();
-        for (int i = 0; i < lines.size(); i++) {
-            for (var span : lines.get(i).spans()) out.append(span(span));
-            if (i < lines.size() - 1) out.append(Component.literal("\n"));
-        }
-        return out;
-    }
-
-    private static MutableComponent span(MerchantTalk.Span span) {
-        return switch (span) {
-            case MerchantTalk.Item item -> sprite(item.icon());
-            case MerchantTalk.Face face -> Component.object(new PlayerSprite(MonsterSkin.head(face.head().name().toLowerCase(Locale.ROOT)), true));
-            // The totem's name keeps its gold in every look; a key line is gold already.
-            case MerchantTalk.Words words -> Notices.styled(words.text(), switch (words.look()) {
-                case PLAIN -> Style.EMPTY;
-                case BOLD -> Style.EMPTY.applyFormat(ChatFormatting.BOLD);
-                case GILDED -> Style.EMPTY.applyFormats(ChatFormatting.GOLD, ChatFormatting.BOLD);
-                case KEY -> Style.EMPTY.applyFormats(ChatFormatting.GOLD, ChatFormatting.BOLD, ChatFormatting.UNDERLINE);
-                case ASIDE -> Style.EMPTY.applyFormats(ChatFormatting.GRAY, ChatFormatting.ITALIC);
-                case COIN -> Notices.COIN_STYLE;
-                case EMERALD -> Notices.EMERALD_STYLE;
-            });
-        };
     }
 
     /** {@code sound} from where the player stands, for this player alone. */

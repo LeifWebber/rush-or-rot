@@ -1,6 +1,7 @@
 package dev.rushorrot.core.lobby;
 
 import static dev.rushorrot.core.lobby.MerchantTalk.*;
+import static dev.rushorrot.core.text.RichText.*;
 
 import dev.rushorrot.core.round.Bounty;
 import dev.rushorrot.core.round.Claim;

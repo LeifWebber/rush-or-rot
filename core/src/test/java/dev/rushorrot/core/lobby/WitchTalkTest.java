@@ -4,6 +4,7 @@ import static dev.rushorrot.core.lobby.MerchantTalkFixtures.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.rushorrot.core.lobby.MerchantTalk.*;
+import dev.rushorrot.core.text.RichText.*;
 import dev.rushorrot.core.round.Claim;
 import dev.rushorrot.core.round.MerchantRecord;
 import dev.rushorrot.core.round.MerchantRecord.Memo;
@@ -168,7 +169,7 @@ class WitchTalkTest {
                         continue;
                     }
                     assertEquals(new Item(expected), spans.get(i - 1), words.text());
-                    assertEquals(switch (expected) { case MONSTER_COIN -> Look.COIN; case EMERALD -> Look.EMERALD; case TOTEM -> Look.GILDED; },
+                    assertEquals(switch (expected) { case MONSTER_COIN -> Look.COIN; case EMERALD -> Look.EMERALD; case TOTEM -> Look.GILDED; default -> throw new AssertionError(expected); },
                             words.look());
                 }
             }
