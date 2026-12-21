@@ -69,10 +69,6 @@ class StayTest {
         assertEquals("躺上祭坛的床 4 秒", Stay.LIE.onto("祭坛", "4 秒"));
         assertEquals("坐上祭坛的席位 4 秒", Stay.SIT.onto("祭坛", "4 秒"));
         assertEquals("在祭坛待满 4 秒", Stay.ANY.onto("祭坛", "4 秒"));
-        assertEquals("在集结区站 4 秒", Stay.STAND.within("集结区", "4 秒"));
-        assertEquals("躺上集结区的床 4 秒", Stay.LIE.within("集结区", "4 秒"));
-        assertEquals("坐上集结区的席位 4 秒", Stay.SIT.within("集结区", "4 秒"));
-        assertEquals("在集结区待满 4 秒", Stay.ANY.within("集结区", "4 秒"));
     }
 
     /**

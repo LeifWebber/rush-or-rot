@@ -1,6 +1,7 @@
 package dev.rushorrot.lobby;
 
 import dev.rushorrot.core.lobby.MerchantTalk;
+import dev.rushorrot.core.text.RichText;
 import dev.rushorrot.core.lobby.TraderTalk;
 import dev.rushorrot.core.lobby.WitchTalk;
 import dev.rushorrot.core.round.CreeperTicket;
@@ -42,7 +43,7 @@ public final class MerchantDialogGameTest {
         for (var talk : talks) {
             for (int i = 0; i < talk.pages().size(); i++) {
                 var merchant = talk.title().startsWith("女巫") ? MerchantDialog.Merchant.WITCH : MerchantDialog.Merchant.TRADER;
-                var sent = MerchantDialog.dialog(talk, i, Set.of(), merchant);
+                var sent = MerchantDialog.dialog(talk, i, Set.of(), merchant, test.getLevel().registryAccess());
                 var bytes = new RegistryFriendlyByteBuf(Unpooled.buffer(), test.getLevel().registryAccess());
                 try {
                     ClientboundShowDialogPacket.STREAM_CODEC.encode(bytes, new ClientboundShowDialogPacket(Holder.direct(sent)));
@@ -52,15 +53,15 @@ public final class MerchantDialogGameTest {
                 var page = talk.pages().get(i);
                 var parts = parts(sent).toList();
                 var spans = spans(page).toList();
-                long items = spans.stream().filter(MerchantTalk.Item.class::isInstance).count();
+                long items = spans.stream().filter(RichText.Item.class::isInstance).count();
                 long sprites = parts.stream().filter(part -> part.getContents() instanceof ObjectContents object
                         && object.contents() instanceof AtlasSprite sprite && sprite.atlas().equals(AtlasIds.ITEMS)).count();
                 test.assertValueEqual(sprites, items, talk.title() + " page " + (i + 1) + " draws every inline item from the item atlas");
                 // Each face the page names is drawn, in order, as that monster's head.
                 var drawn = parts.stream().filter(part -> part.getContents() instanceof ObjectContents object
                         && object.contents() instanceof PlayerSprite).map(part -> ((PlayerSprite) ((ObjectContents) part.getContents()).contents()).player()).toList();
-                var named = spans.stream().filter(MerchantTalk.Face.class::isInstance)
-                        .map(span -> MonsterSkin.head(((MerchantTalk.Face) span).head().name().toLowerCase(java.util.Locale.ROOT))).toList();
+                var named = spans.stream().filter(RichText.Face.class::isInstance)
+                        .map(span -> MonsterSkin.head(((RichText.Face) span).head().name().toLowerCase(java.util.Locale.ROOT))).toList();
                 test.assertValueEqual(drawn, named, talk.title() + " page " + (i + 1) + " draws every face as its monster's head");
                 long payoutIcons = sent.common().body().stream().filter(body -> body instanceof ItemBody item
                         && item.description().map(text -> text.contents().getString().startsWith("x ")).orElse(false)).count();
@@ -76,12 +77,12 @@ public final class MerchantDialogGameTest {
         // The guide's faces, page by page: the three booths' monsters, the piglin aside, the three again by the fund.
         var guide = talks.getFirst();
         test.assertValueEqual(guide.title(), WitchTalk.GUIDE_TITLE, "The first talk is her guide");
-        var faces = guide.pages().stream().map(page -> spans(page).filter(MerchantTalk.Face.class::isInstance)
-                .map(span -> ((MerchantTalk.Face) span).head()).toList()).toList();
-        var booths = List.of(MerchantTalk.Head.ZOMBIE, MerchantTalk.Head.SKELETON, MerchantTalk.Head.CREEPER);
+        var faces = guide.pages().stream().map(page -> spans(page).filter(RichText.Face.class::isInstance)
+                .map(span -> ((RichText.Face) span).head()).toList()).toList();
+        var booths = List.of(RichText.Head.ZOMBIE, RichText.Head.SKELETON, RichText.Head.CREEPER);
         int fund = 0;
         while (guide.pages().get(fund).payout().isEmpty()) fund++;
-        test.assertTrue(faces.get(1).equals(booths) && faces.get(2).equals(List.of(MerchantTalk.Head.PIGLIN))
+        test.assertTrue(faces.get(1).equals(booths) && faces.get(2).equals(List.of(RichText.Head.PIGLIN))
                         && faces.get(fund).equals(booths),
                 "The guide shows the booths' monsters, then the piglin, then the booths again by the fund: " + faces);
         test.assertValueEqual(faces.stream().mapToInt(List::size).sum(), 7, "No other face in the guide: " + faces);
@@ -94,15 +95,16 @@ public final class MerchantDialogGameTest {
         var talk = ((MerchantTalk.Visit.Dialog) WitchTalk.visit(monster(0, dues(2, 32, 60, 0), MerchantRecord.NONE))).talk();
         int payout = 0;
         while (talk.pages().get(payout).payout().isEmpty()) payout++;
-        var after = MerchantDialog.dialog(talk, payout + 1, Set.of(payout), MerchantDialog.Merchant.WITCH);
+        var after = MerchantDialog.dialog(talk, payout + 1, Set.of(payout), MerchantDialog.Merchant.WITCH,
+                test.getLevel().registryAccess());
         var back = after.actions().getFirst().action().orElseThrow();
         test.assertTrue(back.toString().contains("page/" + (payout - 1)), "Back goes past the claimed page: " + back);
         test.succeed();
     }
 
     /** Every span the page's paragraphs say, in order. */
-    private static Stream<MerchantTalk.Span> spans(MerchantTalk.Page page) {
-        return page.blocks().stream().flatMap(block -> block instanceof MerchantTalk.Paragraph p ? p.lines().stream() : Stream.empty())
+    private static Stream<RichText.Span> spans(MerchantTalk.Page page) {
+        return page.blocks().stream().flatMap(block -> block instanceof RichText.Paragraph p ? p.lines().stream() : Stream.empty())
                 .flatMap(line -> line.spans().stream());
     }
 

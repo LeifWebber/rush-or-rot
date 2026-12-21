@@ -33,9 +33,6 @@ public final class EndPortalReveal {
         return Math.multiplyExact(rules.longValue(KEY), 1_000_000L);
     }
 
-    /** The delay in whole seconds, rounded up, as players are told it. */
-    public static long delaySeconds(RulesConfig rules) { return Math.max(1, (delayNanos(rules) + 999_999_999L) / 1_000_000_000L); }
-
     /** What an entry means for the platform's messages. */
     public enum Kind {
         /**

@@ -1,123 +1,129 @@
 package dev.rushorrot.core.lobby;
 
-import dev.rushorrot.core.config.RulesConfig;
-import dev.rushorrot.core.hunt.BellAlarm;
-import dev.rushorrot.core.hunt.LateShelter;
-import dev.rushorrot.core.lobby.plan.Stay;
-import dev.rushorrot.core.round.HuntPressure;
-import dev.rushorrot.core.round.MonsterCoins;
-import dev.rushorrot.core.round.MonsterWorth;
-import dev.rushorrot.core.round.RoundEngine;
-import dev.rushorrot.core.round.TotemTrade;
+import static dev.rushorrot.core.text.RichText.*;
+
+import dev.rushorrot.core.text.RichText.Icon;
+import dev.rushorrot.core.text.RichText.Line;
+import dev.rushorrot.core.text.RichText.Paragraph;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 
 /**
- * The rule lectern's book (docs/plan/玩家消息文案.md, N1). Every number comes from the round's rules. A page is kept
- * well under what one vanilla book page shows, since a written book never scrolls. {@code {key:<mapping>}} marks a
- * control the platform renders as the reader's own key binding.
+ * The rule lectern's hunter's journal (docs/plan/规则书改版.md): a contents page and its chapters, each an epigraph and a
+ * few entries. It only says what the camp's talks, item descriptions and hints never do, or what a player would hardly find
+ * out alone, so it names no numbers and needs nothing of the round. The wording is the requirement owner's.
  */
 public final class RuleBookText {
-    public static final String TITLE = "怪猎速通规则";
+    public static final String TITLE = "怪猎速通 · 猎人手帐";
+    public static final String PREFACE = "写给每一个还活着的人，和每一个不再是人的人。";
+
     private RuleBookText() {}
 
     /**
-     * {@code assembly} and {@code altar}: how each is stood on, lain in or sat at in the camp's plan, so the pages tell
-     * players what they will find ({@link Stay#ANY} when it is not known).
+     * One chapter: its title with {@code icon} drawn before it, the epigraph under the title, and its entries. An entry
+     * is a paragraph with its item beside it, its first line the entry's bold heading.
      */
-    public static List<String> pages(RulesConfig rules, Stay assembly, Stay altar) {
-        var pages = new ArrayList<String>();
-        pages.add("怪猎速通\n\n人类击败末影龙即通关，对末影龙打出最后一击的人类是胜者。\n\n有人类进入末地后，其使用的末地传送门在 "
-                + dev.rushorrot.core.round.EndPortalReveal.delaySeconds(rules) + " 秒后公布给主世界的人类。");
-        pages.add("开局与加入\n\n开局前走进集结区即准备，走出即取消。\n\n挑战开始后，" + assembly.within("集结区", "4 秒") + "可以空手中途加入，落在远离出生点的荒野。"
-                + "落地后 " + LateShelter.duration(rules) + "内怪物无法追猎你，离线不计时。");
-        pages.add("离线与救场\n\n人类离线时保留资格"
-                + "，但被玩家打中后 " + dev.rushorrot.core.round.CombatDeparture.windowSeconds() + " 秒内断线算作阵亡"
-                + "。所有人类都离线时等待 " + seconds(RoundEngine.reconnectMillis(rules))
-                + " 秒，期间有人重连、复生或中途加入就继续，否则本轮结束。");
-        pages.add("黄昏契约\n\n开局后到第一次日落前，玩家之间不能互相伤害。"
-                + "\n\n日落后，人类被人类击杀时会掉落 1 个命运图腾。");
-        pages.add("阵亡\n\n极限挑战中阵亡后回到营地，可以到庭院的角色展位选择僵尸、骷髅或苦力怕，化身怪物追猎人类。\n\n"
-                + "被怪物玩家杀死时，身上的东西和经验都不掉落，从祭坛复生时原样带回。");
-        pages.add("追猎\n\n右键庭院里的目标模型，开始寻找目标附近的出击位置，再次右键取消。僵尸和骷髅落地时，目标会听到一声洞穴音；苦力怕悄无声息。\n\n"
-                + "出击后右键回响碎片，边走边引导 " + seconds(RoundEngine.returnChannelMillis(rules))
-                + " 秒返回营地，本次物资暂存到下次。");
-        pages.add("追迹罗盘\n\n追迹罗盘的指针指向你的目标，发光时右键，边走边引导 " + seconds(RoundEngine.retrackChannelMillis(rules))
-                + " 秒就能循迹到目标附近。\n\n受伤或动手会打断引导；落地后罗盘冷却 " + seconds(RoundEngine.retrackCooldownMillis(rules)) + " 秒。");
-        pages.add("提防与满员\n\n怪物出击中倒下后，只有这次追的人类会提防它一阵：一星 " + seconds(HuntPressure.lockMillis(1))
-                + " 秒，五星 " + seconds(HuntPressure.lockMillis(5)) + " 秒，几人合打按最高星算。返回营地不算。\n\n"
-                + "人类有几颗星，最多就有几只怪物同时追他，满员时排队。\n\n人类用打火石或火焰弹右键苦力怕，可以强行点燃它。");
-        pages.add("钟声\n\n敲钟时，若 " + BellAlarm.RESONATE_RADIUS + " 格内有怪物玩家，钟会嗡嗡共鸣，随后 "
-                + BellAlarm.REVEAL_RADIUS + " 格内的怪物玩家发光 " + BellAlarm.GLOW_SECONDS + " 秒，隐身的也会显出轮廓，随从不发光。女巫、掠夺者等原版袭击者也会引起共鸣。\n\n"
-                + "钟没有冷却，敲几次就能显形几次。");
-        pages.add("角色\n\n僵尸追二星以上的人类时自带刷怪蛋，能敲开木门（约 12 秒），泡在水里会化身溺尸。\n\n"
-                + "骷髅能在女巫处升级专武，陷进细雪会化身流浪者。\n\n苦力怕按住引爆器（打火石）引爆，也能用它点燃原版苦力怕。");
-        pages.add("化身\n\n出击、循迹落在哪里就化身当地怪物：僵尸在露天的沙漠是尸壳，下界是僵尸猪灵，水下是溺尸；骷髅在露天的雪地是流浪者，露天的沙漠是焦骸，沼泽是沼骸。\n\n"
-                + "僵尸猪灵不怕火和熔岩，落到下界以外就变回僵尸。它的随从不主动伤人，但人类只要打了任何一只僵尸猪灵，附近的都会围上来。");
-        pages.add("骑兵\n\n追骑着马、骆驼这类坐骑的人类时，僵尸和骷髅化身骑兵：僵尸骑僵尸马、手持铁矛，冲锋命中能把人捅下坐骑；骷髅骑骷髅马。水下和下界除外。\n\n"
-                + "坐骑只属于这次出击，潜行下马，右键再骑上。僵尸自带的刷怪蛋减半，换成僵尸骑兵蛋；女巫处买的不变。");
-        pages.add("溺尸骑兵\n\n人类在海上全速开船，或骑着坐骑快速游动时，僵尸化身溺尸骑兵，骑着僵尸鹦鹉螺从航线前方的水下出击。\n\n"
-                + "鹦鹉螺游得比船稍慢，长按跳跃键蓄力冲刺才追得上。坐骑和刷怪蛋的规则同骑兵，自带的蛋换成溺尸骑兵蛋。");
-        pages.add("苦力怕解锁\n\n苦力怕每次出击要先右键展位里关在笼中的苦力怕，付 "
-                + MonsterCoins.creeperUnlockPrice(rules) + " 怪物币解锁。它只追三星以上的人类。\n\n"
-                + "返回营地不用重新付；自爆或倒下后要重新解锁。");
-        pages.add("挖掘\n\n僵尸和骷髅按住左键挖掘，一次挖开 1×2，跟人类空手挖一样快，拿着什么都一样；石头、泥土、下界岩这类天然方块最长 "
-                + decimalSeconds(RoundEngine.digMillis(rules)) + " 秒。不掉落。门、装着东西的方块、矿石和黑曜石这类太硬的方块挖不动。苦力怕挖不动，但爆炸能炸开方块。");
-        pages.add("破壁出击\n\n找不到能走到人类身边的落点时，怪物会出现在墙后、屋顶上，或者藏进旁边的石头里，挖开一格就到人类身边。");
-        pages.add("怪物币\n\n伤害人类、被人类击杀都能获得怪物币。\n\n"
-                + "怪物币可以在女巫处购买出击增强。药水出击时自己喝，药水盲盒喝下才揭晓；亡灵喝伤害药水会回血。"
-                + "试炼钥匙可以在宝库开出一次性装备。花掉的怪物币，女巫会按每 2 枚返 1 颗绿宝石。");
-        pages.add("绿宝石\n\n人类阵亡回到营地后，可找流浪商人领一笔绿宝石，按死前的悬赏星级发放，带着命运图腾、又不是被怪物玩家击杀的多领一些；女巫的返利拿到命运图腾后找她领，她也能用 2 枚怪物币换 1 颗。\n\n"
-                + "绿宝石只在流浪商人处用：买复生补给。不能丢弃或转赠，复生时清空。");
-        pages.add("悬赏\n\n速通推进越远，星级越高；击杀怪物玩家加一点，击杀其他人类按对方星级加分；每条命重新计算。身上有命运图腾时，悬赏威胁值上升。"
-                + "星级越高，同时追他的怪物越多，出击带得越好，骷髅备箭攒得越快，打他也越赚：五星是一星的 " + multiplier(rules)
-                + " 倍；阵亡时拿到的启动资金和绿宝石也越多。头戴不祥旗帜的是头号悬赏。");
-        pages.add("身价\n\n出击时的经验等级就是身价：从 " + rules.intValue(MonsterWorth.BASE_LEVEL)
-                + " 级起，出击带上的怪物币开销和伤害人类都会让它上涨，最高 " + rules.intValue(MonsterWorth.MAX_LEVEL) + " 级。\n\n"
-                + "被玩家击杀时掉出经验和铁锭；满 " + rules.intValue(MonsterWorth.BOOK_MIN_LEVEL)
-                + " 级再掉一本附魔书。");
-        pages.add("命运图腾\n\n人类每阵亡一次、每用掉一个图腾，都会放出 1 个：怪物击杀或逼出的直接归怪物，其余掉在原地，"
-                + "人类和出击中的怪物都能捡，但放出它的那条命捡不回来。\n\n"
-                + "没有被人击杀或逼出时，掉落会公布坐标。图腾不能丢弃，阵亡时自己的图腾不会掉落。");
-        pages.add("复生\n\n把命运图腾拿在手上阵亡时原地复生，消耗 1 个。\n\n"
-                + "没拿在手上就阵亡，可" + altar.within("营地祭坛", "4 秒") + "复生，"
-                + "可先用绿宝石在流浪商人处买复生补给。"
-                + "落地获得图腾之力庇护：生命恢复 II、伤害吸收 IV、抗火，持续 "
-                + seconds(dev.rushorrot.core.round.MerchantRecord.BLESSING_MILLIS) + " 秒。");
-        pages.add("图腾去向与幸运\n\n定位栏上的金色蝴蝶结是地上的图腾，其他蝴蝶结是带着图腾的人类。\n\n"
-                + "人类带着图腾时获得幸运，击杀掉落如同抢夺。"
-                + "\n\n地上的图腾 " + minutesOrSeconds(
-                dev.rushorrot.core.round.TotemExpiry.expireNanos(rules)) + "没人捡就回到营地，附近有人时多等一会儿。在女巫处消费满 "
-                + TotemTrade.spendThreshold(rules) + " 怪物币的怪物可找女巫换。");
-        pages.add("下界要塞\n\n有人类走进一座下界要塞后，它会在 " + minutesOrSeconds(dev.rushorrot.core.round.FortressReveal.revealNanos(rules))
-                + "后公布，下界的人类都能在定位栏上看到深红色蝴蝶结。\n\n"
-                + "手持命运图腾时，下界的定位栏改指离你最近、仍有烈焰人刷怪笼的要塞，动作栏显示它的坐标。怪物玩家毁不掉要塞的刷怪笼。");
-        pages.add("受害者头颅\n\n怪物猎杀人类会得到他的头颅，刻着他的死因，复生时自动带走。在营地丢出，可以送给其他怪物。\n\n"
-                + "人类戴上玩家头颅，别人的定位栏上就看不到他。");
-        pages.add("救场\n\n所有人类阵亡后进入 " + seconds(RoundEngine.rescueMillis(rules))
-                + " 秒救场：有图腾的怪物可以复生"
-                + "（女巫有货时也能找她换）"
-                + "，出击中的怪物可以去捡地上的图腾，也可以从集结区加入。");
-        pages.add("结局\n\n通关后所有人到末地为胜者庆祝，最长 " + seconds(rules.successCelebrationMillis())
-                + " 秒，胜者跳进末地传送门即结束。\n\n历届战绩在战绩台查看。");
-        return List.copyOf(pages);
+    public record Chapter(String title, Icon icon, String epigraph, List<Paragraph> entries) {
+        public Chapter {
+            Objects.requireNonNull(title); Objects.requireNonNull(epigraph);
+            if (!icon.inline()) throw new IllegalArgumentException("A chapter's icon stands before its title");
+            entries = List.copyOf(entries);
+            if (entries.isEmpty()) throw new IllegalArgumentException("A chapter has an entry");
+            for (var entry : entries) {
+                if (entry.icon().isEmpty() || entry.lines().size() < 2) throw new IllegalArgumentException("An entry is an item, a heading and its text");
+            }
+        }
+
+        /** The heading of each entry, in order. */
+        public List<String> headings() { return entries.stream().map(entry -> entry.lines().getFirst().text()).toList(); }
     }
 
-    private static long seconds(double millis) { return Math.max(1, (long) Math.ceil(millis / 1000)); }
+    // to ai: 修改这一块需要明确取得用户的同意
+    public static final List<Chapter> CHAPTERS = List.of(
+            new Chapter("序 · 屠龙者", Icon.ENDER_EYE, "龙只有一条，胜者也只有一个。", List.of(
+                    entry(Icon.ENDER_EYE, "终点",
+                            words("人类只有一个目标：击败末影龙。"),
+                            words("对龙打出最后一击的那个人，就是这一轮的胜者。")),
+                    entry(Icon.ZOMBIE_HEAD, "倒下不是出局",
+                            words("人类倒下后回到营地，化身怪物，去猎杀还活着的人。"),
+                            words("猎杀成功能获得", totem(), "，可用来从祭坛复生，重新做回人类。")),
+                    entry(Icon.CLOCK, "落幕",
+                            words("所有人类都倒下，而且没有人能回来时，这一轮挑战失败。")))),
+            new Chapter("人类篇", Icon.TOTEM, "持有命运图腾者，将获得命运之力的护佑", List.of(
+                    entry(Icon.TOTEM, "速通神器",
+                            words("持有命运图腾，即使只是放在背包里，也能获得一些对速通有至关重要作用的增益。")),
+                    entry(Icon.BONE, "每条命都会留下一枚图腾",
+                            words("你阵亡时，自己身上的图腾一枚不少，都跟着你回营地。"),
+                            words("但每结束一条命、每用掉一枚图腾，世上就会多出一枚："),
+                            words("死在怪物玩家手里，它直接归那只怪物；"),
+                            words("换了别的死法，它就落在原地，人类和怪物都能捡。"),
+                            words("只有放出它的那条命捡不回来。")),
+                    entry(Icon.BUNDLE, "你的背包",
+                            words("被怪物玩家杀死时，背包、装备和经验原样保存，从祭坛复生时全部还你。"),
+                            words("其他死法照原版掉落。"),
+                            words("带着图腾倒下、又不是死在怪物玩家手里的人，流浪商人会多给一笔", emeralds(), "作补偿。")),
+                    entry(Icon.GOLDEN_APPLE, "图腾之力",
+                            words("从祭坛复生落地后，图腾之力会庇护你一阵：生命恢复、伤害吸收、抗火。")))),
+            new Chapter("怪物篇", Icon.ROTTEN_FLESH, "爪子短，就再靠近一步。", List.of(
+                    entry(Icon.IRON_SWORD, "近战",
+                            words("怪物的手比人短，空手够得着的距离只有人类的一半多一点。"),
+                            words("点一下左键就会蓄势，一旦够得着就自动出手，不用狂点。"),
+                            words("准星没对准谁时，这一击会打向正前方最近的人类。")),
+                    entry(Icon.SAND, "入乡随俗",
+                            words("落在哪里，就化身成那里的怪物："),
+                            words("僵尸在沙漠里是尸壳，在水下是溺尸，在下界是僵尸猪灵；"),
+                            words("骷髅在雪原上是流浪者，在沙漠里是焦骸，在沼泽里是沼骸。"),
+                            words("追骑马的人时化身骑兵；追在海上开船的人时，僵尸化身溺尸骑兵。")),
+                    entry(Icon.EXPERIENCE_BOTTLE, "身价",
+                            words("出击时的经验等级就是你的身价。伤到人、出击时带的东西越贵，身价涨得越高。"),
+                            words("你被玩家击杀时，会按身价掉出经验和铁锭，身价够高还会掉一本附魔书。"),
+                            words("对人类来说，这意味着身价越高的怪物越值得猎杀。")),
+                    entry(Icon.SHIELD, "提防",
+                            words("你在出击中倒下后，你追的那个人会提防你一阵，这段时间里你不能再追他。"),
+                            words("他的悬赏星级越高，提防的时间越短。"),
+                            words("用回响碎片主动返回营地，不会被提防。")))),
+            new Chapter("悬赏", Icon.NETHER_STAR, "走得越远，越亮；越亮，越招饿狼。", List.of(
+                    entry(Icon.NETHER_STAR, "星级",
+                            words("速通推进得越远，星越高；击杀怪物玩家、击杀其他人类，星也会上涨。"),
+                            words("每条命重新计算，复生后从头开始。")),
+                    entry(Icon.TOTEM, "最亮的猎物",
+                            words("身上带着", totem(), "时，星会猛涨。")),
+                    entry(Icon.ZOMBIE_SPAWN_EGG, "星越高",
+                            words("同时追你的怪物越多：有几颗星，最多就有几只同时追你，满了就排队；"),
+                            words("它们带的装备和增援越好；"),
+                            words("它们伤到你，赚的", coins(), "越多；"),
+                            words("你倒下后，领到的", coins(), "和", emeralds(), "也越多。")),
+                    entry(Icon.OMINOUS_BANNER, "头号悬赏",
+                            words("星最高、且至少三星的人是头号悬赏。庭院里他的模型头戴不祥旗帜。")))),
+            new Chapter("暗处的提示", Icon.ECHO_SHARD, "你看见的，未必是你以为的。", List.of(
+                    entry(Icon.ROTTEN_FLESH, "伪装",
+                            words("怪物玩家和原版怪物、它召出的随从长得一模一样。"),
+                            words("只有追猎你的那一只贴到身边时，屏幕上方才会出现「来自 某某 的追猎」。")),
+                    entry(Icon.GOAT_HORN, "洞穴音",
+                            words("在不该听到洞穴音的地方听见了它？那是僵尸或骷髅刚刚冲你落了地。"),
+                            words("苦力怕来的时候，悄无声息。")),
+                    entry(Icon.COMPASS, "定位栏",
+                            words("怪物玩家不会出现在人类的定位栏上。"),
+                            words("带着", totem(), "的人类，在所有人的定位栏上都是一枚蝴蝶结，再远也看得见。"),
+                            words("潜行、隐身、戴上头颅或雕刻南瓜，都能让你从定位栏上消失。")),
+                    entry(Icon.LEAD, "下线",
+                            words("平时下线，你的人类资格会保留。"),
+                            words("但被其他玩家打中后马上下线，算作被他击杀。")))),
+            new Chapter("救场", Icon.CLOCK, "最后一个人倒下时，故事还没完。", List.of(
+                    entry(Icon.TOTEM, "最后的机会",
+                            words("所有人类都倒下后，会有一段短暂的救场："),
+                            words("带着图腾的怪物，赶去祭坛复生；"),
+                            words("正在出击的怪物，可以去捡地上的图腾；"),
+                            words("女巫手上有货时，也能找她换一枚；"),
+                            words("营地里的人，还能从集结区加入。"),
+                            words("救场结束时还没有人类，这一轮就此落幕。")))));
 
-    /** "15 分钟" for whole minutes, otherwise seconds: the same span the drop announcement gives ({@code TotemDrops.span}). */
-    private static String minutesOrSeconds(long nanos) {
-        long seconds = Math.max(1, (nanos + 999_999_999L) / 1_000_000_000L);
-        return seconds % 60 == 0 ? seconds / 60 + " 分钟" : seconds + " 秒";
-    }
-
-    /** "7.5", "3": tenths only when the setting has them. */
-    private static String decimalSeconds(long millis) {
-        long tenths = Math.max(1, (millis + 99) / 100);
-        return tenths % 10 == 0 ? Long.toString(tenths / 10) : tenths / 10 + "." + tenths % 10;
-    }
-
-    private static String multiplier(RulesConfig rules) {
-        return java.math.BigDecimal.valueOf(dev.rushorrot.core.round.Bounty.maxPermille(rules), 3).stripTrailingZeros().toPlainString();
+    private static Paragraph entry(Icon icon, String heading, Line... text) {
+        var lines = new ArrayList<Line>();
+        lines.add(line(bold(heading)));
+        lines.addAll(List.of(text));
+        return new Paragraph(Optional.of(icon), lines);
     }
 }

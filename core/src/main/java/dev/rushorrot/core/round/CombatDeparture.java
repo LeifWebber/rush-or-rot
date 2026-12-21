@@ -15,9 +15,6 @@ import java.util.UUID;
 public final class CombatDeparture {
     private CombatDeparture() {}
 
-    /** The vanilla kill-credit window in whole seconds, as the rule book words it. */
-    public static long windowSeconds() { return KillCreditMemory.WINDOW_TICKS / 20; }
-
     /**
      * Whether {@code playerId} leaving {@code round} right now, while credited to {@code credit}, counts as that lethal
      * hit: a round in play, an active human, and a credit some other player of this round earned.

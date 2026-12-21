@@ -116,12 +116,21 @@ public final class LobbyFoundationGameTest {
             // A fixture lectern beside the central landing, where the player stands to use it.
             rules = LobbyPlanFixtures.fixtureSpot(f.server, 2);
             place(rules, Blocks.LECTERN);
-            router.registerBlock(rules, Blocks.LECTERN, LobbyContext.RULES, p -> { ruleClicks++; dev.rushorrot.lobby.RuleBook.open(p, f.session.snapshot().orElseThrow().rules()); });
+            router.registerBlock(rules, Blocks.LECTERN, LobbyContext.RULES, p -> { ruleClicks++; dev.rushorrot.lobby.RuleBook.open(p); });
             f.rules = rules;
         }
-        /** Rule books the lectern has shown so far: the open-book packets on the recorded connection. */
+        /** Rule books the lectern has shown so far: its contents pages among the dialogs on the recorded connection. */
         int rulesOpened() {
-            return f.a.client.packets(ClientboundOpenBookPacket.class).size();
+            return (int) dialogTitles().stream().filter(dev.rushorrot.core.lobby.RuleBookText.TITLE::equals).count();
+        }
+        List<String> dialogTitles() {
+            return f.a.client.packets(net.minecraft.network.protocol.common.ClientboundShowDialogPacket.class).stream()
+                    .map(sent -> sent.dialog().value().common().title().getString()).toList();
+        }
+        /** Presses the rule book's button for {@code page}, as the client sends it. */
+        void turn(String page) {
+            f.a.player.connection.handleCustomClickAction(new net.minecraft.network.protocol.common.ServerboundCustomClickActionPacket(
+                    dev.rushorrot.dialog.DialogClicks.id(dev.rushorrot.lobby.RuleBook.ACTIONS, page), java.util.Optional.empty()));
         }
         void place(BlockPos pos, net.minecraft.world.level.block.Block block) {
             // Fixture terrain only; production protection is restored BEFORE any input packet.
@@ -143,6 +152,13 @@ public final class LobbyFoundationGameTest {
             test.assertValueEqual(ruleClicks, 1, "Registered lectern reaches both guards: result=" + router.lastResult(f.a.player)
                     + ", verified=" + PlayerProfiles.verifiedLobbyBody(f.a.player));
             test.assertValueEqual(rulesOpened(), 1, "Native block packet opens the rule book");
+            // Its buttons turn the pages server-side: a chapter, then back to the contents; a forged page changes nothing.
+            turn("chapter/2");
+            test.assertTrue(dialogTitles().getLast().endsWith("怪物篇"), "The contents open a chapter: " + dialogTitles());
+            turn("chapter/99"); turn("nonsense");
+            test.assertTrue(dialogTitles().getLast().endsWith("怪物篇"), "A page that does not exist shows nothing");
+            turn("contents");
+            test.assertValueEqual(rulesOpened(), 2, "A chapter goes back to the contents");
             var packet = new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,
                     new BlockHitResult(Vec3.atCenterOf(rules), Direction.UP, rules, false), 2);
             test.assertValueEqual(LobbyInteractions.block(f.a.player, packet), LobbyInteractions.Result.ACCEPTED, "First layer accepts");

@@ -1,6 +1,7 @@
 package dev.rushorrot.core.lobby;
 
 import dev.rushorrot.core.lobby.MerchantTalk.*;
+import dev.rushorrot.core.text.RichText.*;
 import dev.rushorrot.core.round.MerchantRecord;
 import dev.rushorrot.core.round.MonsterWallet;
 import dev.rushorrot.core.round.Participant;
