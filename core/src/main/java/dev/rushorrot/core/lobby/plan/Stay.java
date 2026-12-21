@@ -49,9 +49,4 @@ public enum Stay {
             default -> onto(place) + " " + duration;
         };
     }
-
-    /** The same inside a sentence that already names the place's surroundings: "在集结区站 4 秒", "躺上集结区的床 4 秒". */
-    public String within(String place, String duration) {
-        return this == STAND ? "在" + place + "站 " + duration : onto(place, duration);
-    }
 }

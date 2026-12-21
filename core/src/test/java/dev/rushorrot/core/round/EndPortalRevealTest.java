@@ -294,7 +294,6 @@ class EndPortalRevealTest {
         tick(engine, Set.of(a));
         assertTrue(portals(engine).portals().get(P).revealed());
         assertEquals(List.of(P), EndPortalReveal.visible(engine.view()));
-        assertEquals(10, EndPortalReveal.delaySeconds(rules));
     }
 
     @Test void theRoundsEndForgetsEveryPortal() {

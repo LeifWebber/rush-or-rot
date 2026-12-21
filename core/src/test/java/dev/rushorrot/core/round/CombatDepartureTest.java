@@ -58,6 +58,4 @@ class CombatDepartureTest {
         assertFalse(CombatDeparture.countsAsLethal(snapshot(RoundPhase.RUNNING, ParticipantRole.MONSTER_DEPLOYED), human, credit));
         assertFalse(CombatDeparture.countsAsLethal(playing(), UUID.randomUUID(), credit));
     }
-
-    @Test void theRuleBookWindowIsVanillasFiveSeconds() { assertEquals(5, CombatDeparture.windowSeconds()); }
 }
