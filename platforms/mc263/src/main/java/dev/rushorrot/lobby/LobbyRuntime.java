@@ -1084,10 +1084,7 @@ public final class LobbyRuntime {
     /** {@code priced}: the clicked facility already shows its own price, as the courtyard's creeper statue does. */
     public static void activate(ServerPlayer player, LobbyFunction function, net.minecraft.core.BlockPos clicked, boolean priced) {
         switch (function) {
-            case RULES -> {
-                var b = BINDINGS.get(player.level().getServer());
-                if (b != null) b.session.snapshot().ifPresent(r -> RuleBook.open(player, r.rules()));
-            }
+            case RULES -> RuleBook.open(player);
             case HISTORY -> dev.rushorrot.record.RecordDesk.open(player);
             case ARCHIVE_PREV, ARCHIVE_NEXT -> LobbyInteractions.get(player.level().getServer()).ifPresent(router -> router.archive().turn(player,
                     function == LobbyFunction.ARCHIVE_PREV ? dev.rushorrot.core.lobby.ArchivePages.Direction.OLDER : dev.rushorrot.core.lobby.ArchivePages.Direction.NEWER,
